@@ -83,7 +83,7 @@ const profileShape = (shape, fields) =>
     },
     ["shape", ...Object.keys(fields)],
   );
-const profile = {
+export const profile = {
   anyOf: [
     profileShape("rectangle", { size: array(positive, 2, 2) }),
     profileShape("circle", { radius: positive }),

@@ -2,9 +2,10 @@ import { object, text, operationsSchema, checksSchema, validate } from "./cad-sc
 import { localizedError } from "./errors.js";
 import { relationshipKinds, relationshipUpdatesSchema } from "./relationships.js";
 import { buildingPanelOperationsSchema } from "./building.js";
+import { featurePanelSchema } from "./features.js";
 
 const label = object({ zh: text, en: text });
-const recipes = ["operations", "relationshipOperations", "buildingOperations", "source"];
+const recipes = ["operations", "relationshipOperations", "buildingOperations", "featureOperations", "source"];
 const keyLabel = { key: text, label, group: label };
 const numeric = type => object({ ...keyLabel, type: { const: type }, value: { type },
   min: { type: "number" }, max: { type: "number" }, step: { type: "number", exclusiveMinimum: 0 }, unit: text }, ["key", "label", "type", "value"]);
@@ -18,6 +19,7 @@ export const parameterPanelSchema = object({
       options: { type: "array", minItems: 2, maxItems: 8, items: object({ value: choice, label }) } }, ["key", "label", "type", "value", "options"]),
   ] } },
   operations: operationsSchema,
+  featureOperations: featurePanelSchema,
   relationshipOperations: { ...relationshipUpdatesSchema,
     description: "Ordered updates of existing relationships on the pinned baseline. Bind adjustable values with {parameter:'key'}, e.g. [{op:'update',id:'joint-id',values:{angle:{parameter:'angle'}}}]." },
   buildingOperations: { ...buildingPanelOperationsSchema,
@@ -30,6 +32,7 @@ export const parameterPanelSchema = object({
 export function supportedPanelRecipes(state) {
   if (!state) return [];
   if (state.building) return ["buildingOperations"];
+  if (state.featureModel) return ["featureOperations"];
   const adjustable = state.relationships?.some(item => !item.issue && relationshipKinds[item.kind]?.values);
   return adjustable ? ["operations", "relationshipOperations", "source"] : ["operations", "source"];
 }

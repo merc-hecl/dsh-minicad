@@ -99,7 +99,7 @@ export class ProcessJournal {
     return new Map(fs.readdirSync(root, { recursive: true, withFileTypes: true })
       .filter(entry => entry.isFile())
       .map(entry => relative(root, join(entry.parentPath, entry.name)).split(sep).join("/"))
-      .filter(name => name === "operations.json" || name === "panel.json" || name.startsWith("panel/") || name.startsWith("build/") || name.startsWith("inputs/"))
+      .filter(name => name === "operations.json" || name === "panel.json" || name.startsWith("panel/") || name.startsWith("build/") || name.startsWith("inputs/") || name.startsWith("features/"))
       .map(name => [name, fs.readFileSync(inside(root, name))]));
   }
   saveCandidate(run, state, binary, inputs) {

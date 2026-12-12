@@ -15,7 +15,7 @@ Give the DSH agent dimensions or a reference drawing. It builds, revises and exp
 ## What you can do
 
 - **Model through conversation** — Create and revise exact solids from natural language or reference drawings, including sheet metal bends and flat pattern checks, independent parts, and part or face colors.
-- **Adjust parameters** — The agent provides numeric, choice and toggle controls for the model and requirements. Apply changes and dimensional checks directly; success saves a revision, and failure preserves the saved model.
+- **Parametric parts** — Save driving dimensions, formulas, sketch profiles and features. Changes rebuild dependent geometry. Preview and apply adjustments through agent-created panels. Failed checks preserve the saved model.
 - **Inspect and measure** — Solid, wireframe and transparent display, part visibility, sections and exploded views. Measure faces, edges and distances, reference selected geometry in requests, and check part clearance or interference.
 - **Review revisions and processes** — Branch, switch and restore in the version tree, review modeling steps and geometry differences, and export design replays as WebM or GIF.
 - **Manage designs and conversations** — Share a design across conversations and read their history; save an independent copy or generate model variants.
@@ -67,6 +67,8 @@ For a Desktop npm installation, uninstall through **Plugins** and reinstall by p
 3. **Review it** — Measure, request changes and compare versions. Ask the agent to export when ready.
 
 > Make an 80 × 50 × 6 mm base plate with a 5 mm through hole at each corner. Each hole center is 8 mm from both adjacent edges.
+
+For repeated changes, ask the agent to make a parametric plate with hole positions driven by its dimensions. Then ask to increase the length to 100 mm while keeping the 8 mm edge offsets, or request panel controls for length and offset. Each revision saves the formulas, profiles and features. For an existing standalone part, the agent can keep the current solid as a base and add parametric features on top.
 
 Double-click the canvas to open the composer. Reading PDF drawings depends on available PDF tools and an image-capable model in DSH.
 

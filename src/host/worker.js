@@ -14,6 +14,7 @@ const localMethods = new Set([
   "revision_state",
   "relationships",
   "read_building",
+  "read_features",
   "preview_file",
   "create",
   "by_session",
@@ -238,7 +239,7 @@ export function createWorker({
           if (!(error instanceof KernelRequired)) throw error;
         }
       }
-      const constructs = ["build", "import", "edit", "edit_relationships", "edit_building", "commit", "publish_panel", "apply_panel"].includes(method);
+      const constructs = ["build", "import", "edit", "edit_relationships", "edit_building", "edit_features", "commit", "publish_panel", "apply_panel"].includes(method);
       const location = params.projectId ? await new Store(dataDir, { allowKernel: false }).dispatch("process_location", params) : null;
       if (constructs) {
         modeling = { projectId: params.projectId, modelFile: location.modelFile,

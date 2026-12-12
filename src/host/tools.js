@@ -18,6 +18,7 @@ import { apiTopics } from "../kernel/api.js";
 import { parameterPanelSchema } from "../shared/parameter-panel.js";
 import { relationshipKinds, relationshipOperationsSchema } from "../shared/relationships.js";
 import { buildingElementKinds, buildingOperationsSchema } from "../shared/building.js";
+import { featureOperationsSchema } from "../shared/features.js";
 import { randomUUID } from "node:crypto";
 import { modelingPrompt } from "./prompts.js";
 export const inject = ["tools", "minicad", "systemPrompt"];
@@ -120,7 +121,7 @@ export function apply(ctx) {
       },
       signal,
     );
-    const publishesModel = ["build", "import", "edit", "edit_relationships", "edit_building", "commit"].includes(method);
+    const publishesModel = ["build", "import", "edit", "edit_relationships", "edit_building", "edit_features", "commit"].includes(method);
     if ((publishesModel || method === "set_geometry_id_format") && result.committed)
       pendingPanels.set(result.modelFile, result.head);
     if (method === "publish_panel" && pendingPanels.get(result.modelFile) === result.head)
@@ -132,6 +133,7 @@ export function apply(ctx) {
       ...(result.design.parts === undefined ? {} : { parts: result.design.parts }),
       ...(result.design.relationships !== undefined || method === "edit_relationships" ? { relationships: result.design.relationships ?? [] } : {}),
       ...(result.design.building ? { building: result.design.building } : {}),
+      ...(result.design.featureModel ? { featureModel: result.design.featureModel } : {}),
       diagnostics: result.diagnostics,
       note: "Only the listed checks are verified; valid geometry does not establish full drawing compliance." };
   };
@@ -206,6 +208,18 @@ export function apply(ctx) {
     "Evaluate ordered relationship operations on a saved model. Use cad_relationships to see kind contracts. define binds or replaces a relationship at the current pose; update sets its adjustable values; remove detaches it. Operations can move attached geometry through their kind handler. Fixed and revolute assembly joints use parent and child endpoints with entity:{kind:'part',id}. Use commit:false to inspect a candidate; then publish with cad_commit. A direct geometry edit of an endpoint can require rebind; inspect the affected parts and define the repaired relationship with the same ID.",
     schema({ ...target, ...buildOptions, operations: relationshipOperationsSchema, summary }, ["modelFile", "expectedRevision", "operations", "summary"]),
     call("edit_relationships"),
+  );
+  register(
+    "cad_read_features",
+    "Read a standalone part's persistent parameters, evaluated values, sketches, ordered features and dependencies. Omit revision and runId for the saved head. A null featureModel means there is no feature history yet. A nonzero baseRevision pins the original solid below the features.",
+    schema({ modelFile, revision: savedRevision, runId: string }, ["modelFile"]),
+    call("read_features"),
+  );
+  register(
+    "cad_edit_features",
+    "Model a standalone parametric part from scratch or add features to a saved standalone base. Batch changes atomically. set_parameter uses an identifier and a number or {expression:'width / 2 - margin'} with + - * / and parentheses. set_sketch defines a profile by ID. upsert inserts or replaces a named feature by stable ID, keeping its position unless before is given. Use one cad_edit operation per feature (see cad_edit_operations), e.g. {op:'extrude',profile:{sketch:'outline'},amount:{parameter:'thickness'},name:'Plate'}. Use geometric selectors, no revision IDs, assemblies or file operations. Operations consume the preceding solid in order. Checks may bind evaluated parameters. Use commit:false to inspect with cad_read_features and cad_query before cad_commit.",
+    schema({ ...target, ...buildOptions, operations: featureOperationsSchema, summary }, ["modelFile", "expectedRevision", "operations", "summary"]),
+    call("edit_features"),
   );
   register(
     "cad_read_building",
