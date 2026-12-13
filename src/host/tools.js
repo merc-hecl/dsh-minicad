@@ -225,11 +225,17 @@ export function apply(ctx) {
     schema({ modelFile, revision: savedRevision, runId: string }, ["modelFile"]), call("document"),
   );
   register("cad_context",
-    "Read the shared scene, active object, component, selections, editing feature, rollback position and suggested commands. Supply featureId for upstream and downstream impact, command or group for applicable inputs and unmet prerequisites.",
+    "Read the shared scene, locks and pending proposal (id, version, draft, options), active object, component, selections, editing feature, rollback position and suggested commands. Supply featureId for upstream and downstream impact, command or group for applicable inputs and unmet prerequisites.",
     schema({ ...target, featureId: string, command: string, group: string }, ["modelFile", "expectedRevision"]), call("context"));
   register("cad_set_context",
     "Update workbench state without a revision. patch accepts active and isolate (object IDs or null), visibility (object ID to boolean), component, editing (feature ID or null), selection (array of {object,kind:'edges'|'faces',index} with object-local indices).",
     schema({ ...target, patch: parameters }), call("set_context"));
+  register("cad_propose",
+    "Preview one to four alternatives for the user in the workbench. Each option has a meaningful label and values mapping existing independent numeric parameter IDs to absolute numbers relative to the saved revision. Include the current draft edits you want to retain. To replace a pending proposal supply its replaceId and replaceVersion from cad_context. Locked values stay fixed. No revision is saved.",
+    schema({ ...target, title: string, replaceId: string, replaceVersion: integer,
+      options: { type: "array", minItems: 1, maxItems: 4, items: schema({ label: string,
+        values: { type: "object", additionalProperties: { type: "number" } } }) } },
+    ["modelFile", "expectedRevision", "title", "options"]), call("propose"));
   register("cad_validate",
     "Evaluate proposed feature operations and checks without writing history. Returns actual rebuild impact, output, metrics and validation. On failure inspect details.featureId, issues or reference candidates.",
     schema({ ...target, operations: featureOperationsSchema, checks: checksSchema }, ["modelFile", "expectedRevision", "operations"]),
