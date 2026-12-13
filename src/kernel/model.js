@@ -592,8 +592,13 @@ export function previewShape(shape, { interactive = false } = {}) {
       lists.faceIndices.push(p.faceIndices.map(n => n + face));
       lists.edgeIndices.push(p.edgeIndices.map(n => n + edge));
       vertex += p.positions.length / 3;
-      face += p.faceColors.length;
-      edge += topologyItems(items[i], "edges").length;
+      if (items[i] instanceof cad.Mesh) {
+        lists.faceColors.push(new Uint32Array(1));
+        face++;
+      } else {
+        face += p.faceColors.length;
+        edge += topologyItems(items[i], "edges").length;
+      }
     });
     if (lists.faceIndices.reduce((n, a) => n + a.length, 0) > 500000) throw localizedError("预览网格超过 50 万三角形", "preview exceeds 500,000 triangles");
     return Object.fromEntries(Object.entries(lists).map(([name, blocks]) => {

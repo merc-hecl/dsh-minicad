@@ -6,6 +6,8 @@ import { validate } from "../shared/cad-schema.js";
 import { localizedError } from "../shared/errors.js";
 import { featureOperationsSchema, requestsSchema } from "../shared/features.js";
 import { dependencies, executeCommand, invalid } from "./command-inputs.js";
+import { designContext } from "../shared/design.js";
+import { datumShape, documentObjects, scenePreview } from "./design-scene.js";
 import { lookup } from "./commands.js";
 import { resolveParameters } from "./parameters.js";
 import { readShape, saveShape, values } from "./model.js";
@@ -22,9 +24,10 @@ function missing(kind, id) {
 
 function updateDefinitions(previous, operations) {
   const parameters = new Map(previous?.parameters.map(item => [item.id, item.definition]));
-  const features = previous?.features.map(({ id, name, command, inputs, bindings, suppressed, asset }) =>
-    ({ id, name, command, inputs, bindings, suppressed, asset })) ?? [];
-  let active = previous?.active;
+  const features = previous?.features.map(({ id, name, command, inputs, bindings, suppressed, asset, uid, component }) =>
+    ({ id, name, command, inputs, bindings, suppressed, asset, uid, component })) ?? [];
+  const components = new Map(previous?.components.map(c => [c.id, c]));
+  let active = previous?.active, rollback = previous?.rollback ?? null;
   for (const change of operations) {
     const { op, id, before } = change;
     if (op === "set_parameter") { parameters.set(id, change.value); continue; }
@@ -33,10 +36,33 @@ function updateDefinitions(previous, operations) {
       continue;
     }
     if (op === "rebuild") continue;
+    if (op === "component") {
+      if (id === "root") invalid(id);
+      components.set(id, { id, name: change.name });
+      continue;
+    }
+    if (op === "remove_component") {
+      if (!components.delete(id)) missing("component", id);
+      continue;
+    }
     if (id === "base") invalid(id);
     const index = features.findIndex(item => item.id === id);
     const old = features[index];
+    if (op === "roll") {
+      if (id && !old) missing("feature", id);
+      rollback = id ?? null;
+      continue;
+    }
     if (!old && op !== "upsert") missing("feature", id);
+    if (op === "rename") { old.name = change.name; continue; }
+    if (op === "assign") { old.component = change.component; continue; }
+    if (op === "repair") {
+      if (!lookup(old.command).fields.some(field => field.key === change.field)) invalid(change.field);
+      old.inputs = { ...old.inputs, [change.field]: change.value };
+      old.bindings = Object.fromEntries(Object.entries(old.bindings).filter(([key]) => JSON.parse(key)[0].split(".")[0] !== change.field));
+      if (change.field === "file") old.asset = undefined;
+      continue;
+    }
     if (op === "activate") {
       if (lookup(old.command).output === "selection") invalid(id);
       active = id;
@@ -46,22 +72,25 @@ function updateDefinitions(previous, operations) {
     if (op === "rebind") { old.bindings = {}; continue; }
     if (old) features.splice(index, 1);
     if (op === "remove_feature") {
+      if (rollback === id) rollback = null;
       if (active === id) active = undefined;
       continue;
     }
     const position = before ? features.findIndex(item => item.id === before) :
-      old && op === "upsert" ? index : features.length;
+      old && op === "upsert" ? index : !old && rollback ? features.findIndex(f => f.id === rollback) + 1 : features.length;
     if (position < 0) missing("feature", before);
     const { name, command, inputs } = change;
     const same = old?.command === command;
     features.splice(position, 0, op === "move" ? old : {
-      id, name, command, inputs, suppressed: old?.suppressed ?? false,
+      id, name, command, inputs, uid: old?.uid ?? randomUUID(), component: change.component ?? old?.component ?? "root", suppressed: old?.suppressed ?? false,
       bindings: same ? old.bindings : {}, asset: same && inputs.file === old.inputs.file ? old.asset : undefined,
     });
-    if (!old && !before && lookup(command).output !== "selection") active = id;
+    if (!old && !before && rollback) rollback = id;
+    if (!old && !before && !rollback && lookup(command).output !== "selection") active = id;
   }
+  for (const item of features) if (item.component !== "root" && !components.has(item.component)) missing("component", item.component);
   const resolved = resolveParameters(parameters);
-  return { parameters: resolved, values: Object.fromEntries(resolved.map(p => [p.id, p.value])), features, active };
+  return { parameters: resolved, values: Object.fromEntries(resolved.map(p => [p.id, p.value])), features, active, components: [...components.values()], rollback };
 }
 
 function featureError(error, feature, index) {
@@ -85,9 +114,10 @@ function importAsset(feature, options) {
   return data;
 }
 
-function presentation(output, name) {
+function presentation(output, name, uid) {
+  if (output.datum) return datumShape(output);
   if (Array.isArray(output) && output.every(item => item instanceof cad.Part))
-    return assembly(output.map((shape, i) => ({ shape, id: "body-" + (i + 1), name: name + " " + (i + 1) })));
+    return assembly(output.map((shape, i) => ({ shape, id: uid + ":" + i, name: name + " " + (i + 1) })));
   if (output instanceof cad.Part)
     return setSolidNames(output, output.solids().map((_, i, list) => list.length === 1 ? name : name + " " + (i + 1)));
   return output;
@@ -111,17 +141,18 @@ function evaluate(options) {
   const { base, current, operations, materials, checkpoint, snapshot, requests } = options;
   const previous = base?.state.featureModel;
   const model = updateDefinitions(previous, operations);
-  model.version = 2;
+  model.version = 3;
   model.baseRevision = previous ? previous.baseRevision : base?.state.revision ?? 0;
   const results = new Map(), signatures = new Map(), rebuiltFeatureIds = [], reusedFeatureIds = [];
   const objects = { has: id => results.has(id), get: id => results.get(id)?.() };
   const prior = new Map(previous?.features.map(feature => [feature.id, feature]));
-  if (model.baseRevision) {
-    const original = snapshot(model.baseRevision);
+  const original = model.baseRevision ? snapshot(model.baseRevision) : null;
+  if (original) {
     const source = previous ? readShape(readFileSync(join(original.folder, "model.smp")), "model.smp", original.state.parts, original.state.entities) : current;
     results.set("base", () => source.parts ? source.parts.map(member => member.shape) : source);
     signatures.set("base", model.baseRevision);
   }
+  const cursor = model.rollback ? model.features.findIndex(f => f.id === model.rollback) : model.features.length;
   const full = operations.some(change => change.op === "rebuild");
   const history = historyInputs(model.features, requests);
   for (const [index, feature] of model.features.entries()) {
@@ -136,7 +167,8 @@ function evaluate(options) {
       feature.blockedBy = parents.filter(ref => !objects.has(ref));
       signatures.set(id, null);
       const file = spec.fields.some(field => field.type === "file") ? importAsset(feature, options) : null;
-      if (feature.suppressed || feature.blockedBy.length) continue;
+      feature.deferred = index > cursor;
+      if (feature.deferred || feature.suppressed || feature.blockedBy.length) continue;
       const signature = () => hash(JSON.stringify([cad.version, command, resolved, bindings, feature.asset, parents.map(ref => signatures.get(ref))]));
       const key = signature();
       const cache = "features/cache/" + key + ".smp";
@@ -159,10 +191,10 @@ function evaluate(options) {
       } else {
         const value = materialize();
         rebuiltFeatureIds.push(id);
-        feature.output = Array.isArray(value) ? value.map(item => item.constructor.name) : value.constructor.name;
+        feature.output = Array.isArray(value) ? value.map(item => item.constructor.name) : value.datum ?? value.constructor.name;
         if (value instanceof cad.Part) {
           if (materials) materials.set("features/cache/" + signature() + ".smp", saveShape(value));
-          checkpoint?.(presentation(value, feature.name), feature.name, command);
+          checkpoint?.(presentation(value, feature.name, feature.uid), feature.name, command);
         }
       }
       feature.fingerprint = signature();
@@ -173,7 +205,9 @@ function evaluate(options) {
     }
   }
   const available = model.features.filter(item => objects.has(item.id) && lookup(item.command).output !== "selection");
-  model.output = available.some(item => item.id === model.active) ? model.active : available.at(-1)?.id ?? (model.baseRevision ? "base" : undefined);
+  const selected = model.rollback ?? model.active;
+  model.output = available.some(item => item.id === selected) ? selected : available.at(-1)?.id ?? (model.baseRevision ? "base" : undefined);
+  model.objects = documentObjects(model, original?.state, previous, objects);
   return { model, objects, featureChanges: { rebuiltFeatureIds, reusedFeatureIds } };
 }
 
@@ -183,8 +217,14 @@ export function editFeatures(options) {
   if (!model.output) throw localizedError("请保留至少一个可用的几何特征", "Keep at least one available geometry feature");
   const active = model.features.find(item => item.id === model.output);
   const output = objects.get(model.output);
-  const shape = presentation(output, active?.name ?? "base");
-  return { shape, featureModel: model, featureChanges };
+  const shape = presentation(output, active?.name ?? "base", active?.uid ?? "base");
+  const scene = options.scene ? scenePreview(designContext({ featureModel: model }, { visibility: options.scene.visibility }), objects, true) : undefined;
+  return { shape, featureModel: model, featureChanges, scene };
+}
+
+export function readScene(options, context) {
+  const { objects } = evaluate({ ...options, operations: [], requests: [] });
+  return scenePreview(context, objects);
 }
 
 function selection(items) {

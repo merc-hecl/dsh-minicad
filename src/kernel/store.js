@@ -1,3 +1,4 @@
+import { designContext, updateView } from "../shared/design.js";
 import { appendErrorDetail, localizedError } from "../shared/errors.js";
 import { defaultIdFormats, validateIdFormat } from "../shared/geometry-ids.js";
 import fs from "node:fs";
@@ -291,6 +292,11 @@ export class Store {
     if (state) {
       state.geometryScope = createHash("sha256").update(`${key}\0${task.modelFile}`).digest("hex").slice(0, 24);
     }
+    const model = task.models[task.modelFile];
+    result.context = designContext(state, model?.view);
+    result.viewVersion = model?.viewVersion ?? null;
+    result.canUndo = !!result.head;
+    result.canRedo = !!model?.redo?.length;
     result.design = state;
     const panelFile = saved && join(saved.folder, "panel.json");
     result.parameterPanel = panelFile && fs.existsSync(panelFile) ? panelView(readJson(panelFile), result.head) : null;
@@ -365,6 +371,9 @@ export class Store {
         `v${String(revision).padStart(4, "0")}-${suffix++}`,
       );
     model.head = revision;
+    model.redo = [];
+    model.view = { visibility: model.view?.visibility, component: state.featureModel?.components.find(c => c.id === model.view?.component)?.id };
+    model.viewVersion = id();
     model.updated = time;
     model.revisions.push({
       revision,
@@ -887,6 +896,30 @@ export class Store {
     }
     if (method === "variants") return this.variants(key, { ...args, modelFile });
     if (method === "get") return this.project(key, modelFile);
+    if (["scene", "context", "set_context"].includes(method)) {
+      this.expect(row.head, args);
+      const base = this.snapshot(key, row.head, modelFile);
+      const model = task.models[modelFile];
+      const state = base?.state;
+      if (method === "set_context") {
+        const view = updateView(state, model?.view, args.patch);
+        if (model) {
+          model.view = view;
+          model.viewVersion = id();
+          this.saveWorkspace(root, data);
+        }
+        return { ...designContext(state, view), viewVersion: model?.viewVersion ?? null };
+      }
+      if (method === "context") {
+        const { inspectContext } = await import("./design-scene.js");
+        return { head: row.head, modelFile, ...inspectContext(state, model?.view, args) };
+      }
+      const context = designContext(state, model?.view);
+      if (!base || !context.shown.length) return { context, ranges: [], preview: null };
+      const { readScene } = await import("./features.js");
+      return { context, ...readScene({ ...this.featureContext(key, modelFile, base), directory,
+        current: !state.featureModel ? await this.shape(base) : null }, context) };
+    }
     if (method === "revision_state") {
       const saved = this.snapshot(key, args.revision, modelFile);
       if (!saved) throw localizedError("版本不存在", "Version not found");
@@ -1005,8 +1038,13 @@ export class Store {
       return this.build(key, { ...args, modelFile, relationshipOperations: args.operations });
     if (method === "edit_building")
       return this.build(key, { ...args, modelFile, buildingOperations: args.operations });
+    if (method === "validate_commands") {
+      const { preview, ...result } = await this.dispatch("execute", { ...args, commit: false, fromWorkbench: true });
+      return result;
+    }
     if (method === "execute") {
-      const { expectedRevision, operations, requests, checks, summary, commit, fromWorkbench, preserveSelection } = args;
+      const { expectedRevision, requests, checks, summary, commit, fromWorkbench, preserveSelection } = args;
+      let { operations } = args;
       this.expect(row.head, args);
       if (requests !== undefined) {
         if (operations !== undefined) throw localizedError("请分开提交建模与查询", "Send edits and queries separately");
@@ -1020,18 +1058,23 @@ export class Store {
         return { modelFile, head: row.head, results };
       }
       if (!operations || args.runId) throw localizedError("请提供建模操作", "Supply operations for the saved version");
+      const component = task.models[modelFile]?.view?.component;
+      if (component && component !== "root" && Array.isArray(operations)) {
+        const existing = new Set(this.snapshot(key, row.head, modelFile)?.state.featureModel?.features.map(f => f.id));
+        operations = operations.map(op => op.op === "upsert" && !existing.has(op.id) && !op.component ? { ...op, component } : op);
+      }
       if (fromWorkbench && commit === false) {
         const base = this.snapshot(key, undefined, modelFile);
         const api = await this.kernel();
-        const { shape, featureModel } = await evaluateRecipe(api, { featureOperations: operations }, {
+        const { shape, featureModel, featureChanges, scene } = await evaluateRecipe(api, { featureOperations: operations }, {
           directory, shape: base && !base.state.featureModel ? await this.shape(base) : null,
-          featureContext: this.featureContext(key, modelFile, base, undefined),
+          featureContext: { ...this.featureContext(key, modelFile, base), scene: args.scene ? task.models[modelFile]?.view ?? {} : undefined },
         });
         const { preview, metrics, parts, geometryType } = api.describeShape(shape, true);
         const validation = buildValidation(api, shape, { checks, parameters: featureModel.values }, api.modelScope(key, modelFile), row.head);
         requirePassedChecks(validation);
-        return { head: row.head, modelFile, metrics, parts, geometryType, validation, committed: false,
-          preview: Buffer.from(encodePreview(preview)).toString("base64") };
+        return { head: row.head, modelFile, metrics, parts, geometryType, validation, committed: false, featureChanges, output: featureModel.output,
+          preview: scene?.preview ?? Buffer.from(encodePreview(preview)).toString("base64") };
       }
       return this.build(key, { modelFile, expectedRevision, featureOperations: operations, checks, summary, commit, fromWorkbench, preserveSelection });
     }
@@ -1111,19 +1154,26 @@ export class Store {
         ),
       };
     }
-    if (method === "restore") {
+    if (["restore", "undo", "redo"].includes(method)) {
       this.expect(row.head, args);
-      const saved = this.snapshot(key, args.revision, modelFile);
-      if (!saved) throw localizedError("版本不存在", "Version not found");
-      const revision = saved.state.revision;
+      const model = task.models[modelFile];
+      const current = this.snapshot(key, row.head, modelFile);
+      const revision = method === "undo" && current ? current.state.parent ?? 0 :
+        method === "redo" ? model?.redo?.at(-1) : method === "restore" ? args.revision : undefined;
+      if (revision == null || !model || (!revision && method !== "undo"))
+        throw localizedError("版本不存在", "Version not found");
       if (revision !== row.head) {
-        if (this.project(key, modelFile).workingTreeChanged)
+        const saved = this.snapshot(key, revision, modelFile);
+        const files = paths(directory, modelFile, saved?.state ?? current.state);
+        if (this.project(key, modelFile).workingTreeChanged || (!current && files.some(path => fs.existsSync(path))))
           throw new Conflict("模型工作文件已修改，请先保存或导入修改", "Save or import the modified model working files first.");
-        const changes = new Map(paths(directory, modelFile, saved.state).map((file, index) => [
-          file, fs.readFileSync(join(saved.folder, [geometryFile(saved.state), "state.json"][index])),
+        const changes = new Map(files.map((file, index) => [
+          file, saved ? fs.readFileSync(join(saved.folder, [geometryFile(saved.state), "state.json"][index])) : null,
         ]));
-        switchOutput(changes, directory, modelFile, this.snapshot(key, row.head, modelFile).state, saved.state);
-        const model = task.models[modelFile];
+        if (saved) switchOutput(changes, directory, modelFile, current?.state, saved.state);
+        model.redo = method === "undo" ? [...model.redo ?? [], row.head] : method === "redo" ? model.redo.slice(0, -1) : [];
+        delete model.view;
+        model.viewVersion = id();
         model.head = revision;
         model.updated = task.updated = now();
         if (!args.preserveSelection) task.modelFile = modelFile;

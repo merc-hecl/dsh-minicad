@@ -1,3 +1,4 @@
+import { issuesFor } from "../shared/design.js";
 import * as c from "@classcad/smlibwasm";
 import { selector, validate } from "../shared/cad-schema.js";
 import { localizedError } from "../shared/errors.js";
@@ -28,12 +29,13 @@ export function invalid(path) {
 function signature(item, box) {
   const center = [...item.center()], size = [...box.size], min = [...box.min];
   const direction = item.geomType === "plane" ? [...item.normalAt()] : item.geomType === "line" ? [...item.direction] : [];
-  return { type: item.geomType, direction, center: center.map((n, i) => size[i] > 1e-8 ? (n - min[i]) / size[i] : 0) };
+  const extent = [...item.bbox().size].map((n, i) => size[i] > 1e-8 ? n / size[i] : 0);
+  return { type: item.geomType, direction, extent, center: center.map((n, i) => size[i] > 1e-8 ? (n - min[i]) / size[i] : 0) };
 }
 
-function boundItem(body, kind, index, bindings, path, ref) {
+function boundItem(body, kind, index, bindings, path, ref, member) {
   const items = topologyItems(body, kind);
-  const key = JSON.stringify([path, ref, kind, index]);
+  const key = JSON.stringify([path, ref, kind, index, member]);
   const anchor = bindings[key], box = body.bbox();
   if (!anchor) {
     if (!Number.isInteger(index) || !items[index]) invalid(path);
@@ -41,14 +43,15 @@ function boundItem(body, kind, index, bindings, path, ref) {
     return items[index];
   }
   const matches = Array.from(items).filter(item => item.geomType === anchor.type).map(item => {
-    const { center, direction } = signature(item, box);
+    const { center, direction, extent } = signature(item, box);
     const dot = direction.reduce((sum, n, i) => sum + n * anchor.direction[i], 0);
     const deviation = direction.length ? 1 - (kind === "edges" ? Math.abs(dot) : dot) : 0;
-    return { item, distance: Math.hypot(...center.map((n, i) => n - anchor.center[i])) + deviation };
+    const sizeDifference = Math.hypot(...extent.map((n, i) => n - anchor.extent[i]));
+    return { item, index: items.indexOf(item), center: [...item.center()], distance: Math.hypot(...center.map((n, i) => n - anchor.center[i])) + deviation + sizeDifference * 0.15 };
   }).sort((a, b) => a.distance - b.distance);
   if (!matches.length || matches[0].distance > 0.25 || matches[1]?.distance - matches[0].distance < 1e-6)
     throw Object.assign(localizedError("几何引用已失效或存在多个匹配项，请重新选择", "Geometry missing or ambiguous. Reselect geometry", ": " + path),
-      { code: "REFERENCE_UNRESOLVED", details: { path, ref, kind, index } });
+      { code: "REFERENCE_UNRESOLVED", details: { path, ref, kind, index, candidates: matches.slice(0, 5).map(({ index, center, distance }) => ({ index, center, distance })) } });
   return matches[0].item;
 }
 
@@ -66,7 +69,7 @@ function reference(value, context, path) {
     if (!["faces", "edges", "solids"].includes(kind) || Array.isArray(output)) invalid(path);
     if (index !== undefined) {
       if (kind === "solids" || filter) invalid(path);
-      output = boundItem(output, kind, index, context.bindings, path, ref);
+      output = boundItem(output, kind, index, context.bindings, path, ref, item);
     } else {
       for (const rule of [filter ?? {}].flat()) validate(rule, selector, path);
       output = select(output, kind, filter);
@@ -81,6 +84,13 @@ function reference(value, context, path) {
 
 function resolve(value, field, context) {
   const { key: path, type } = field;
+  if (["axis", "plane", "vector"].includes(type) && (value?.ref || typeof value === "string" && value.startsWith("@"))) {
+    const datum = reference(value, context, path);
+    if (type === "vector" && ["Point", "Frame"].includes(datum.datum)) return datum.origin;
+    if (type === "plane" && ["Plane", "Frame"].includes(datum.datum)) return new c.Plane(datum.origin, datum.xDir, datum.normal);
+    if (type === "axis" && ["Axis", "Frame"].includes(datum.datum)) return new c.Axis(datum.origin, datum.direction ?? datum.normal);
+    invalid(path);
+  }
   if (Object.hasOwn(literals, type)) {
     if (!literals[type](value)) invalid(path + " (" + type + ")");
     return value;
@@ -100,10 +110,14 @@ function resolve(value, field, context) {
   const accepts = shapes[type === "sketches" ? "sketch" : multiple ? type.slice(0, -1) : type];
   const result = [reference(value, context, path)].flat();
   if (!list(result, item => accepts(item) || field.acceptsMesh && shapes.mesh(item)) || (!multiple && result.length !== 1)) invalid(path + " (" + type + ")");
+  if (result.length < field.minItems) invalid(path);
   return multiple ? result : result[0];
 }
 
 export function executeCommand(spec, inputs, context) {
+  const issues = issuesFor(spec, inputs);
+  if (issues.length) throw Object.assign(localizedError("命令参数不符合要求", "Invalid command inputs", ": " + issues.map(i => i.key).join(", ")),
+    { code: "INVALID_COMMAND_INPUT", details: { command: spec.id, issues } });
   const args = {};
   for (const key of Object.keys(inputs)) if (!spec.fields.some(field => field.key === key)) invalid(key);
   for (const field of spec.fields) {
@@ -128,6 +142,6 @@ export function dependencies(spec, inputs) {
     if (geometry && typeof input.ref === "string") features.add(input.ref);
     for (const item of Object.values(input)) scan(item, geometry && Array.isArray(input));
   }
-  for (const { key, type } of spec.fields) scan(inputs[key], !Object.hasOwn(literals, type) && type !== "file");
+  for (const { key, type } of spec.fields) scan(inputs[key], type === "vector" || !Object.hasOwn(literals, type) && type !== "file");
   return { features: [...features], parameters: [...parameters] };
 }

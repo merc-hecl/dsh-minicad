@@ -1,3 +1,4 @@
+import { fieldRules } from "../shared/design.js";
 import * as c from "@classcad/smlibwasm";
 import { localizedError } from "../shared/errors.js";
 
@@ -28,10 +29,18 @@ function command(example, id, zh, en, output, parameters, run) {
     const field = { key, type, required: !spec.endsWith("?") };
     if (meshCommands.has(id) && ["body", "bodies"].includes(key)) field.acceptsMesh = true;
     if (type === "number" && !ratios.has(key)) field.unit = angles.has(key) ? "deg" : "mm";
-    return field;
+    return { ...field, ...fieldRules(id, field) };
   });
   const mode = formats.has(output) ? "export" : ["query", "selection"].includes(output) ? "query" : "feature";
   return { example, id, label: { zh, en }, mode, output, fields, run };
+}
+
+function datum(type, origin, direction, xDir) {
+  const point = [...new c.Vector(origin)];
+  if (type === "Point") return { datum: type, origin: point };
+  if (type === "Axis") return { datum: type, origin: point, direction: [...new c.Axis(point, direction).direction] };
+  const p = new c.Plane(point, xDir, direction);
+  return { datum: type, origin: point, normal: [...p.zDir], xDir: [...p.xDir], yDir: [...p.yDir] };
 }
 
 const registry = [
@@ -248,6 +257,10 @@ const registry = [
   command(211, "files.tessellate", "三角网格化", "Tessellate", "mesh", "body:shape tolerance?", ({ body, tolerance }) => c.tessellate(body, tolerance)),
   command(212, "files.meshBoolean", "网格布尔差", "Mesh Boolean", "mesh", "body:mesh tool:mesh", ({ body, tool }) => body.cut(tool)),
   command(213, "files.decimate", "网格减面", "Decimate", "mesh", "body:mesh fraction", ({ body, fraction }) => body.decimate(fraction)),
+  command(null, "datum.point", "基准点", "Datum point", "point", "origin:vector", ({ origin }) => datum("Point", origin)),
+  command(null, "datum.axis", "基准轴", "Datum axis", "axis", "origin:vector direction:vector", ({ origin, direction }) => datum("Axis", origin, direction)),
+  command(null, "datum.plane", "基准面", "Datum plane", "plane", "origin:vector normal:vector xDir:vector?", ({ origin, normal, xDir }) => datum("Plane", origin, normal, xDir)),
+  command(null, "datum.frame", "坐标系", "Coordinate system", "frame", "origin:vector normal:vector xDir:vector", ({ origin, normal, xDir }) => datum("Frame", origin, normal, xDir)),
   command(null, "sketch.onPlane", "基准面草图", "On plane", "sketch", "profile:sketch plane:plane", ({ profile, plane }) => profile.on(plane)),
   command(null, "sketch.boundary", "外轮廓", "Outer wire", "wire", "face:face", ({ face }) => face.outerWire()),
   command(null, "part.item", "提取对象", "Extract item", "shape", "body:shape", ({ body }) => body),

@@ -23,7 +23,7 @@ const localMethods = new Set([
   "rename",
   "open_design", "close_design",
   "select_model",
-  "restore",
+  "restore", "undo", "redo", "set_context",
   "message",
   "api",
   "process_state", "process_history", "checkpoint_file",
@@ -101,7 +101,8 @@ export function createWorker({
     return previewProcess.closing ??= stop(previewProcess.child);
   }
   async function launch(method, params, signal, directory) {
-    const preview = method === "preview_panel";
+    const preview = ["preview_panel", "scene", "validate_commands"].includes(method) ||
+      method === "execute" && params.fromWorkbench && params.commit === false;
     if (previewProcess && (!preview || previewProcess.directory !== directory || previewProcess.closing))
       await closePreview();
     return new Promise((resolve, reject) => {
