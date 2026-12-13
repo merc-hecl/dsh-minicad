@@ -224,9 +224,21 @@ export function apply(ctx) {
     "Read persistent parameters, active output, features, inputs, dependencies, suppression and geometry bindings. Specify a revision or candidate runId, otherwise reads the current model.",
     schema({ modelFile, revision: savedRevision, runId: string }, ["modelFile"]), call("document"),
   );
+  register("cad_context",
+    "Read the shared scene, active object, component, selections, editing feature, rollback position and suggested commands. Supply featureId for upstream and downstream impact, command or group for applicable inputs and unmet prerequisites.",
+    schema({ ...target, featureId: string, command: string, group: string }, ["modelFile", "expectedRevision"]), call("context"));
+  register("cad_set_context",
+    "Update workbench state without a revision. patch accepts active and isolate (object IDs or null), visibility (object ID to boolean), component, editing (feature ID or null), selection (array of {object,kind:'edges'|'faces',index} with object-local indices).",
+    schema({ ...target, patch: parameters }), call("set_context"));
+  register("cad_validate",
+    "Evaluate proposed feature operations and checks without writing history. Returns actual rebuild impact, output, metrics and validation. On failure inspect details.featureId, issues or reference candidates.",
+    schema({ ...target, operations: featureOperationsSchema, checks: checksSchema }, ["modelFile", "expectedRevision", "operations"]),
+    call("validate_commands"));
+  register("cad_undo", "Move to the parent revision. Keep the branch available for redo.", schema(target), call("undo"));
+  register("cad_redo", "Reapply the last undone revision.", schema(target), call("redo"));
   register(
     "cad_execute",
-    "Execute shared commands atomically. Supply operations for modeling OR requests for queries and exports (optional candidate runId). Use set_parameter with a number or {expression:'width / 2'}. Example operations: [{op:'upsert',id:'rim',name:'Rim',command:'sketch.circle',inputs:{radius:8}},{op:'upsert',id:'boss',name:'Boss',command:'part.extrude',inputs:{profile:'@rim',height:4}}]. Features reference earlier objects, @base references the pinned input model. New features become active unless inserted before another. Use activate to change output. Suppress blocks dependents. Rebind after changing selections. Include summary for writes. Use commit:false for a candidate, cad_commit to publish. Example requests: [{command:'measure.volume',inputs:{body:'@boss'}}].",
+    "Execute shared commands atomically. Supply operations for modeling OR requests for queries and exports (optional candidate runId). Use set_parameter with a number or {expression:'width / 2'}. Example operations: [{op:'upsert',id:'rim',name:'Rim',command:'sketch.circle',inputs:{radius:8}},{op:'upsert',id:'boss',name:'Boss',command:'part.extrude',inputs:{profile:'@rim',height:4}}]. Features reference earlier objects, @base references the pinned input model. New features become active unless inserted before another. Use activate to change output. Suppress blocks dependents. Use repair with id, field and value to replace a failed reference. Use component to create or rename a group, assign to move a feature, roll with id to pause after a feature and insert there, roll without id to resume. Include summary for writes. Use commit:false for a candidate, cad_commit to publish. Example requests: [{command:'measure.volume',inputs:{body:'@boss'}}].",
     schema({ ...readTarget, ...buildOptions, operations: featureOperationsSchema, requests: requestsSchema, summary }, ["modelFile", "expectedRevision"]),
     call("execute"),
   );
