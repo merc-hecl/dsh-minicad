@@ -16,6 +16,7 @@ Create geometry, edit features and export files directly in the workbench. Give 
 
 - **CAD commands** — Search and run part, sketch, curve, surface, sheet metal, deformation, selection, measurement, mold, picture and file commands covering the 213 examples in the [SMLibPy catalog](https://smlibpy.classcad.ch/).
 - **Model through conversation** — Create and revise exact solids from natural language or reference drawings, including sheet metal bends and flat pattern checks, independent parts, and part or face colors.
+- **Collaborative edits** — Select a part, drag parameter labels or enter values on the canvas. Review alternatives from the agent, lock dimensions, compare results and adjust a proposal before saving it.
 - **Multi-object design** — Organize solids, surfaces, curves, sketches and datums into components. Share the active object, selection and editing position with the agent. Snap to geometry, move, rotate and edit dimensions on the canvas.
 - **Parametric design** — Rebuild dependent features, inspect the impact of edits and repair geometry references. Undo and redo edits, roll back to insert features, suppress or reorder features and switch outputs.
 - **Inspect and measure** — Solid, wireframe and transparent display, part visibility, sections and exploded views. Measure faces, edges and distances, reference selected geometry in requests, and check part clearance or interference.
@@ -77,6 +78,10 @@ Enable canvas selection, pick edges or faces and choose **Use selection** in the
 Activate, hide or isolate objects in the design tree. Hold Ctrl to select multiple edges or faces. Select edges and open **Fillet** to fill in the body and edges. In **Translate** or **Rotate**, drag an axis handle and hold Shift for 1 mm or 15° increments. Live previews are temporary. Click **Apply** to save a revision.
 
 Select a feature in the timeline and click **Roll back** to insert features after that point. Click **Resume** to rebuild the remaining features. Saving a change after undo creates a branch. The previous branch stays in the version library. The active object supplies command inputs. **Set output** determines which geometry is saved and opened in external CAD applications.
+
+Use the design library at the top left to switch folders and conversations. Select a part to find its parameters and features. Switch to **Faces & edges** to measure geometry or cite it in the current conversation. In direct editing, releasing a label after dragging or confirming a new input saves a revision.
+
+For a parametric model, ask the agent for adjustment options. Locks keep the saved values. Edit the draft, compare it with the saved model and check dependent dimensions and assembly fit. Closing the panel keeps the proposal. **Discard** clears it and **Apply** saves a single revision.
 
 For repeated changes, ask the agent to make a parametric plate with hole positions driven by its dimensions. Then ask to increase the length to 100 mm while keeping the 8 mm edge offsets, or request panel controls for length and offset. Each revision saves the formulas, profiles and features. For an existing standalone part, the agent can keep the current solid as a base and add parametric features on top.
 
