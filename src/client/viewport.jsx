@@ -1,3 +1,4 @@
+import { CanvasDimensions } from "./canvas-dimensions.jsx";
 import { TransformHandles } from "./transform-handles.jsx";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import * as THREE from "three";
@@ -24,7 +25,7 @@ const diffColors = {
   added: [0x16834a, 0x61d994], removed: [0xc33a48, 0xff7b86], unchanged: [0x94a0b0, 0x8f9caf],
 };
 
-export function Viewport({ id, active = true, presentation = "workbench", historyOpen = false, sidebarCollapsed = false, design, diff, wire, transparent = false, resetToken, targets = [], measurementResult, selectionTools, selectionInstant, manipulator, snapRanges, commandLayout, pickingDisabled, onPick, selecting = false, section = null, explode = 0, explodeAxis = "radial", followPreview = true, fitBounds = null, striking = false, onStrike, marks = [], onMarkDelete, onMarkRestrike, onError, t }) {
+export function Viewport({ id, active = true, presentation = "workbench", historyOpen = false, sidebarCollapsed = false, design, diff, wire, transparent = false, resetToken, targets = [], measurementResult, selectionTools, selectionInstant, canvasEdit, manipulator, snapRanges, commandLayout, pickingDisabled, onPick, selecting = false, section = null, explode = 0, explodeAxis = "radial", followPreview = true, fitBounds = null, striking = false, onStrike, marks = [], onMarkDelete, onMarkRestrike, onError, t }) {
   const mount = useRef(null);
   const runtime = useRef(null);
   const cube = useRef(null);
@@ -455,28 +456,30 @@ export function Viewport({ id, active = true, presentation = "workbench", histor
       state.clearPick();
       const preview = selectionProps.current.design?.previewData;
       if (!preview || !state.surface) return;
-      for (const { kind, index } of targets) {
+      for (const { kind, index, count: length = 1, whole } of targets) {
         let highlight;
         if (kind === "faces") {
           let count = 0;
-          for (const owner of preview.faceIndices) if (owner === index) count++;
+          for (const owner of preview.faceIndices) if (owner >= index && owner < index + length) count++;
           const triangles = new Uint32Array(count * 3);
           let offset = 0;
-          for (let i=0; i<preview.faceIndices.length; i++) if (preview.faceIndices[i] === index) {
+          for (let i=0; i<preview.faceIndices.length; i++) if (preview.faceIndices[i] >= index && preview.faceIndices[i] < index + length) {
             triangles.set(preview.indices.subarray(i*3, i*3+3), offset); offset += 3;
           }
           const geometry = new THREE.BufferGeometry();
           geometry.setAttribute("position", state.surface.geometry.getAttribute("position"));
           geometry.setIndex(new THREE.BufferAttribute(triangles, 1));
-          highlight = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ color: state.dark ? 0x8fb8ff : 0x2456a6, transparent: true, opacity: 0.35, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1, clippingPlanes: state.clipping }));
+          highlight = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ color: state.dark ? 0x8fb8ff : 0x518cff, transparent: true, opacity: whole ? 0.12 : 0.62, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1, clippingPlanes: state.clipping }));
           highlight.userData.sharedPosition = true;
         } else {
           const lines = [];
-          for (let i=0; i<preview.edgeIndices.length; i++) if (preview.edgeIndices[i] === index)
+          for (let i=0; i<preview.edgeIndices.length; i++) if (preview.edgeIndices[i] >= index && preview.edgeIndices[i] < index + length)
             for (let j=0;j<6;j++) lines.push(preview.edges[i*6+j]);
+          if (!lines.length) continue;
           const geometry = new LineSegmentsGeometry();
           geometry.setPositions(lines);
-          highlight = new LineSegments2(geometry, new LineMaterial({ color: state.dark ? 0x8fb8ff : 0x2456a6, linewidth: 3, depthWrite: false, clippingPlanes: state.clipping }));
+          highlight = new LineSegments2(geometry, new LineMaterial({ color: state.dark ? 0x8fb8ff : 0x295eae,
+            transparent: true, opacity: whole ? 0.64 : 1, linewidth: whole ? 1.2 : 3, depthWrite: false, clippingPlanes: state.clipping }));
         }
         selectionOverlay.add(highlight);
       }
@@ -702,12 +705,14 @@ export function Viewport({ id, active = true, presentation = "workbench", histor
           const box = rect(selector);
           if (box?.height) area.top = Math.max(area.top, box.bottom - viewport.top + 16);
         }
-        const tree = rect(".mc-scene-tree"), properties = rect(".mc-command-panel");
+        const tree = rect(".mc-scene-tree"), properties = rect(".mc-command-panel, .mc-canvas-panel");
         if (tree?.width) area.left = Math.max(area.left, tree.right - viewport.left + 16);
         if (properties?.width && properties.left - viewport.left - area.left > 160)
           area.right = Math.min(area.right, properties.left - viewport.left - 16);
         const history = rect(".mc-record-reel") ?? rect(".mc-timeline");
         if (history?.height) area.bottom = Math.min(area.bottom, history.top - viewport.top - 16);
+        const toolbar = rect(".mc-native-input[data-open] .mc-canvas-bar");
+        if (toolbar && toolbar.top - viewport.top > h * .55) area.bottom = Math.min(area.bottom, toolbar.top - viewport.top - 18);
         const navigation = rect(".mc-navigation");
         if (navigation?.width && navigation.top - viewport.top < area.bottom && navigation.bottom - viewport.top > area.top)
           area.right = Math.min(area.right, navigation.left - viewport.left - 16);
@@ -906,6 +911,7 @@ export function Viewport({ id, active = true, presentation = "workbench", histor
       cube.current?.sync(camera, controls);
       state.positionSelection();
       state.positionHandles?.();
+      state.positionDimensions?.();
       state.positionMarks();
       renderer.clear();
       if (!contained) {
@@ -1043,7 +1049,10 @@ export function Viewport({ id, active = true, presentation = "workbench", histor
     state.scheduleFit();
     return () => observer.disconnect();
   }, [historyOpen]);
-  useLayoutEffect(() => { runtime.current?.positionSelection(); }, [sidebarCollapsed]);
+  useLayoutEffect(() => {
+    runtime.current?.positionSelection();
+    if (runtime.current?.defaultView) runtime.current.scheduleFit();
+  }, [sidebarCollapsed, !!canvasEdit?.panel]);
   useEffect(() => {
     const s = runtime.current;
     if (!s) return;
@@ -1116,6 +1125,7 @@ export function Viewport({ id, active = true, presentation = "workbench", histor
   }, [wire, design?.previewData]);
   return (
     <div id={id} ref={mount} aria-hidden={!active} className={`mc-viewport ${selecting ? "mc-selecting" : ""} ${striking ? "mc-striking" : ""}`} aria-label="3D">
+      {!!canvasEdit?.dimensions.length && <CanvasDimensions runtime={runtime} canvas={canvasEdit} />}
       {manipulator && <TransformHandles tool={manipulator} runtime={runtime} />}
       {snapRanges && selecting && <div className="mc-snap-marker" hidden ref={snapMarker} />}
       {presentation === "workbench" && <div ref={partHover} className="mc-part-hover mc-panel" hidden />}

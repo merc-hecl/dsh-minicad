@@ -1,4 +1,4 @@
-import React, { useLayoutEffect, useRef } from "react";
+import React, { useLayoutEffect, useRef, useState } from "react";
 import { Vector3 } from "three";
 import { Button, Input } from "@deepseek-ai/dsh-client-ui-primitives";
 
@@ -9,6 +9,7 @@ const numbers = value => String(value).split(",").map(Number);
 export function TransformHandles({ tool, runtime }) {
   const root = useRef(null), drag = useRef(null), vectors = useRef([]);
   const { command, center, value, modify } = tool;
+  const [stepped, setStepped] = useState(false);
   const rotate = command === "part.rotate";
   const translate = command === "part.translate";
   const offset = numbers(value);
@@ -56,11 +57,11 @@ export function TransformHandles({ tool, runtime }) {
       const delta = length < 1e-5 ? x : (y * dx - x * dy) / length;
       const angle = start.angle + delta;
       modify({ axis: { origin: center.join(", "), direction: axes.map((_, i) => +(i === axis)).join(", ") },
-        angle: String(event.shiftKey ? Math.round(angle / 15) * 15 : round(angle)) });
+        angle: String(stepped || event.shiftKey ? Math.round(angle / 15) * 15 : round(angle)) });
     } else if (length > 1e-5) {
       const by = [...start.offset];
       by[axis] += (x * dx + y * dy) / (length * length);
-      by[axis] = event.shiftKey ? Math.round(by[axis]) : round(by[axis]);
+      by[axis] = stepped || event.shiftKey ? Math.round(by[axis]) : round(by[axis]);
       modify({ by: by.join(", ") });
     }
   }
@@ -72,6 +73,8 @@ export function TransformHandles({ tool, runtime }) {
       </Button>
     </div>)}
     <div className="mc-transform-input mc-panel" data-transform={translate || rotate || undefined}>
+      {(translate || rotate) && <Button variant="ghost" size="sm" aria-pressed={stepped}
+        onClick={() => setStepped(!stepped)}>{rotate ? "15°" : "1 mm"}</Button>}
       <span>{tool.label}</span>
       <Input aria-label={tool.label} value={value} onChange={event => modify({ [tool.key]: event.target.value })} />
       <span>{rotate || tool.unit === "deg" ? "°" : translate || tool.unit === "mm" ? "mm" : ""}</span>

@@ -18,10 +18,15 @@ export function useDesignScene(project, setProject, enabled, request, showError)
     return () => controller.abort();
   }, [request, key]);
   const current = key && scene?.key === key ? scene : null;
-  const targets = useMemo(() => !current ? [] : view.selection.flatMap(pick => {
+  const focus = current?.ranges.find(item => item.id === view.focused);
+  const targets = useMemo(() => !current ? [] : focus?.faceCount
+    ? [focus.edgeCount
+      ? { kind: "edges", index: focus.edgeStart, count: focus.edgeCount, whole: true }
+      : { kind: "faces", index: focus.faceStart, count: focus.faceCount, whole: true }]
+    : view.selection.flatMap(pick => {
     const range = current.ranges.find(item => item.id === pick.object);
     return range ? [{ ...pick, index: pick.index + range[offset(pick.kind) + "Start"] }] : [];
-  }), [current, view]);
+  }), [current, view, focus]);
   async function update(patch) {
     try {
       const { viewVersion, ...context } = await request("set_context", { ...target, patch });
@@ -29,12 +34,13 @@ export function useDesignScene(project, setProject, enabled, request, showError)
         ? { ...data, context, viewVersion } : data);
     } catch (error) { showError(error); }
   }
-  function pick(hit, extend) {
+  function pick(hit, extend, whole) {
     if (!hit) return update({ selection: [] });
     const prefix = offset(hit.kind);
     const object = current?.ranges.find(range => hit.index >= range[prefix + "Start"] &&
       hit.index < range[prefix + "Start"] + range[prefix + "Count"]);
     if (!object) return;
+    if (whole && object.faceCount && !extend) return update({ focused: object.id });
     const index = hit.index - object[prefix + "Start"];
     const same = item => item.object === object.id && item.index === index && item.kind === hit.kind;
     const selection = extend ? view.selection.filter(item => !same(item)) : [];

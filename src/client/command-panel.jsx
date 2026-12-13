@@ -123,11 +123,11 @@ function convertFields(spec, values, editing) {
   return Object.fromEntries(spec.fields.map(field => [field.key, convert(field, values[field.key], editing)]).filter(([, v]) => v !== undefined));
 }
 
-export function CommandPanel({ project, language, request, disabled, onApplied, onOperation, onClose, onPreview, workspace, commandKeys, splitTree, t }) {
+export function CommandPanel({ initialTab, project, language, request, disabled, onApplied, onOperation, onClose, onPreview, workspace, commandKeys, splitTree, t }) {
   const tr = (zh, en) => language === "zh" ? zh : en;
   const [commands, setCommands] = useState(() => catalogs.get(request) ?? []);
   const active = useRef(false);
-  const [tab, setTab] = useState("features"), [group, setGroup] = useState("part"), [search, setSearch] = useState("");
+  const [tab, setTab] = useState(initialTab), [group, setGroup] = useState("part"), [search, setSearch] = useState("");
   const [spec, setSpec] = useState(null), [editing, setEditing] = useState(null);
   const [name, setName] = useState(""), [draft, setDraft] = useState({});
   const [parameter, setParameter] = useState(""), [expression, setExpression] = useState("");
@@ -340,7 +340,7 @@ export function CommandPanel({ project, language, request, disabled, onApplied, 
     : item.id.startsWith(group + "."));
   const write = spec?.mode === "feature" || editing;
   const canSet = parameter.trim() && expression.trim();
-  const tree = <DesignTree components={components} features={features} view={view} openFeature={openFeature}
+  const tree = <DesignTree commandName={id => commandById(id) ? label(commandById(id)) : id} components={components} features={features} view={view} openFeature={openFeature}
     update={update} run={run} tr={tr} locked={locked} />;
   const actions = ["part.box", "sketch.rectangle", "part.extrude", "part.fillet", "part.translate", "part.rotate"].map(commandById).filter(Boolean);
   const downstream = editing && dependenciesOf(model, editing.id).downstream;
@@ -376,6 +376,10 @@ export function CommandPanel({ project, language, request, disabled, onApplied, 
       <span className="mc-parameter-version">{busy ? "…" : "v" + project.head}</span>
       <Button variant="ghost" size="sm" icon={<IconCloseOutlineRegular size={16} />} disabled={busy} aria-label={t("close")} onClick={onClose} />
     </header>
+    {model?.rollback && <div className="mc-command-actions">
+      <Button size="sm" variant="outline" onClick={() => navigate("catalog")}>{tr("插入到","Insert after")} · {featureById(model.rollback)?.name}</Button>
+      <Button size="sm" variant="ghost" disabled={locked} onClick={() => run({ operations: [{ op: "roll" }] }, tr("恢复时间线","Resume timeline"))}>{tr("恢复时间线","Resume timeline")}</Button>
+    </div>}
     {spec ? <Button size="sm" variant="ghost" disabled={busy} onClick={() => navigate(tab)}>
       ‹ {options.find(item => item.value === tab).label}
     </Button> : <SegmentedControl id="mc-command-tabs" label={tr("设计", "Design")} options={options} value={tab} onChange={navigate} disabled={busy} />}
@@ -415,6 +419,9 @@ export function CommandPanel({ project, language, request, disabled, onApplied, 
           }).join(" · ")}</div>}
           {editing && <div className="mc-command-actions">
             {spec.output !== "selection" && change("activate", tr("设为输出", "Set output"))}
+            {activeIndex > 0 && <Button size="sm" variant="outline" disabled={locked}
+              onClick={() => run({ operations: [{ op: "roll", id: features[activeIndex-1].id }] }, tr("回滚到此之前","Roll back before") + " · " + editing.name)}>
+              {tr("回滚到此之前","Roll back before")}</Button>}
             {change("suppress", editing.suppressed ? tr("解除抑制", "Resume") : tr("抑制", "Suppress"), { suppressed: !editing.suppressed })}
             {!!Object.keys(editing.bindings).length && change("rebind", tr("重新绑定", "Rebind"))}
             {activeIndex > 0 && change("move", tr("上移", "Move up"), { before: features[activeIndex - 1].id })}
@@ -442,6 +449,8 @@ export function CommandPanel({ project, language, request, disabled, onApplied, 
               const state = states.get(item.id);
               return <Button key={item.id} variant="ghost" size="sm" disabled={!state.available} onClick={() => choose(item)}>
                 {label(item)}
+                {state.available && !!state.score && <small>{tr("预填","Prefill")} · {Object.keys(state.inputs).filter(key =>
+                  item.fields.some(f => f.key === key && geometry(f.type))).map(key => tr(fields[key], title(key))).join(", ")}</small>}
                 {!state.available && <small>{tr("缺少", "Missing ")}{state.missing.map(key => tr(fields[key], title(key))).join(", ")}</small>}
               </Button>;
             })}

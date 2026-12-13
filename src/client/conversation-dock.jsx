@@ -7,10 +7,10 @@ import { PluginIcon } from "./plugin-icon.jsx";
 import { useFloatingInput } from "./use-floating-input.js";
 
 const EMPTY = { running: false, waiting: false, pending: false, todos: [], activities: [] };
-export const ConversationDock = forwardRef(function ConversationDock({ children, running, operationActor, userOperation,
+export const ConversationDock = forwardRef(function ConversationDock({ children, toolbar, running, operationActor, userOperation,
   hidden, embedded, t, statusTarget, revision, latestRevision, onCancel, onRunning, onStart, onSessionRecord, onReveal, onFocusComposer }, ref) {
-  const [open, setOpen] = useState(false), [expanded, setExpanded] = useState(false);
-  const [pinned, setPinned] = useState(false);
+  const [open, setOpen] = useState(true), [expanded, setExpanded] = useState(false);
+  const [pinned, setPinned] = useState(true);
   const [native, setNative] = useState(EMPTY), [pending, setPending] = useState(false);
   const [feedback, setFeedback] = useState(null), [dismissed, setDismissed] = useState(false);
   const input = useRef(null), statusPanel = useRef(null), wasRunning = useRef(false);
@@ -118,6 +118,7 @@ export const ConversationDock = forwardRef(function ConversationDock({ children,
     <section ref={input} className="mc-bottom mc-native-input" {...floating.handlers}
       data-open={visible || undefined} data-waiting={native.waiting || undefined} data-instant={!pointerModality() || undefined}
       inert={!visible ? "" : undefined} aria-hidden={!visible} aria-label={t(native.waiting ? "answer" : "openInput")}>
+      {visible && !native.waiting && toolbar}
       {!native.waiting && <Tooltip label={t(pinned ? "unpinInput" : "pinInput")} portal>
         <Button className="mc-input-grip" variant="ghost" aria-pressed={pinned}
           aria-label={t(pinned ? "unpinInput" : "pinInput")} onKeyDown={floating.nudge}
@@ -127,6 +128,7 @@ export const ConversationDock = forwardRef(function ConversationDock({ children,
         if (!running && !native.running) setPending(true); }, onSessionState: setNative,
       onRestored: () => { setPending(false); setFeedback("error"); reveal(); } })}
     </section>
+    {!visible && !hidden && !embedded && toolbar}
     {statusTarget && !hidden && createPortal(status, statusTarget)}
   </>;
 });

@@ -1,3 +1,5 @@
+import { sourceFeature } from "./canvas-model.js";
+import { dependenciesOf } from "../shared/design.js";
 import React, { useState } from "react";
 import { Button, DisclosureRow, IconFolderOpenRegular, IconFolderCloseRegular, Input, Switch } from "@deepseek-ai/dsh-client-ui-primitives";
 
@@ -6,7 +8,19 @@ const types = {
   Sketch: "草图", Point: "基准点", Axis: "基准轴", Plane: "基准面", Frame: "坐标系",
 };
 
-export function DesignTree({ components, features, view, openFeature, update, run, tr, locked }) {
+export function DesignTree({ components, features, view, openFeature, update, run, tr, locked, commandName }) {
+  const [query, setQuery] = useState("");
+  const [showAll, setShowAll] = useState(false);
+  const [intermediate, setIntermediate] = useState(false);
+  const term = query.trim().toLowerCase();
+  const object = view.objects.find(o => o.id === (view.focused ?? view.selection[0]?.object));
+  const source = object && sourceFeature(object, new Map(features.map(f => [f.id,f])));
+  const history = source && !showAll && !term ? new Set([source.id, ...dependenciesOf({ features },source.id).upstream]) : null;
+  const matches = feature => {
+    if (history) return history.has(feature.id);
+    return !term || [feature.name, feature.id, feature.command, commandName(feature.command),
+      ...feature.dependencies.parameters].join(" ").toLowerCase().includes(term);
+  };
   const [collapsed, setCollapsed] = useState([]);
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
@@ -20,7 +34,7 @@ export function DesignTree({ components, features, view, openFeature, update, ru
     const isolated = view.isolate === obj.id;
     return <div key={obj.id} className="mc-object-row">
       <Button size="sm" variant="ghost" aria-pressed={obj.id === view.active} disabled={locked}
-        onClick={() => update({ active: obj.id, component: obj.component, selection: [], isolate: null, visibility: { [obj.id]: true } })}>
+        onClick={() => update({ focused: obj.id, component: obj.component, selection: [], isolate: null, visibility: { [obj.id]: true } })}>
         <span>{obj.name} · {tr(types[obj.type], obj.type)}</span>
       </Button>
       <Button size="sm" variant="ghost" disabled={locked} aria-pressed={isolated}
@@ -30,16 +44,26 @@ export function DesignTree({ components, features, view, openFeature, update, ru
     </div>;
   }
   return <div className="mc-design-tree">
+    <div className="mc-tree-search">
+      <Input placeholder={tr("搜索特征或参数","Search features or parameters")} value={query} onChange={e => setQuery(e.target.value)} />
+      <div className="mc-command-actions">
+        {source && !term && <Button size="sm" variant="ghost" aria-pressed={!showAll} onClick={() => setShowAll(!showAll)}>
+          {tr("所选零件","Selected part")}</Button>}
+        <Button size="sm" variant="ghost" aria-pressed={intermediate} onClick={() => setIntermediate(!intermediate)}>
+          {tr("中间对象","Intermediate objects")}</Button>
+      </div>
+    </div>
     {components.map(c => {
-      const open = !collapsed.includes(c.id);
-      const contents = features.filter(f => f.component === c.id);
+      const open = !!term || !collapsed.includes(c.id);
+      const contents = features.filter(f => f.component === c.id && matches(f));
+      if (!contents.length && (term || history)) return null;
       return <DisclosureRow key={c.id} open={open} expandable expandOnRowClick title={c.name}
         icon={open ? <IconFolderOpenRegular /> : <IconFolderCloseRegular />}
         onToggle={() => setCollapsed(open ? [...collapsed, c.id] : collapsed.filter(id => id !== c.id))}>
         <div className="mc-tree-group">
           <div className="mc-command-actions">
             <Button size="sm" variant="ghost" disabled={locked || view.component === c.id}
-              onClick={() => update({ component: c.id })}>{view.component === c.id ? tr("当前组件", "Active component") : tr("激活组件", "Activate")}</Button>
+              onClick={() => update({ component: c.id, selection: [], active: view.objects.find(o => o.component === c.id && view.shown.includes(o.id))?.id ?? null })}>{view.component === c.id ? tr("当前组件", "Active component") : tr("激活组件", "Activate")}</Button>
             {!contents.length && c.id !== "root" && <Button size="sm" variant="ghost" disabled={locked}
               onClick={() => run({ operations: [{ op: "remove_component", id: c.id }] }, tr("删除组件", "Delete component"))}>{tr("删除", "Delete")}</Button>}
           </div>
@@ -49,9 +73,9 @@ export function DesignTree({ components, features, view, openFeature, update, ru
               onClick={() => openFeature(item)}>
               <span>{item.name} · {item.id}{item.deferred ? tr(" · 未重建", " · Deferred") : item.suppressed ? tr(" · 已抑制", " · Suppressed") :
                 item.blockedBy.length ? tr(" · 已阻塞", " · Blocked") : ""}</span>
-              <small>{[...item.dependencies.features, ...item.dependencies.parameters].join(", ")}</small>
+              <small>{commandName(item.command)}</small>
             </Button>
-            {view.objects.filter(obj => !obj.selection && obj.ref === item.id).map(renderObject)}
+            {view.objects.filter(obj => !obj.selection && obj.ref === item.id && (obj.visible || intermediate || view.shown.includes(obj.id))).map(renderObject)}
           </div>)}
         </div>
       </DisclosureRow>;

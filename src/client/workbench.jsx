@@ -1,3 +1,5 @@
+import { CanvasBar, CanvasPanel, CanvasModes } from "./canvas-tools.jsx";
+import { useCanvasEdit } from "./use-canvas-edit.js";
 import { useDesignScene } from "./design-scene.js";
 import { InspectionPanel, visiblePreview } from "./inspection-panel.jsx";
 import React, {
@@ -81,7 +83,7 @@ export function Workbench({
   ).active;
   const [projects, setProjects] = useState([]),
     [project, setProject] = useState(null);
-  const [panelCollapsed, setPanelCollapsed] = useState(false);
+  const [panelCollapsed, setPanelCollapsed] = useState(true);
   const [treeSpace, setTreeSpace] = useState(false);
   const [layoutWidth, setLayoutWidth] = useState("wide");
   const narrow = layoutWidth === "narrow";
@@ -167,6 +169,7 @@ export function Workbench({
   const [operationActor, setOperationActor] = useState(null), [userOperation, setUserOperation] = useState(null);
   useEffect(() => { setUserOperation(null); setOperationActor(null); }, [project?.id, project?.modelFile, project?.activeSessionId]);
   const commandKeys = useRef(null);
+  const [commandTab, setCommandTab] = useState("features");
   const [commandsOpen, setCommandsOpen] = useState(false), [commandPreview, setCommandPreview] = useState(null);
   useEffect(() => { setCommandsOpen(false); }, [project?.id, project?.modelFile]);
   const [parameterPanelOpen, setParameterPanelOpen] = useState(false);
@@ -319,7 +322,7 @@ export function Workbench({
       .then(async (p) => {
         if (!alive.current) return;
         const first = p.find(item => item.id === initialProject.current) || p[0];
-        if (!first) { clearSelection(); return; }
+        if (!first) { setPanelCollapsed(false); clearSelection(); return; }
         await load(first.id);
       })
       .catch((e) => {
@@ -626,8 +629,8 @@ export function Workbench({
     });
   }
   function selectTool(tool) { setError(null); setActiveTool(tool); }
-  async function addSelectedReferences({ note }) {
-    const captured = { targets: selectionTargets, projectId: selected,
+  async function addSelectedReferences({ note, targets = selectionTargets }) {
+    const captured = { targets, projectId: selected,
       modelFile: project.modelFile, expectedRevision: project.head, sessionId: project.activeSessionId };
     const currentContext = () => alive.current && selection.current === captured.projectId
       && projectRef.current?.modelFile === captured.modelFile && projectRef.current?.activeSessionId === captured.sessionId;
@@ -691,6 +694,25 @@ export function Workbench({
     if (selection.length) workspace.update({ active: selection[0].object, selection, isolate: null,
       visibility: Object.fromEntries(selection.map(item => [item.object, true])) });
   }, [selectionTargets]);
+  const canvas = useCanvasEdit({ project, workspace, language, request,
+    enabled: sceneVisible && !commandsVisible && !processDesign && !recordOpen,
+    disabled: busy || running || nativeRunning || project?.workingTreeChanged, onApplied: refreshAppliedModel,
+    onOperation: setUserOperation, showError });
+  const scenePicking = commandsVisible || !!canvas;
+  useEffect(() => {
+    if (canvas?.panel && narrow) setPanelCollapsed(true);
+  }, [canvas?.panel, narrow]);
+  function openCommands(tab, feature) {
+    if (feature) workspace.update({ editing: feature });
+    canvas?.open(null);
+    setCommandTab(tab);
+    setCommandsOpen(true);
+  }
+  function measureSelection(targets) {
+    setSelectionTargets(targets);
+    setSelecting(true);
+    setActiveTool("measure");
+  }
   function closeCommands() {
     if (project.context.editing) workspace.update({ editing: null });
     setCommandsOpen(false);
@@ -707,11 +729,13 @@ export function Workbench({
     previewData: timelapseFrame.previewData,
   } : null, [timelapseFrame, project?.modelFile]);
   const parameterPanelVisible = parameterPanelOpen && !!project?.parameterPanel && !viewOpen && !instrumentOpen && !timelapseOpen && !diffOpen && !versionLibraryOpen && !selecting && !recordOpen;
+  const quickParameters = !!canvas?.job || (!project?.parameterPanel && !!canvas?.fields.length);
+  const controlsOpen = quickParameters ? canvas.panel === "parameters" : parameterPanelVisible;
   const parameterPanelKey = JSON.stringify([project?.id, project?.modelFile, project?.head, project?.parameterPanel?.id]);
   const parameterPreviewDesign = parameterPanelVisible && !project.workingTreeChanged && parameterPreview?.key === parameterPanelKey
     ? parameterPreview.design : null;
   const commandPreviewDesign = commandsVisible && commandPreview?.head === project.head && commandPreview.modelFile === project.modelFile ? commandPreview : null;
-  const originalDesign = timelapseOpen ? timelapseDesign || design : versionLibraryOpen ? libraryDesign : diffOpen ? design : processDesign || commandPreviewDesign || workspace.scene || parameterPreviewDesign || design;
+  const originalDesign = timelapseOpen ? timelapseDesign || design : versionLibraryOpen ? libraryDesign : diffOpen ? design : processDesign || commandPreviewDesign || canvas?.preview || workspace.scene || parameterPreviewDesign || design;
   const displayedDesign = useMemo(() => originalDesign && ({ ...originalDesign,
     previewData: visiblePreview(originalDesign.previewData, originalDesign.parts, diffOpen || versionLibraryOpen ? [] : hiddenParts) }), [originalDesign, hiddenParts, diffOpen, versionLibraryOpen]);
   const viewExtent = useMemo(() => {
@@ -753,6 +777,8 @@ export function Workbench({
       ref={workbench}
       className="mc-workbench"
       data-layout-width={layoutWidth}
+      data-canvas-panel={canvas?.panel || undefined}
+      data-command-panel={commandsVisible || undefined}
       data-project-panel-collapsed={sidebarCollapsed || undefined}
       data-version-library-open={versionLibraryOpen || undefined}
       data-session-record-open={recordOpen || undefined}
@@ -800,6 +826,13 @@ export function Workbench({
           commandKeys.current?.(event);
           if (event.defaultPrevented) return;
         }
+        if (canvas && event.key === "Escape" && !event.isComposing && !event.defaultPrevented &&
+          !event.target.closest('input,textarea,[contenteditable="true"],[role="dialog"],[role="menu"]')) {
+          if (canvas.panel) canvas.open(null);
+          else if (canvas.selected) canvas.update({ selection: [] });
+          else dock.current?.keyDown(event);
+          return;
+        }
         dock.current?.keyDown(event);
         if (event.defaultPrevented) return;
         if (diffOpen && event.key === "Escape" && !event.defaultPrevented && !event.target.closest('[role="dialog"],[role="menu"]')) { event.preventDefault(); setDiffOpen(false); }
@@ -827,23 +860,24 @@ export function Workbench({
         section={section.axis ? section : null}
         explode={commandsVisible ? 0 : explode}
         explodeAxis={explodeAxis}
-        followPreview={!timelapseOpen && !parameterPreviewDesign && !commandPreviewDesign}
+        followPreview={!timelapseOpen && !parameterPreviewDesign && !commandPreviewDesign && !canvas?.job && !canvas?.hasChanges}
+        canvasEdit={canvas}
         fitBounds={timelapseOpen ? timelapseBounds : null}
         striking={instrumentOpen}
         onStrike={handleStrike}
         marks={instrumentMarks}
         onMarkDelete={deleteInstrumentEvent}
         onMarkRestrike={restrikeInstrumentEvent}
-        selecting={commandsVisible ? !!workspace.scene && !commandPreviewDesign && !processDesign && !modal && !appMenu : pickingActive}
+        selecting={scenePicking ? !!workspace.scene && !canvas?.preview && !commandPreviewDesign && !processDesign && !modal && !appMenu : pickingActive}
         commandLayout={commandsVisible && (treeSpace || sidebarCollapsed && layoutWidth === "wide" ? "split" : "compact")}
         manipulator={commandsVisible && !processDesign ? workspace.manipulator : null}
         snapRanges={commandsVisible && workspace.snapping ? workspace.scene?.ranges : null}
-        targets={commandsVisible ? workspace.targets : selectionTargets}
+        targets={scenePicking ? workspace.targets : selectionTargets}
         selectionInstant={selectionInstant}
         pickingDisabled={busy || versionLibraryOpen}
         measurementResult={!commandsVisible && pickingActive && activeTool === "measure" && selectionTargets.length === 2 ? measurementResult : null}
-        onPick={commandsVisible ? workspace.pick : pickGeometry}
-        selectionTools={!commandsVisible && project && <SelectionTools targets={selectionTargets} tool={pickingActive ? activeTool : null}
+        onPick={scenePicking ? (hit, extend) => workspace.pick(hit, extend, canvas?.pickMode === "part") : pickGeometry}
+        selectionTools={!scenePicking && project && <SelectionTools targets={selectionTargets} tool={pickingActive ? activeTool : null}
           onToolChange={selectTool} onClear={clearGeometrySelection}
           onRemove={reference => { if (!busy) setSelectionTargets(current => current.filter(target => target.reference !== reference)); }}
           referenceDisabled={busy || !sessionReference || sessionReference.sessionId !== project.activeSessionId}
@@ -865,6 +899,7 @@ export function Workbench({
             aria-expanded={!sidebarCollapsed} aria-controls="mc-design-library"
             onClick={() => {
               if ((narrow || recordNeedsRoom) && sidebarCollapsed) { closeVersionLibrary(); setDiffOpen(false); setRecordOpen(false); }
+              if (narrow && sidebarCollapsed) canvas?.open(null);
               setPanelCollapsed(!sidebarCollapsed);
             }} />
           <div className="mc-header-document">
@@ -884,7 +919,7 @@ export function Workbench({
           <div className="mc-header-action-group">
             <Btn icon={IconPlusOutlineRegular} label={language === "zh" ? "CAD 命令" : "CAD commands"} aria-pressed={commandsVisible}
               disabled={!project || busy || diffOpen || versionLibraryOpen || !!processDesign}
-              onClick={() => { setParameterPanelOpen(false); setViewOpen(false); setInstrumentOpen(false); closeTimelapse(); setRecordOpen(false); setSelecting(false); clearGeometrySelection(); if (commandsVisible) closeCommands(); else setCommandsOpen(true); }} />
+              onClick={() => { setParameterPanelOpen(false); setViewOpen(false); setInstrumentOpen(false); closeTimelapse(); setRecordOpen(false); setSelecting(false); clearGeometrySelection(); if (commandsVisible) closeCommands(); else openCommands("features"); }} />
             <Btn icon={IconRefreshOutlineRegular} label={t("resetView")} onClick={() => setResetView(value => value + 1)} />
             <Btn icon={currentDisplayMode === "wire" ? WireframeViewIcon : currentDisplayMode === "transparent" ? TransparentViewIcon : SolidViewIcon}
               label={`${t("displayMode")} · ${modeLabel(currentDisplayMode)}`}
@@ -894,10 +929,14 @@ export function Workbench({
               aria-expanded={viewOpen} aria-controls={viewOpen ? "mc-view-panel" : undefined}
               disabled={!project?.head || busy || diffOpen || versionLibraryOpen || !!processDesign}
               onClick={toggleViewPanel} />
-            <Btn icon={IconSlidersTwoOutlineRegular} label={t("parameterPanel")} aria-pressed={parameterPanelVisible}
-              aria-expanded={parameterPanelVisible} aria-controls={parameterPanelVisible ? "mc-parameter-panel" : undefined}
-              disabled={!project?.parameterPanel || busy || running || nativeRunning || diffOpen || versionLibraryOpen || !!processDesign}
-              onClick={() => { setViewOpen(false); setInstrumentOpen(false); closeTimelapse(); setRecordOpen(false); clearGeometrySelection(); setSelecting(false); setParameterPanelOpen(!parameterPanelVisible); }} />
+            <Btn icon={IconSlidersTwoOutlineRegular} label={quickParameters ? canvas.tr("驱动参数","Parameters") : t("parameterPanel")} aria-pressed={controlsOpen}
+              aria-expanded={controlsOpen} aria-controls={parameterPanelVisible ? "mc-parameter-panel" : undefined}
+              disabled={!quickParameters && !project?.parameterPanel || busy || running || nativeRunning || diffOpen || versionLibraryOpen || !!processDesign}
+              onClick={() => {
+                if (quickParameters) return canvas.open(controlsOpen ? null : "parameters");
+                setViewOpen(false); setInstrumentOpen(false); closeTimelapse(); setRecordOpen(false);
+                clearGeometrySelection(); setSelecting(false); setParameterPanelOpen(!parameterPanelVisible);
+              }} />
             <Btn icon={InstrumentIcon} label={t("instrument")} aria-pressed={instrumentOpen}
               disabled={!project?.head || busy || diffOpen || versionLibraryOpen || timelapseOpen || !!processDesign}
               onClick={toggleInstrument} />
@@ -960,15 +999,17 @@ export function Workbench({
         hidden={hiddenParts} setHidden={setHiddenParts}
         busy={modelSwitchDisabled} onModel={selectModelFile} onMenuOpenChange={setModelMenu}
         onClose={() => { clearGeometrySelection(); setSelecting(false); }} t={t} />}
-      {commandsVisible && <CommandPanel key={measurementKey} project={project} language={language} request={request} t={t}
-        disabled={busy || running || nativeRunning || project.workingTreeChanged}
+      {canvas && <CanvasModes canvas={canvas} commands={openCommands} />}
+      {canvas?.panel && <CanvasPanel key={measurementKey + canvas.panel + (canvas.focus ?? "")} canvas={canvas} commands={openCommands} />}
+      {commandsVisible && <CommandPanel initialTab={commandTab} key={measurementKey} project={project} language={language} request={request} t={t}
+        disabled={busy || running || nativeRunning || project.workingTreeChanged || !!project.context.proposal}
         workspace={workspace} commandKeys={commandKeys} splitTree={treeSpace || sidebarCollapsed && layoutWidth === "wide"}
         onClose={closeCommands} onOperation={setUserOperation} onPreview={setCommandPreview}
         onApplied={refreshAppliedModel} />}
       {parameterPanelVisible && <ParameterPanel
         key={parameterPanelKey} project={project} language={language}
         previewKey={parameterPanelKey} previewActive={!!parameterPreviewDesign && !processDesign} onPreview={setParameterPreview}
-        disabled={busy || running || nativeRunning || project.workingTreeChanged} request={request} t={t} onClose={() => setParameterPanelOpen(false)}
+        disabled={busy || running || nativeRunning || project.workingTreeChanged || !!project.context.proposal} request={request} t={t} onClose={() => setParameterPanelOpen(false)}
         onOperation={setUserOperation}
         onApplied={refreshAppliedModel} />}
       {viewOpen && project?.head > 0 && <ViewPanel section={section} explode={explode} explodeAxis={explodeAxis}
@@ -990,6 +1031,8 @@ export function Workbench({
       <div id="mc-session-record-host" className="mc-session-record-host" ref={setRecordHost} />
       <ConversationDock key={project?.activeSessionId || "none"} ref={dock} t={t} hidden={versionLibraryOpen}
         embedded={recordOpen}
+        toolbar={canvas && <CanvasBar canvas={canvas} commands={openCommands} measure={measureSelection}
+          reference={targets => addSelectedReferences({ targets, note: "" })} />}
         running={running} operationActor={operationActor} userOperation={userOperation} statusTarget={statusTarget} revision={project?.head || 0} latestRevision={project?.revisions[0]?.revision || 0}
         onSessionRecord={openSessionRecord} onReveal={closeSessionRecord}
         onFocusComposer={() => { const sessionId = project?.activeSessionId; if (sessionId) focusComposer(sessionId); }}
