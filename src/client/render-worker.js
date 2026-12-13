@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { decodePreview } from "../shared/preview.js";
-import { addModelLights, modelSurface, surfaceColorUpdater } from "./model-surface.js";
+import { addModelLights, defaultSurfaceColor, edgeColor, edgeOpacity, modelSurface, surfaceColorUpdater } from "./model-surface.js";
 
 const photoDirections = {
   isometric: [1, -1, 1],
@@ -21,11 +21,13 @@ async function capture(buffer, views) {
     addModelLights(scene);
     const surface = modelSurface(preview);
     scene.add(surface);
-    surfaceColorUpdater(surface, preview)(0xd8dee8);
+    surfaceColorUpdater(surface, preview)(defaultSurfaceColor);
     if (preview.edges.length) {
       const geometry = new THREE.BufferGeometry();
       geometry.setAttribute("position", new THREE.BufferAttribute(preview.edges, 3));
-      scene.add(new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ color: 0x546176 })));
+      scene.add(new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({
+        color: edgeColor, transparent: true, opacity: edgeOpacity, depthWrite: false,
+      })));
     }
     const bounds = new THREE.Box3().setFromObject(surface);
     const center = bounds.getCenter(new THREE.Vector3());

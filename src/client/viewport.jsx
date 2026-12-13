@@ -9,7 +9,7 @@ import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { Button, pointerModality, Tag, IconTrashOutlineRegular, IconRefreshOutlineRegular } from "@deepseek-ai/dsh-client-ui-primitives";
 import { defaultIdFormats, geometryLabel, geometryReference } from "../shared/geometry-ids.js";
 import { ViewCube } from "./view-cube.jsx";
-import { addModelLights, modelSurface, surfaceColorUpdater, surfaceGeometry } from "./model-surface.js";
+import { addGroundShadow, addModelLights, defaultSurfaceColor, edgeColor, edgeOpacity, modelSurface, surfaceColorUpdater, surfaceGeometry } from "./model-surface.js";
 
 function scaleStep(value) {
   const power = 10 ** Math.floor(Math.log10(value));
@@ -85,7 +85,8 @@ export function Viewport({ id, active = true, presentation = "workbench", histor
     scene.add(selectionOverlay);
     const measurementOverlay = new THREE.Group();
     scene.add(measurementOverlay);
-    addModelLights(scene);
+    const keyLight = addModelLights(scene);
+    const ground = contained ? null : addGroundShadow(scene, renderer, keyLight);
     const grid = new THREE.Group();
     grid.position.z = -0.01;
     const gridScene = new THREE.Scene();
@@ -250,6 +251,7 @@ export function Viewport({ id, active = true, presentation = "workbench", histor
           if (color) geometry.setAttribute("color", color);
           geometry.setIndex(new THREE.BufferAttribute(indices, 1));
           const mesh = new THREE.Mesh(geometry, state.surface.material);
+          mesh.castShadow = true;
           mesh.visible = !state.wire;
           mesh.userData.sharedAttributes = true;
           partGroup.add(mesh);
@@ -264,8 +266,8 @@ export function Viewport({ id, active = true, presentation = "workbench", histor
           const edgeGeometry = new LineSegmentsGeometry();
           edgeGeometry.setPositions(segments);
           const lines = new LineSegments2(edgeGeometry, new LineMaterial({
-            color: 0x9ca8b8, linewidth: 1, worldUnits: false, alphaToCoverage: true,
-            transparent: true, opacity: 0.65, depthWrite: false, clippingPlanes: state.clipping,
+            color: edgeColor, linewidth: 1, worldUnits: false, alphaToCoverage: true,
+            transparent: true, opacity: edgeOpacity, depthWrite: false, clippingPlanes: state.clipping,
           }));
           lines.userData.ownMaterial = true;
           partGroup.add(lines);
@@ -275,18 +277,23 @@ export function Viewport({ id, active = true, presentation = "workbench", histor
       state.model.add(group);
       state.explodedGroup = group;
     };
+    const explodedBounds = new THREE.Box3();
     state.applyExplode = () => {
       const active = state.explode > 0 && !!state.explodedGroup;
+      explodedBounds.makeEmpty();
       if (state.explodedGroup) {
         state.explodedGroup.visible = active;
         for (const partGroup of state.explodedGroup.children) {
           const offset = partGroup.userData.offsets?.[state.explodeAxis] || partGroup.userData.offsets?.radial;
           if (offset) partGroup.position.copy(offset).multiplyScalar(state.explode);
+          if (active && partGroup.children.length)
+            explodedBounds.union(partGroup.userData.box.clone().translate(partGroup.position));
         }
       }
       if (state.surface) state.surface.visible = !active && !state.wire;
       if (state.edges) state.edges.visible = !active;
       state.explodedActive = active;
+      if (state.surface) ground?.fit(active ? explodedBounds : state.bounds);
       invalidate();
     };
     state.setExplode = (explode, preview, parts) => {
@@ -682,10 +689,7 @@ export function Viewport({ id, active = true, presentation = "workbench", histor
       const bounds = override ? override.clone() : state.bounds.clone();
       if (!override) {
         if (state.diffBounds) bounds.copy(state.diffBounds);
-        else if (state.explodedGroup && state.explode > 0)
-          for (const partGroup of state.explodedGroup.children)
-            if (partGroup.children.length)
-              bounds.union(partGroup.userData.box.clone().translate(partGroup.position));
+        else if (state.explodedActive) bounds.union(explodedBounds);
       }
       const center = bounds.isEmpty() ? state.center : bounds.getCenter(new THREE.Vector3());
       const target = center.clone();
@@ -868,19 +872,21 @@ export function Viewport({ id, active = true, presentation = "workbench", histor
         if (o.isLineSegments2) {
           o.material.color.set(state.wire
             ? (state.dark ? 0x8fb8ff : 0x2456a6)
-            : (state.dark ? 0x515e73 : 0x9ca8b8));
+            : edgeColor);
           o.material.linewidth = state.wire ? 1.8 : 1;
-          o.material.opacity = state.wire ? 1 : 0.65;
+          o.material.opacity = state.wire ? 1 : edgeOpacity;
         }
       });
-      state.setSurfaceColor?.(state.dark ? 0xabb3c0 : 0xd8dee8);
+      state.setSurfaceColor?.(defaultSurfaceColor);
       diffModel.traverse(o => {
         const kind = o.userData.diffKind;
         if (kind) o.material.color.set(diffColors[kind][state.dark ? 1 : 0]);
       });
       model.visible = !state.diffActive;
       gridTheme();
-      selectionOverlay.traverse(item => { if (item.material) item.material.color.set(state.dark ? 0x8fb8ff : 0x2456a6); });
+      selectionOverlay.traverse(item => {
+        if (item.material) item.material.color.set(state.dark ? 0x8fb8ff : item.isLineSegments2 ? 0x295eae : 0x518cff);
+      });
       invalidate();
     }
     state.theme = theme;
@@ -919,6 +925,8 @@ export function Viewport({ id, active = true, presentation = "workbench", histor
         renderer.render(gridScene, gridCamera);
         renderer.clearDepth();
       }
+      if (ground) ground.floor.visible = !!state.surface && !state.wire && !state.transparent &&
+        !state.sectionActive && !state.diffActive && !!state.surface.geometry.index.count;
       renderer.render(scene, camera);
       if (turn) invalidate();
     }
@@ -956,6 +964,7 @@ export function Viewport({ id, active = true, presentation = "workbench", histor
           else o.material?.dispose();
         });
       }
+      ground?.dispose();
       renderer.dispose();
       renderer.forceContextLoss();
       renderer.domElement.remove();
@@ -986,6 +995,7 @@ export function Viewport({ id, active = true, presentation = "workbench", histor
       return;
     }
     const mesh = modelSurface(preview, s.clipping);
+    mesh.castShadow = true;
     s.model.add(mesh);
     s.surface = mesh;
     s.setSurfaceColor = surfaceColorUpdater(mesh, preview);
@@ -997,8 +1007,8 @@ export function Viewport({ id, active = true, presentation = "workbench", histor
       const edgeGeometry = new LineSegmentsGeometry();
       edgeGeometry.setPositions(preview.edges);
       const lines = new LineSegments2(edgeGeometry, new LineMaterial({
-        color: 0x9ca8b8, linewidth: 1, worldUnits: false, alphaToCoverage: true,
-        transparent: true, opacity: 0.65, depthWrite: false, clippingPlanes: s.clipping,
+        color: edgeColor, linewidth: 1, worldUnits: false, alphaToCoverage: true,
+        transparent: true, opacity: edgeOpacity, depthWrite: false, clippingPlanes: s.clipping,
       }));
       s.model.add(lines);
       s.edges = lines;
