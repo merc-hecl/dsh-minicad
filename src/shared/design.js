@@ -1,5 +1,7 @@
 import { localizedError } from "./errors.js";
 
+import { updateReview } from "./proposal.js";
+
 const geometry = new Set("part parts shape shapes mesh sketch sketches curve curves edge edges face faces surface surfaces wire".split(" "));
 const positives = new Set("length width radius majorRadius minorRadius outerRadius depth sinkRadius boreRadius boreDepth rx ry size tolerance step length2".split(" "));
 const positiveCounts = new Set(["count", "xCount", "yCount", "stripes"]);
@@ -91,8 +93,20 @@ export function designContext(state, view) {
     const object = objects.find(obj => obj.id === item.object);
     return { ...item, ref: object.ref, item: object.item };
   });
-  return { active, isolate, visibility, shown, selection, objects, editing: view?.editing ?? null,
+  return { focused: shown.includes(view?.focused) ? view.focused : null, locks: view?.locks ?? {}, proposal: view?.proposal ?? null, active, isolate, visibility, shown, selection, objects, editing: view?.editing ?? null,
     component: state?.featureModel?.components.find(c => c.id === view?.component)?.id ?? "root" };
+}
+
+export function rebuiltView(previous, next, prior) {
+  const view = prior ?? {};
+  const visible = new Set(designObjects(previous).filter(o => o.visible).map(o => o.id));
+  const visibility = { ...view.visibility };
+  for (const item of designObjects(next))
+    if (!item.visible && visible.has(item.id)) delete visibility[item.id];
+  const component = next.featureModel?.components.find(c => c.id === view.component)?.id;
+  const sameOutput = previous?.featureModel?.output === next.featureModel?.output;
+  return { locks: view.locks, visibility, component,
+    ...(sameOutput ? { active: view.active, focused: view.focused, isolate: view.isolate } : {}) };
 }
 
 export function commandContext(spec, context, features, editing) {
@@ -185,6 +199,12 @@ export function updateView(state, prior, patch) {
     if (patch.editing && !state.featureModel?.features.some(f => f.id === patch.editing)) fail();
     view.editing = patch.editing;
   }
+  if (patch.selection || Object.hasOwn(patch, "active")) view.focused = null;
+  if (patch.focused) {
+    if (!known(patch.focused)) fail();
+    view.active = view.focused = patch.focused;
+    view.selection = [];
+  }
   if (patch.selection) {
     view.selection = patch.selection.map(({ object, kind, index, point }) => {
       const obj = view.objects.find(item => item.id === object);
@@ -193,6 +213,6 @@ export function updateView(state, prior, patch) {
       return { object, kind, index, point };
     });
   }
-  const { active, isolate, visibility, selection, editing, component } = designContext(state, view);
-  return { active, isolate, visibility, selection, editing, component };
+  const { active, focused, isolate, visibility, selection, editing, component } = designContext(state, view);
+  return { active, focused, isolate, visibility, selection, editing, component, ...updateReview(state?.featureModel, view, patch) };
 }

@@ -110,3 +110,45 @@ test("worker shares component membership, mixed mesh topology and transient prev
   assert.equal((await call("undo", 2)).design.geometryType, "mesh");
   assert.equal((await call("redo", 1)).workingTreeChanged, false);
 });
+
+test("shared proposal rebuilds unlocked dimensions, persists edits and applies once", async t => {
+  const call = await workspace(t);
+  const set = (id, value) => ({ op: "set_parameter", id, value });
+  await call("execute", 0, { operations: [set("w", 10), set("h", 4), set("l", { expression: "2*w" }),
+    feature("plate", "part.box", { length: { parameter: "l" }, width: { parameter: "w" }, height: { parameter: "h" } })] });
+  await call("set_context", 1, { patch: { lock: { id: "h", locked: true } } });
+  await assert.rejects(call("execute", 1, { operations: [set("h", 7)] }), /Locked parameter/);
+  const options = [{ label: "Wide", values: { w: 12, h: 6 } }, { label: "Duplicate", values: { w: 12 } }];
+  const { proposal } = await call("propose", 1, { title: "Width", options });
+  assert.equal(proposal.options.length, 1);
+  assert.ok(Math.abs(proposal.options[0].metrics.volume - 1152) < 1e-5);
+  assert.equal((await call("get", 1)).head, 1);
+  const review = { id: proposal.id, version: 1 };
+  await call("set_context", 1, { patch: { review: { ...review, values: { w: 14 } } } });
+  await assert.rejects(call("execute", 1, { operations: [set("w", 12)], review }));
+  const context = await call("context", 1);
+  assert.deepEqual(context.proposal.draft, { w: 14 });
+  const result = await call("execute", 1, { operations: [set("w", 14)], fromWorkbench: true, review: { ...review, version: 2 } });
+  assert.equal(result.head, 2);
+  assert.equal(result.design.featureModel.values.l, 28);
+  assert.equal(result.context.proposal, null);
+  assert.deepEqual(result.context.locks, { h: 4 });
+  const next = await call("propose", 2, { title: "Narrow", options });
+  await call("set_context", 2, { patch: { review: { id: next.proposal.id, version: 1, dismiss: true } } });
+  assert.equal((await call("get", 2)).head, 2);
+  assert.equal((await call("context", 2)).proposal, null);
+});
+
+test("transform hides the consumed original in preview and after saving an explicitly shown body", async t => {
+  const call = await workspace(t);
+  const { context } = await call("execute", 0, { operations: [box] });
+  await call("set_context", 1, { patch: { focused: context.active, visibility: { [context.active]: true } } });
+  assert.equal((await call("context", 1)).focused, context.active);
+  const operations = [feature("moved", "part.translate", { body: "@box", by: [25, 0, 0] })];
+  const trial = await call("execute", 1, { operations, fromWorkbench: true, commit: false, scene: true });
+  assert.deepEqual(trial.ranges.map(r => r.ref), ["moved"]);
+  await call("execute", 1, { operations });
+  const scene = await call("scene", 2);
+  assert.deepEqual(scene.ranges.map(r => r.ref), ["moved"]);
+  assert.deepEqual(scene.ranges[0].center, trial.ranges[0].center);
+});

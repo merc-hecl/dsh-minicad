@@ -6,7 +6,7 @@ import { validate } from "../shared/cad-schema.js";
 import { localizedError } from "../shared/errors.js";
 import { featureOperationsSchema, requestsSchema } from "../shared/features.js";
 import { dependencies, executeCommand, invalid } from "./command-inputs.js";
-import { designContext } from "../shared/design.js";
+import { designContext, rebuiltView } from "../shared/design.js";
 import { datumShape, documentObjects, scenePreview } from "./design-scene.js";
 import { lookup } from "./commands.js";
 import { resolveParameters } from "./parameters.js";
@@ -218,7 +218,8 @@ export function editFeatures(options) {
   const active = model.features.find(item => item.id === model.output);
   const output = objects.get(model.output);
   const shape = presentation(output, active?.name ?? "base", active?.uid ?? "base");
-  const scene = options.scene ? scenePreview(designContext({ featureModel: model }, { visibility: options.scene.visibility }), objects, true) : undefined;
+  const state = { featureModel: model };
+  const scene = options.scene ? scenePreview(designContext(state, rebuiltView(options.base?.state, state, options.scene)), objects, true) : undefined;
   return { shape, featureModel: model, featureChanges, scene };
 }
 

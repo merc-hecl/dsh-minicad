@@ -1,4 +1,5 @@
-import { designContext, updateView } from "../shared/design.js";
+import { distinctOptions, parameterEdits, requireLocks } from "../shared/proposal.js";
+import { designContext, updateView, rebuiltView } from "../shared/design.js";
 import { appendErrorDetail, localizedError } from "../shared/errors.js";
 import { defaultIdFormats, validateIdFormat } from "../shared/geometry-ids.js";
 import fs from "node:fs";
@@ -322,6 +323,23 @@ export class Store {
     result.design = state;
     const panelFile = saved && join(saved.folder, "panel.json");
     result.parameterPanel = panelFile && fs.existsSync(panelFile) ? panelView(readJson(panelFile), result.head) : null;
+    if (state?.featureModel) {
+      const history = new Map(model.revisions.map(item => [item.revision, item]));
+      const fields = new Map();
+      for (let entry = history.get(result.head); entry; entry = history.get(entry.parent)) {
+        const file = join(directory, entry.folder, "panel.json");
+        if (!fs.existsSync(file)) continue;
+        const panel = readJson(file);
+        for (const operation of panel.featureOperations ?? []) {
+          if (operation.op !== "set_parameter" || fields.has(operation.id)) continue;
+          const field = panel.fields.find(f => f.key === operation.value?.parameter);
+          if (field && ["integer", "number"].includes(field.type))
+            fields.set(operation.id, { id: operation.id, label: field.label, step: field.step, unit: field.unit });
+        }
+        if (fields.size) break;
+      }
+      result.dimensionFields = [...fields.values()];
+    }
     result.parameterPanelRecipes = supportedPanelRecipes(state);
     result.revisions = [
       ...(task.models[task.modelFile]?.revisions || []),
@@ -371,6 +389,7 @@ export class Store {
       extraFiles = new Map(),
       writeWorkingFiles = true,
       previewBytes,
+      review,
       actor = "agent",
       processRunId,
     } = {},
@@ -392,9 +411,13 @@ export class Store {
         history,
         `v${String(revision).padStart(4, "0")}-${suffix++}`,
       );
+    const pending = model.view?.proposal;
+    if ((pending || review) && (!pending || pending.id !== review?.id || pending.version !== review.version))
+      throw localizedError("请先处理当前提案", "Resolve the current proposal first");
+    requireLocks(state.featureModel, model.view?.locks);
+    model.view = rebuiltView(model.view && expected ? this.snapshot(key, expected, modelFile)?.state : null, state, model.view);
     model.head = revision;
     model.redo = [];
-    model.view = { visibility: model.view?.visibility, component: state.featureModel?.components.find(c => c.id === model.view?.component)?.id };
     model.viewVersion = id();
     model.updated = time;
     model.revisions.push({
@@ -680,7 +703,7 @@ export class Store {
     requirePassedChecks(state.validation);
     const finishedRun = { ...run, phase: "done", committedRevision: run.candidateRevision, updated: now() };
     this.record(key, modelFile, state, api.saveShape(shape), args.summary, head, inputs, new Map([...materials, ...journal.archive(finishedRun)]), {
-      actor: run.actor, processRunId: run.id, selectModel: !args.preserveSelection, extraFiles: new Map([[journal.manifest(run.id), jsonBytes(finishedRun)]]),
+      review: args.review, actor: run.actor, processRunId: run.id, selectModel: !args.preserveSelection, extraFiles: new Map([[journal.manifest(run.id), jsonBytes(finishedRun)]]),
     });
     return { ...this.project(key, modelFile), committed: true, diagnostics };
   }
@@ -1073,6 +1096,29 @@ export class Store {
       const { preview, ...result } = await this.dispatch("execute", { ...args, commit: false, fromWorkbench: true });
       return result;
     }
+    if (method === "propose") {
+      this.expect(row.head, args);
+      const model = task.models[modelFile];
+      const view = model?.view;
+      const previous = view?.proposal;
+      if (previous?.id !== args.replaceId || previous?.version !== args.replaceVersion) throw new Conflict();
+      const graph = this.snapshot(key, row.head, modelFile)?.state.featureModel;
+      const options = distinctOptions(graph, args.options, view?.locks ?? {});
+      if (!options.length) throw localizedError("没有可应用的参数变更", "No unlocked changes to propose");
+      for (const option of options) {
+        const trial = await this.dispatch("execute", { projectId: key, modelFile, expectedRevision: row.head,
+          operations: parameterEdits(option.values), fromWorkbench: true, commit: false });
+        option.metrics = trial.metrics;
+      }
+      const [, latest, current] = this.locate(key);
+      const destination = current.models[modelFile];
+      if (destination.head !== row.head || destination.viewVersion !== model.viewVersion) throw new Conflict();
+      const proposal = { id: id(), version: 1, title: args.title, baseRevision: row.head, options, draft: options[0].values };
+      destination.view = { ...view, proposal };
+      destination.viewVersion = id();
+      this.saveWorkspace(root, latest);
+      return { head: row.head, modelFile, proposal, committed: false };
+    }
     if (method === "execute") {
       const { expectedRevision, requests, checks, summary, commit, fromWorkbench, preserveSelection } = args;
       let { operations } = args;
@@ -1089,7 +1135,10 @@ export class Store {
         return { modelFile, head: row.head, results };
       }
       if (!operations || args.runId) throw localizedError("请提供建模操作", "Supply operations for the saved version");
-      const component = task.models[modelFile]?.view?.component;
+      const view = task.models[modelFile]?.view;
+      if (args.review && (!view?.proposal || view.proposal.id !== args.review.id || view.proposal.version !== args.review.version ||
+          !isDeepStrictEqual(operations, parameterEdits(view.proposal.draft)))) throw new Conflict();
+      const component = view?.component;
       if (component && component !== "root" && Array.isArray(operations)) {
         const existing = new Set(this.snapshot(key, row.head, modelFile)?.state.featureModel?.features.map(f => f.id));
         operations = operations.map(op => op.op === "upsert" && !existing.has(op.id) && !op.component ? { ...op, component } : op);
@@ -1101,13 +1150,16 @@ export class Store {
           directory, shape: base && !base.state.featureModel ? await this.shape(base) : null,
           featureContext: { ...this.featureContext(key, modelFile, base), scene: args.scene ? task.models[modelFile]?.view ?? {} : undefined },
         });
+        requireLocks(featureModel, view?.locks);
         const { preview, metrics, parts, geometryType } = api.describeShape(shape, true);
         const validation = buildValidation(api, shape, { checks, parameters: featureModel.values }, api.modelScope(key, modelFile), row.head);
         requirePassedChecks(validation);
         return { head: row.head, modelFile, metrics, parts, geometryType, validation, committed: false, featureChanges, output: featureModel.output,
-          preview: scene?.preview ?? Buffer.from(encodePreview(preview)).toString("base64") };
+          values: featureModel.values, ranges: scene?.ranges,
+          ...(args.pairs ? { fit: api.inspectFit(shape, args.pairs) } : {}),
+          preview: scene ? scene.preview : Buffer.from(encodePreview(preview)).toString("base64") };
       }
-      return this.build(key, { modelFile, expectedRevision, featureOperations: operations, checks, summary, commit, fromWorkbench, preserveSelection });
+      return this.build(key, { modelFile, expectedRevision, featureOperations: operations, checks, summary, commit, fromWorkbench, preserveSelection, review: args.review });
     }
     if (method === "build" || method === "edit" || method === "import")
       return this.build(key, args, method === "edit");
@@ -1194,6 +1246,7 @@ export class Store {
       if (revision == null || !model || (!revision && method !== "undo"))
         throw localizedError("版本不存在", "Version not found");
       if (revision !== row.head) {
+        if (model.view?.proposal) throw localizedError("请先处理当前提案", "Resolve the current proposal first");
         const saved = this.snapshot(key, revision, modelFile);
         const files = paths(directory, modelFile, saved?.state ?? current.state);
         if (this.project(key, modelFile).workingTreeChanged || (!current && files.some(path => fs.existsSync(path))))
