@@ -324,14 +324,15 @@ body[data-ds-dark-theme] .mc-instrument-anchor { box-shadow: 0 0 0 1.5px #15181d
 .mc-header-actions {
   justify-self: end;
   width: var(--mc-tool-panel-width);
+  min-width: max-content;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 4px;
+  gap: 2px;
   padding: 4px;
 }
 .mc-header-actions.mc-panel { border-radius: var(--dsw-radius-lg); }
-.mc-header-action-group { display: flex; align-items: center; flex: none; gap: 4px; }
+.mc-header-action-group { display: flex; align-items: center; flex: none; gap: 1px; }
 .mc-header-status {
   justify-self: center; width: max-content; min-width: 40px;
   max-width: min(360px, max(40px, calc(100cqw - 560px))); position: relative;
