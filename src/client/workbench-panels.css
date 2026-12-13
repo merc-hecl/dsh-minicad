@@ -248,3 +248,9 @@ html[data-input-modality="keyboard"] :is(.mc-native-input, .mc-version-library, 
   .mc-timeline { right: var(--mc-gutter); }
   .mc-command-panel.mc-parameter-panel { top: calc(var(--mc-tool-panel-top) + 52px); max-height: calc(100% - var(--mc-tool-panel-top) - 132px); }
 }
+
+.mc-canvas-field, .mc-canvas-line, .mc-canvas-pair, .mc-canvas-step { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.mc-canvas-pair { justify-content: space-between; gap: 12px; color: var(--mc-muted); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.mc-canvas-pair > span:last-child { color: var(--mc-text); text-align: right; }
+.mc-diff-metrics { width: 100%; max-height: 40vh; display: grid; gap: 8px; font-size: 12px; }
+.mc-diff-metrics .mc-canvas-pair span { white-space: normal; }

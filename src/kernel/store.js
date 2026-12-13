@@ -78,6 +78,28 @@ function buildValidation(api, shape, args, scope, revision) {
     : { passed: null, checks: [], results: [] };
 }
 
+function metricComparison(base, target) {
+  const before = base.featureModel?.values ?? {}, after = target.featureModel?.values ?? {};
+  const definitions = state => new Map(state.featureModel?.features.map(({ id, name, command, inputs, suppressed }) =>
+    [id, { name, command, inputs, suppressed }]));
+  const previous = definitions(base), next = definitions(target);
+  const features = [...new Set([...previous.keys(), ...next.keys()])].filter(id =>
+    !isDeepStrictEqual(previous.get(id), next.get(id))).map(id => ({
+      id, name: (next.get(id) ?? previous.get(id)).name,
+      change: !previous.has(id) ? "added" : !next.has(id) ? "removed" : "modified",
+    }));
+  const parameters = [...new Set([...Object.keys(before), ...Object.keys(after)])]
+    .filter(id => before[id] !== after[id]).map(id => ({ id, before: before[id], after: after[id] }));
+  const a = new Map(base.parts?.map(part => [part.id, part]));
+  const b = new Map(target.parts?.map(part => [part.id, part]));
+  const parts = [...new Set([...a.keys(), ...b.keys()])].flatMap(id => {
+    const from = a.get(id), to = b.get(id);
+    if (from && to && ["volume", "center", "size"].every(k => isDeepStrictEqual(from[k], to[k]))) return [];
+    return [{ id, name: (to ?? from).name, before: from, after: to }];
+  });
+  return { mode: "metrics", lengthUnit: "mm", volumeUnit: "mm3", before: base.metrics, after: target.metrics, parameters, features, parts };
+}
+
 function requirePassedChecks(validation) {
   if (validation.passed === false)
     throw Object.assign(localizedError("尺寸检查未通过，当前版本未被覆盖", "dimensional checks failed; saved revision retained"), { validation });
@@ -968,11 +990,16 @@ export class Store {
         shapes.push(await this.shape(target));
         const revisions = { projectId: key, modelFile, baseRevision: base.state.revision,
           targetRevision: candidate?.run.candidateRevision ?? target.state.revision };
-        if (summary) return { ...revisions,
-          ...(candidate ? { runId: candidate.run.id, candidateBaseRevision: candidate.run.baseRevision, committed: false } : { committed: true }),
-          ...api.compareGeometry(...shapes),
-        };
-        const regions = api.compareShapes(...shapes);
+        if (summary) Object.assign(revisions, candidate ? { runId: candidate.run.id,
+          candidateBaseRevision: candidate.run.baseRevision, committed: false } : { committed: true });
+        let regions;
+        try {
+          if (summary) return { ...revisions, ...api.compareGeometry(...shapes) };
+          regions = api.compareShapes(...shapes);
+        } catch (error) {
+          if (!/manifold|boolean|\bcut\b|intersect/i.test(error.message)) throw error;
+          return { ...revisions, ...metricComparison(base.state, target.state) };
+        }
         return {
           ...revisions,
           ...Object.fromEntries(Object.entries(regions).map(([name, region]) => [name, region ? {

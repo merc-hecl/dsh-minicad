@@ -14,7 +14,7 @@ export function VersionDiff({ project, request, onResult, onClose, t, language }
     let disposed = false;
     setResult(null); setError(null); onResult(null);
     request("compare", { projectId: project.id, modelFile: project.modelFile, baseRevision, targetRevision }, controller.signal)
-      .then(data => { if (!disposed) { setResult(data); onResult(data); } })
+      .then(data => { if (!disposed) { setResult(data); onResult(data.mode === "metrics" ? null : data); } })
       .catch(error => { if (!disposed && error.name !== "AbortError") setError(errorDetail(error)); });
     return () => { disposed = true; controller.abort(); onResult(null); };
   }, [project.id, project.modelFile, baseRevision, targetRevision, request, onResult]);
@@ -40,7 +40,17 @@ export function VersionDiff({ project, request, onResult, onClose, t, language }
       <Button className="mc-diff-close" variant="ghost" size="sm" icon={<IconCloseOutlineRegular size={16} />} aria-label={t("closeDiff")} onClick={onClose} />
     </div>
     <div className="mc-diff-legend" aria-live="polite">
-      {result ? <>
+      {result?.mode === "metrics" ? <div className="mc-diff-metrics mc-panel-scroll">
+        <strong>{language === "zh" ? "尺寸与体积对比 · 布尔差不可用" : "Dimensions and volume · Boolean unavailable"}</strong>
+        {["sizeX", "sizeY", "sizeZ", "volume"].map((key,i) => <div key={key} className="mc-canvas-pair">
+          {["X","Y","Z",language === "zh" ? "体积" : "Volume"][i]}
+          <span>{number.format(result.before[key])} → {number.format(result.after[key])} {i === 3 ? "mm³" : "mm"}</span></div>)}
+        {result.parameters.map(p => <div className="mc-canvas-pair" key={p.id}>{p.id}<span>{p.before ?? "—"} → {p.after ?? "—"}</span></div>)}
+        {result.features.map(f => <div key={f.id} className="mc-canvas-pair">{f.name}
+          <span>{language === "zh" ? { added: "新增", removed: "移除", modified: "修改" }[f.change] : f.change}</span></div>)}
+        {result.parts.map(p => <div className="mc-canvas-pair" key={p.id}>{p.name}
+          <span>{p.before ? number.format(p.before.volume) : "—"} → {p.after ? number.format(p.after.volume) : "—"} mm³</span></div>)}
+      </div> : result ? <>
         {["added", "removed", "unchanged"].map(kind => <span key={kind} data-diff-kind={kind}>
           <i aria-hidden="true" />{t(`diff.${kind}`)}<span>{number.format(result[kind]?.volume || 0)} mm³</span>
         </span>)}
