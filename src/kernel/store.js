@@ -451,13 +451,17 @@ export class Store {
       const original = await this.shape(saved), result = await this.shape(candidate);
       try {
         api.requireNames(result);
-        const difference = saved.state.metrics.solidCount ? api.compareShapes(original, result) : {};
+
         const tolerance = Math.max(1, saved.state.metrics.volume) * 1e-8;
         const relationshipsChanged = panel.relationshipOperations &&
           !isDeepStrictEqual(saved.state.relationships ?? [], candidate.state.relationships ?? []);
         const buildingChanged = panel.buildingOperations && !isDeepStrictEqual(saved.state.building, candidate.state.building);
         const featuresChanged = panel.featureOperations &&
           !isDeepStrictEqual(saved.state.featureModel, candidate.state.featureModel);
+        const sameGraph = panel.featureOperations && !featuresChanged &&
+          ["sizeX", "sizeY", "sizeZ", "volume", "solidCount", "faceCount"].every(k =>
+            Math.abs(saved.state.metrics[k] - candidate.state.metrics[k]) <= Math.max(1, saved.state.metrics[k]) * 1e-8);
+        const difference = !sameGraph && saved.state.metrics.solidCount ? api.compareShapes(original, result) : {};
         if (trial.validation.passed === false || relationshipsChanged || buildingChanged || featuresChanged ||
             [difference.added, difference.removed].some(region => region && region.metrics.volume > tolerance))
           throw Object.assign(localizedError("面板初始值未保持当前模型或尺寸检查失败", "Panel defaults must preserve the current geometry and model parameters and pass dimensional checks"), { validation: trial.validation });
