@@ -16,7 +16,8 @@ Create geometry, edit features and export files directly in the workbench. Give 
 
 - **CAD commands** — Search and run part, sketch, curve, surface, sheet metal, deformation, selection, measurement, mold, picture and file commands covering the 213 examples in the [SMLibPy catalog](https://smlibpy.classcad.ch/).
 - **Model through conversation** — Create and revise exact solids from natural language or reference drawings, including sheet metal bends and flat pattern checks, independent parts, and part or face colors.
-- **Parametric design** — Reference sketches, surfaces, solids and selections by feature ID. Edit dimensions and formulas to rebuild dependent features, suppress or reorder features and switch outputs.
+- **Multi-object design** — Organize solids, surfaces, curves, sketches and datums into components. Share the active object, selection and editing position with the agent. Snap to geometry, move, rotate and edit dimensions on the canvas.
+- **Parametric design** — Rebuild dependent features, inspect the impact of edits and repair geometry references. Undo and redo edits, roll back to insert features, suppress or reorder features and switch outputs.
 - **Inspect and measure** — Solid, wireframe and transparent display, part visibility, sections and exploded views. Measure faces, edges and distances, reference selected geometry in requests, and check part clearance or interference.
 - **Review revisions and processes** — Branch, switch and restore in the version tree, review modeling steps and geometry differences, and export design replays as WebM or GIF.
 - **Manage designs and conversations** — Share a design across conversations and read their history; save an independent copy or generate model variants.
@@ -72,6 +73,10 @@ For a Desktop npm installation, uninstall through **Plugins** and reinstall by p
 For manual modeling, open **CAD commands** in the toolbar, add `width = 80` under **Parameters**, then choose **Commands → Sketch → Rectangle**. Bind the width to that parameter, set height to 50 and click **Apply**. Choose **Part → Extrude**, select the rectangle and enter a height of 6. Open **Features** to edit a feature, inspect its dependencies or switch outputs. Lengths use millimeters and angles use degrees. Separate coordinates with commas, points with semicolons and grid rows with `|`.
 
 Enable canvas selection, pick edges or faces and choose **Use selection** in the corresponding field. Save selection commands such as **Parallel** as features to reuse them later. Queries and file generation leave revision history unchanged. Place import files under `resources/` in the design folder. Generated files go to `exports/`.
+
+Activate, hide or isolate objects in the design tree. Hold Ctrl to select multiple edges or faces. Select edges and open **Fillet** to fill in the body and edges. In **Translate** or **Rotate**, drag an axis handle and hold Shift for 1 mm or 15° increments. Live previews are temporary. Click **Apply** to save a revision.
+
+Select a feature in the timeline and click **Roll back** to insert features after that point. Click **Resume** to rebuild the remaining features. Saving a change after undo creates a branch. The previous branch stays in the version library. The active object supplies command inputs. **Set output** determines which geometry is saved and opened in external CAD applications.
 
 For repeated changes, ask the agent to make a parametric plate with hole positions driven by its dimensions. Then ask to increase the length to 100 mm while keeping the 8 mm edge offsets, or request panel controls for length and offset. Each revision saves the formulas, profiles and features. For an existing standalone part, the agent can keep the current solid as a base and add parametric features on top.
 
