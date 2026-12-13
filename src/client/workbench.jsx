@@ -1,3 +1,4 @@
+import { useDesignScene } from "./design-scene.js";
 import { InspectionPanel, visiblePreview } from "./inspection-panel.jsx";
 import React, {
   useCallback,
@@ -81,12 +82,14 @@ export function Workbench({
   const [projects, setProjects] = useState([]),
     [project, setProject] = useState(null);
   const [panelCollapsed, setPanelCollapsed] = useState(false);
+  const [treeSpace, setTreeSpace] = useState(false);
   const [layoutWidth, setLayoutWidth] = useState("wide");
   const narrow = layoutWidth === "narrow";
   useLayoutEffect(() => {
     const element = workbench.current;
     let previous;
     const resize = () => {
+      setTreeSpace(element.clientWidth >= 1240);
       const next = element.clientWidth <= 760 ? "narrow" : element.clientWidth <= 1000 ? "medium" : "wide";
       if (next === previous) return;
       previous = next;
@@ -163,6 +166,7 @@ export function Workbench({
   const [progress, setProgress] = useState(null), [processDesign, setProcessDesign] = useState(null);
   const [operationActor, setOperationActor] = useState(null), [userOperation, setUserOperation] = useState(null);
   useEffect(() => { setUserOperation(null); setOperationActor(null); }, [project?.id, project?.modelFile, project?.activeSessionId]);
+  const commandKeys = useRef(null);
   const [commandsOpen, setCommandsOpen] = useState(false), [commandPreview, setCommandPreview] = useState(null);
   useEffect(() => { setCommandsOpen(false); }, [project?.id, project?.modelFile]);
   const [parameterPanelOpen, setParameterPanelOpen] = useState(false);
@@ -388,7 +392,7 @@ export function Workbench({
         if (state.title && state.title !== projectRef.current?.title) {
           setProject((current) => current ? { ...current, title: state.title } : current);
         }
-        if (projectRef.current && (state.parameterPanelId !== (projectRef.current.parameterPanel?.id || null) || JSON.stringify(state.models) !== JSON.stringify(projectRef.current.models) || state.activeSessionId !== projectRef.current.activeSessionId || state.head !== projectRef.current.head || state.modelVersion !== projectRef.current.modelVersion || state.workspaceDirectory !== projectRef.current.workspaceDirectory || state.modelFile !== projectRef.current.modelFile)) {
+        if (projectRef.current && (state.parameterPanelId !== (projectRef.current.parameterPanel?.id || null) || JSON.stringify(state.models) !== JSON.stringify(projectRef.current.models) || state.activeSessionId !== projectRef.current.activeSessionId || state.head !== projectRef.current.head || state.viewVersion !== projectRef.current.viewVersion || state.modelVersion !== projectRef.current.modelVersion || state.workspaceDirectory !== projectRef.current.workspaceDirectory || state.modelFile !== projectRef.current.modelFile)) {
           const p = await api("get", { projectId: selected });
           if (!disposed && selection.current === selected) {
             setProject(p);
@@ -663,6 +667,34 @@ export function Workbench({
   const hasAssemblyParts = design?.parts?.length > 1;
   const hasModelChoices = project?.models.length > 1;
   const commandsVisible = commandsOpen && !!project && !viewOpen && !instrumentOpen && !timelapseOpen && !diffOpen && !versionLibraryOpen && !recordOpen && !parameterPanelOpen;
+  const sceneVisible = commandsVisible || !!design?.featureModel && !selecting && !viewOpen && !instrumentOpen && !timelapseOpen &&
+    !diffOpen && !versionLibraryOpen && !parameterPanelOpen && !explode;
+  const workspace = useDesignScene(project, setProject, sceneVisible, request, showError);
+  useEffect(() => {
+    if (!selectionActive || commandsVisible || !project?.head) return;
+    if (!selectionTargets.length) {
+      if (project.context.selection.length) workspace.update({ selection: [] });
+      return;
+    }
+    const output = design.featureModel?.output ?? "base";
+    const objects = project.context.objects.filter(obj => obj.ref === output);
+    const selection = selectionTargets.flatMap(({ kind, index, point }) => {
+      const key = kind === "faces" ? "face" : "edge";
+      let start = 0;
+      for (const [i, obj] of objects.entries()) {
+        const count = obj.counts?.[kind] ?? design.parts?.[i]?.[key + "Count"] ?? Infinity;
+        if (index < start + count) return [{ object: obj.id, kind, index: index - start, point }];
+        start += count;
+      }
+      return [];
+    });
+    if (selection.length) workspace.update({ active: selection[0].object, selection, isolate: null,
+      visibility: Object.fromEntries(selection.map(item => [item.object, true])) });
+  }, [selectionTargets]);
+  function closeCommands() {
+    if (project.context.editing) workspace.update({ editing: null });
+    setCommandsOpen(false);
+  }
   const inspectionVisible = selectionActive && !commandsVisible && (hasAssemblyParts || hasModelChoices);
   const displayModes = diffOpen ? ["solid", "wire"] : ["solid", "wire", "transparent"];
   const currentDisplayMode = diffOpen && transparent ? "solid" : displayMode;
@@ -679,7 +711,7 @@ export function Workbench({
   const parameterPreviewDesign = parameterPanelVisible && !project.workingTreeChanged && parameterPreview?.key === parameterPanelKey
     ? parameterPreview.design : null;
   const commandPreviewDesign = commandsVisible && commandPreview?.head === project.head && commandPreview.modelFile === project.modelFile ? commandPreview : null;
-  const originalDesign = timelapseOpen ? timelapseDesign || design : versionLibraryOpen ? libraryDesign : diffOpen ? design : processDesign || commandPreviewDesign || parameterPreviewDesign || design;
+  const originalDesign = timelapseOpen ? timelapseDesign || design : versionLibraryOpen ? libraryDesign : diffOpen ? design : processDesign || commandPreviewDesign || workspace.scene || parameterPreviewDesign || design;
   const displayedDesign = useMemo(() => originalDesign && ({ ...originalDesign,
     previewData: visiblePreview(originalDesign.previewData, originalDesign.parts, diffOpen || versionLibraryOpen ? [] : hiddenParts) }), [originalDesign, hiddenParts, diffOpen, versionLibraryOpen]);
   const viewExtent = useMemo(() => {
@@ -763,6 +795,11 @@ export function Workbench({
           dismissVersionLibrary();
           return;
         }
+        if (commandsVisible && !event.isComposing && !event.defaultPrevented &&
+          !event.target.closest('input,textarea,[contenteditable="true"],[role="dialog"],[role="menu"],[data-trigger-menu]')) {
+          commandKeys.current?.(event);
+          if (event.defaultPrevented) return;
+        }
         dock.current?.keyDown(event);
         if (event.defaultPrevented) return;
         if (diffOpen && event.key === "Escape" && !event.defaultPrevented && !event.target.closest('[role="dialog"],[role="menu"]')) { event.preventDefault(); setDiffOpen(false); }
@@ -788,22 +825,25 @@ export function Workbench({
         wire={wire}
         transparent={!diffOpen && transparent}
         section={section.axis ? section : null}
-        explode={explode}
+        explode={commandsVisible ? 0 : explode}
         explodeAxis={explodeAxis}
-        followPreview={!timelapseOpen && !parameterPreviewDesign}
+        followPreview={!timelapseOpen && !parameterPreviewDesign && !commandPreviewDesign}
         fitBounds={timelapseOpen ? timelapseBounds : null}
         striking={instrumentOpen}
         onStrike={handleStrike}
         marks={instrumentMarks}
         onMarkDelete={deleteInstrumentEvent}
         onMarkRestrike={restrikeInstrumentEvent}
-        selecting={pickingActive && !commandPreviewDesign}
-        targets={selectionTargets}
+        selecting={commandsVisible ? !!workspace.scene && !commandPreviewDesign && !processDesign && !modal && !appMenu : pickingActive}
+        commandLayout={commandsVisible && (treeSpace || sidebarCollapsed && layoutWidth === "wide" ? "split" : "compact")}
+        manipulator={commandsVisible && !processDesign ? workspace.manipulator : null}
+        snapRanges={commandsVisible && workspace.snapping ? workspace.scene?.ranges : null}
+        targets={commandsVisible ? workspace.targets : selectionTargets}
         selectionInstant={selectionInstant}
         pickingDisabled={busy || versionLibraryOpen}
-        measurementResult={pickingActive && activeTool === "measure" && selectionTargets.length === 2 ? measurementResult : null}
-        onPick={pickGeometry}
-        selectionTools={project && <SelectionTools targets={selectionTargets} tool={pickingActive ? activeTool : null}
+        measurementResult={!commandsVisible && pickingActive && activeTool === "measure" && selectionTargets.length === 2 ? measurementResult : null}
+        onPick={commandsVisible ? workspace.pick : pickGeometry}
+        selectionTools={!commandsVisible && project && <SelectionTools targets={selectionTargets} tool={pickingActive ? activeTool : null}
           onToolChange={selectTool} onClear={clearGeometrySelection}
           onRemove={reference => { if (!busy) setSelectionTargets(current => current.filter(target => target.reference !== reference)); }}
           referenceDisabled={busy || !sessionReference || sessionReference.sessionId !== project.activeSessionId}
@@ -844,7 +884,7 @@ export function Workbench({
           <div className="mc-header-action-group">
             <Btn icon={IconPlusOutlineRegular} label={language === "zh" ? "CAD 命令" : "CAD commands"} aria-pressed={commandsVisible}
               disabled={!project || busy || diffOpen || versionLibraryOpen || !!processDesign}
-              onClick={() => { setParameterPanelOpen(false); setViewOpen(false); setInstrumentOpen(false); closeTimelapse(); setRecordOpen(false); setCommandsOpen(!commandsVisible); }} />
+              onClick={() => { setParameterPanelOpen(false); setViewOpen(false); setInstrumentOpen(false); closeTimelapse(); setRecordOpen(false); setSelecting(false); clearGeometrySelection(); if (commandsVisible) closeCommands(); else setCommandsOpen(true); }} />
             <Btn icon={IconRefreshOutlineRegular} label={t("resetView")} onClick={() => setResetView(value => value + 1)} />
             <Btn icon={currentDisplayMode === "wire" ? WireframeViewIcon : currentDisplayMode === "transparent" ? TransparentViewIcon : SolidViewIcon}
               label={`${t("displayMode")} · ${modeLabel(currentDisplayMode)}`}
@@ -864,7 +904,7 @@ export function Workbench({
             <Btn icon={SelectGeometryIcon} label={t("selectGeometry")} aria-pressed={selectionActive}
               aria-expanded={hasAssemblyParts || hasModelChoices ? inspectionVisible : undefined} aria-controls={inspectionVisible ? "mc-model-inspection" : undefined}
               disabled={!project || design?.geometryType === "mesh" || !!processDesign || busy || diffOpen || versionLibraryOpen || explode > 0}
-              onClick={() => { setInstrumentOpen(false); closeTimelapse(); setViewOpen(false); clearGeometrySelection(); setSelectionInstant(false); setSelecting(value => !value); }} />
+              onClick={() => { setInstrumentOpen(false); closeTimelapse(); setViewOpen(false); if (commandsVisible) closeCommands(); clearGeometrySelection(); setSelectionInstant(false); setSelecting(value => !value); }} />
           </div>
           <div className="mc-header-action-group">
             <Btn icon={IconCompareSplitOutlineRegular} label={t("compareVersion")} disabled={!project || project.revisions.length < 2} aria-pressed={diffOpen}
@@ -922,12 +962,8 @@ export function Workbench({
         onClose={() => { clearGeometrySelection(); setSelecting(false); }} t={t} />}
       {commandsVisible && <CommandPanel key={measurementKey} project={project} language={language} request={request} t={t}
         disabled={busy || running || nativeRunning || project.workingTreeChanged}
-        picks={selectionTargets.map(target => {
-          const key = target.kind === "faces" ? "face" : "edge";
-          const item = design?.parts?.findIndex(part => target.index >= part[key + "Start"] && target.index < part[key + "Start"] + part[key + "Count"]);
-          return item >= 0 ? { ...target, item, index: target.index - design.parts[item][key + "Start"] } : target;
-        })}
-        onClose={() => setCommandsOpen(false)} onOperation={setUserOperation} onPreview={setCommandPreview}
+        workspace={workspace} commandKeys={commandKeys} splitTree={treeSpace || sidebarCollapsed && layoutWidth === "wide"}
+        onClose={closeCommands} onOperation={setUserOperation} onPreview={setCommandPreview}
         onApplied={refreshAppliedModel} />}
       {parameterPanelVisible && <ParameterPanel
         key={parameterPanelKey} project={project} language={language}

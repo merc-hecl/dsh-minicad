@@ -65,7 +65,7 @@ export function apply(ctx) {
       if (method === "render_preview" && response.status === 404) return;
       if (!response.ok) {
         const data = await response.json();
-        throw Object.assign(new Error(data.error || response.statusText), { uiKey: data.code, localized: data.localized });
+        throw Object.assign(new Error(data.error || response.statusText), { uiKey: data.code, details: data.details, localized: data.localized });
       }
       const buffer = await response.arrayBuffer();
       return method === "render_preview" ? buffer : decodePreview(buffer);
@@ -79,10 +79,10 @@ export function apply(ctx) {
     const data = await response.json();
     if (!response.ok)
       throw Object.assign(new Error(data.error || response.statusText), {
-        uiKey: data.code,
+        uiKey: data.code, details: data.details,
         localized: data.localized,
       });
-    if (method === "execute" && data.preview) return { ...data, previewData: decodePreviewPayload(data.preview) };
+    if (["execute", "scene"].includes(method) && data.preview) return { ...data, previewData: decodePreviewPayload(data.preview) };
     if (method === "preview_panel") return { parts: data.parts, previewData: decodePreviewPayload(data.preview) };
     if (method === "compare") {
       for (const name of ["added", "removed", "unchanged"]) {

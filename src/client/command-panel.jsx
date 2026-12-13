@@ -1,10 +1,12 @@
-import React, { useEffect, useRef, useState } from "react";
+import { accepts, commandContext, dependenciesOf, issuesFor, objectRef, selectionRef, supportsTopology } from "../shared/design.js";
+import { DesignTree, ObjectProperties, ModelingBar, Timeline } from "./design-controls.jsx";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Button, Input, Menu, Switch, SegmentedControl, IconCloseOutlineRegular, IconChevronDownOutlineRegular } from "@deepseek-ai/dsh-client-ui-primitives";
 import { downloadBlob } from "./download.js";
 
 const catalogs = new WeakMap();
 const fields = {
-  length: "长度", width: "宽度", height: "高度", radius: "半径", bottomRadius: "底面半径", topRadius: "顶面半径", majorRadius: "主半径", minorRadius: "截面半径", topLength: "顶面长度",
+  normal: "法向", xDir: "X 方向", length: "长度", width: "宽度", height: "高度", radius: "半径", bottomRadius: "底面半径", topRadius: "顶面半径", majorRadius: "主半径", minorRadius: "截面半径", topLength: "顶面长度",
   angle: "角度", innerRadius: "内半径", outerRadius: "外半径", body: "对象", tool: "工具体", bodies: "对象组", profile: "轮廓", both: "双向", taper: "拔模角", axis: "轴", outline: "外轮廓",
   sections: "截面组", ruled: "直纹", path: "路径", twist: "扭转角", translational: "平移扫掠", edges: "边", start: "起点", end: "终点",
   law: "半径分布", setback: "退让距离", distance: "距离", length2: "第二距离", reference: "参考面", thickness: "厚度", openings: "开口面",
@@ -16,7 +18,7 @@ const fields = {
   keep: "保留点", rails: "导轨组", rail: "导轨", sheets: "曲面组", line: "折弯线", kFactor: "K因子", lengths: "长度组", index: "索引", sources: "来源组", source: "来源",
   color: "颜色", density: "密度", step: "步长", label: "标记", stripes: "条纹数", file: "文件", fraction: "保留比例",
 };
-const groups = { part: "零件", sketch: "草图", curve: "曲线", surface: "曲面", sheetmetal: "钣金", deform: "变形",
+const groups = { datum: "基准", part: "零件", sketch: "草图", curve: "曲线", surface: "曲面", sheetmetal: "钣金", deform: "变形",
   select: "选择", measure: "测量", mold: "模具", picture: "图像", files: "文件" };
 const title = key => key.replace(/([A-Z])/g, " $1").replace(/^./, s => s.toUpperCase());
 const scalar = text => text.startsWith("=") ? { parameter: text.slice(1) } : Number(text);
@@ -44,32 +46,20 @@ function Picker({ value, label, items, onChange }) {
     onSelect={id => { setOpen(false); onChange(id); }} />;
 }
 
-function geometryOptions(objects, type, acceptsMesh) {
-  const options = [];
-  const multiple = type.endsWith("s");
-  for (const { id, name, output } of objects) {
-    const add = (label, value) => options.push({ label, id: JSON.stringify(value) });
-    const match = kind => acceptsMesh && kind === "Mesh" || type.startsWith("shape") && kind !== "Mesh" || type.startsWith(kind.toLowerCase()) ||
-      type.startsWith("curve") && ["Edge", "Wire"].includes(kind) || type.startsWith("surface") && ["Face", "Shell"].includes(kind);
-    const label = name + " · " + id;
-    if (!Array.isArray(output)) {
-      if (output && match(output)) add(label, "@" + id);
-      continue;
-    }
-    if (multiple && output.every(match)) add(label, "@" + id);
-    output.forEach((kind, item) => { if (match(kind)) add(label + " [" + item + "]", { ref: id, item }); });
-  }
-  return options;
+function geometryOptions(objects, field) {
+  return objects.filter(obj => accepts(field, obj.type)).map(obj => ({
+    id: JSON.stringify(objectRef(obj)), label: obj.name + " · " + obj.ref,
+  }));
 }
 
-function ReferenceInput({ type, acceptsMesh, value, change, objects, picks, output, tr }) {
-  const items = geometryOptions(objects, type, acceptsMesh);
+function ReferenceInput({ field, value, change, objects, picks, tr }) {
+  const { type } = field;
+  const items = geometryOptions(objects, field);
   const values = value ? [value].flat() : [];
   const multi = type.endsWith("s");
-  const selected = picks.filter(pick => type.startsWith(pick.kind.slice(0, -1)) || type.startsWith("shape") ||
-    pick.kind === "edges" && type.startsWith("curve") || pick.kind === "faces" && type.startsWith("surface"));
+  const selected = picks.filter(pick => supportsTopology(objects.find(obj => obj.id === pick.object)) && accepts(field, pick.kind === "edges" ? "Edge" : "Face"));
   function append(refs) {
-    change(multi ? [...values, ...refs] : refs[0]);
+    change(multi ? [...new Map([...values, ...refs].map(ref => [JSON.stringify(ref), ref])).values()] : refs[0]);
   }
   return <div className="mc-command-stack">
     {values.map((ref, i) => <Button key={i} type="button" variant="ghost" size="sm"
@@ -79,7 +69,7 @@ function ReferenceInput({ type, acceptsMesh, value, change, objects, picks, outp
     </Button>)}
     <Picker label={tr("选择对象", "Select object")} items={items} onChange={id => append([JSON.parse(id)])} />
     {!!selected.length && <Button type="button" variant="outline" size="sm"
-      onClick={() => append(selected.map(({ kind, index, item }) => ({ ref: output, kind, index, ...(item == null ? {} : { item }) })))}>
+      onClick={() => append(selected.map(selectionRef))}>
       {tr("引用所选", "Use selection")} · {selected.length}
     </Button>}
   </div>;
@@ -90,14 +80,16 @@ function Field({ field, value, change, context }) {
   const { key, type } = field;
   const label = tr(fields[key], title(key));
   if (type === "bool") return <Switch label={label} checked={!!value} onChange={change} />;
-  if (geometry(type)) return <ReferenceInput {...context} type={type} acceptsMesh={field.acceptsMesh} value={value} change={change} />;
+  if (geometry(type)) return <ReferenceInput {...context} field={field} value={value} change={change} />;
+  const datums = context.objects.filter(obj => accepts(field, obj.type)).map(obj => ({ id: "@" + obj.ref, label: obj.name }));
+  const point = context.picks.at(-1)?.point;
   if (type === "axis" || type === "plane") {
     const options = type === "axis" ? ["X", "Y", "Z"] : ["XY", "XZ", "YZ", "YX", "ZX", "ZY"];
     const custom = typeof value === "object";
     const keys = type === "axis" ? ["origin", "direction"] : ["origin", "normal", "xDir"];
     return <div className="mc-command-stack">
       <Picker value={custom ? "custom" : value} label={label}
-        items={[...options.map(id => ({ id, label: id })), { id: "custom", label: tr("自定义", "Custom") }]}
+        items={[...datums, ...options.map(id => ({ id, label: id })), { id: "custom", label: tr("自定义", "Custom") }]}
         onChange={id => change(id === "custom" ? {} : id)} />
       {custom && keys.map(name => <Input key={name} placeholder={tr(fields[name] || (name === "normal" ? "法向" : "X 方向"), title(name))}
         value={value[name] ?? ""} onChange={e => change({ ...value, [name]: e.target.value })} />)}
@@ -108,6 +100,9 @@ function Field({ field, value, change, context }) {
       vector: "X, Y, Z", numbers: "1, 2, 3", points: "0,0; 10,0; 10,5", grid: "0,0,0; 0,1,0 | 1,0,0; 1,1,0",
       pairs: "0,2; 0.5,4; 1,2", file: "resources/…",
     })[type]} onChange={e => change(e.target.value)} />
+    {type === "vector" && !!datums.length && <Picker value={value} label={tr("基准点", "Datum point")} items={datums} onChange={change} />}
+    {point && ["vector", "points"].includes(type) && <Button size="sm" variant="outline"
+      onClick={() => change((type === "points" && value ? value + "; " : "") + format(point, 1))}>{tr("取点", "Use point")}</Button>}
     {depth[type] === 0 && !!parameters.length && <Picker label={tr("绑定参数", "Bind parameter")}
       items={parameters.map(p => ({ id: p.id, label: p.id + " · " + p.value }))} onChange={id => change("=" + id)} />}
     {type === "file" && !!files.length && <Picker label={tr("设计文件", "Design file")}
@@ -117,6 +112,7 @@ function Field({ field, value, change, context }) {
 
 function convert(field, value, editing) {
   if (value == null || value === "") return undefined;
+  if (field.type === "vector" && typeof value === "string" && value.startsWith("@")) return value;
   if (Object.hasOwn(depth, field.type)) return editing ? format(value, depth[field.type]) : parse(value, depth[field.type]);
   if (["axis", "plane"].includes(field.type) && typeof value === "object")
     return Object.fromEntries(Object.entries(value).filter(([, v]) => v !== "").map(([k, v]) => [k, editing ? format(v, 1) : parse(v, 1)]));
@@ -127,7 +123,7 @@ function convertFields(spec, values, editing) {
   return Object.fromEntries(spec.fields.map(field => [field.key, convert(field, values[field.key], editing)]).filter(([, v]) => v !== undefined));
 }
 
-export function CommandPanel({ project, language, request, disabled, onApplied, onOperation, onClose, onPreview, picks, t }) {
+export function CommandPanel({ project, language, request, disabled, onApplied, onOperation, onClose, onPreview, workspace, commandKeys, splitTree, t }) {
   const tr = (zh, en) => language === "zh" ? zh : en;
   const [commands, setCommands] = useState(() => catalogs.get(request) ?? []);
   const active = useRef(false);
@@ -139,7 +135,16 @@ export function CommandPanel({ project, language, request, disabled, onApplied, 
   const model = project.design?.featureModel;
   const [initial, setInitial] = useState([]);
   const features = model?.features ?? [], parameters = model?.parameters ?? initial;
-  const output = model?.output ?? "base";
+  const view = project.context;
+  const { update, scene, setManipulator } = workspace;
+  const picks = view.selection;
+  const [details, setDetails] = useState(null);
+  const [component, setComponent] = useState("root");
+  const [live, setLive] = useState(true);
+  const [dimension, setDimension] = useState("");
+  const [paused, setPaused] = useState(false);
+  const target = { projectId: project.id, modelFile: project.modelFile, expectedRevision: project.head };
+  const components = [{ id: "root", name: tr("设计", "Design") }, ...model?.components ?? []];
   const options = [
     { value: "features", label: tr("特征", "Features") },
     { value: "catalog", label: tr("命令", "Commands") },
@@ -149,9 +154,15 @@ export function CommandPanel({ project, language, request, disabled, onApplied, 
   const locked = disabled || busy;
   const activeIndex = features.findIndex(item => item.id === editing?.id);
   const available = activeIndex < 0 ? features : features.slice(0, activeIndex);
-  const objects = model?.baseRevision || (!model && project.head)
-    ? [{ id: "base", name: tr("基础模型", "Base"), output: "Part" }, ...available] : available;
-  const context = { tr, objects, picks, output, parameters, files: project.referenceFiles ?? [] };
+  const objects = view.objects.filter(obj => obj.ref === "base" || available.some(f => f.id === obj.ref));
+  const context = { tr, objects, picks: picks.filter(p => objects.some(obj => obj.id === p.object)),
+    parameters, files: project.referenceFiles ?? [] };
+  const states = useMemo(() => new Map(commands.map(cmd =>
+    [cmd.id, commandContext(cmd, view, features, null)])), [commands, view, model]);
+  const suggested = [...states.values()].filter(c => c.score && c.available).sort((a, b) => b.score - a.score).slice(0, 5);
+  const featureById = id => features.find(f => f.id === id);
+  const commandById = id => commands.find(cmd => cmd.id === id);
+  const openFeature = feature => choose(commandById(feature.command), feature);
   useEffect(() => {
     const controller = new AbortController();
     active.current = true;
@@ -166,43 +177,57 @@ export function CommandPanel({ project, language, request, disabled, onApplied, 
   }, [request, onPreview]);
 
   function reset() {
+    setDetails(null);
     setResult(null);
     setError("");
     onPreview(null);
   }
   function navigate(value) {
     reset();
+    if (view.editing) update({ editing: null });
     setSpec(null);
     setEditing(null);
     setTab(value);
   }
-  function choose(item, feature) {
+  function choose(item, feature, external = false) {
     if (!item) return;
     reset();
     setEditing(feature);
     setSpec(item);
     setName(feature?.name ?? label(item));
-    setDraft(feature ? convertFields(item, feature.inputs, true) : {});
+    if (!external && view.editing !== (feature?.id ?? null)) update({ editing: feature?.id ?? null });
+    setComponent(feature?.component ?? view.component);
+    setPaused(!!feature);
+    setDimension(item.fields.find(f => f.type === "number")?.key ?? "");
+    setDraft(convertFields(item, feature?.inputs ?? states.get(item.id).inputs, true));
   }
-  async function run(payload, summary) {
+  useEffect(() => {
+    if (view.editing && commands.length) {
+      const feature = featureById(view.editing);
+      if (feature && feature.id !== editing?.id) choose(commandById(feature.command), feature, true);
+    } else if (editing) navigate("features");
+  }, [view.editing, commands]);
+
+  async function run(payload, summary, method = "execute") {
     if (locked) return;
     reset();
-    const applying = !!payload.operations && payload.commit !== false;
+    const applying = method !== "execute" || !!payload.operations && payload.commit !== false;
+    setPaused(true);
     setBusy(true);
     if (applying) onOperation({ phase: "working" });
     try {
-      const response = await request("execute", { projectId: project.id, modelFile: project.modelFile,
-        expectedRevision: project.head, ...payload, summary });
+      const response = await request(method, { ...target, ...payload, scene: payload.commit === false, summary });
       if (response.results) {
         const [item] = response.results;
         setResult(item);
         if (item.data && spec.output !== "png") download(item);
-      } else if (response.committed) {
+      } else if (response.committed || method !== "execute") {
         if (active.current) onOperation({ phase: "done", revision: response.head });
         await onApplied(project);
       } else if (active.current) onPreview(response);
     } catch (failure) {
       const message = failure.localized?.[language] || failure.message;
+      setDetails({ ...failure.details, operations: payload.operations });
       setError(message);
       if (active.current && applying) onOperation({ phase: "error", error: message });
     } finally { setBusy(false); }
@@ -211,18 +236,91 @@ export function CommandPanel({ project, language, request, disabled, onApplied, 
     const data = Uint8Array.from(atob(item.data), c => c.charCodeAt(0));
     downloadBlob(new Blob([data]), item.name);
   }
-  function submit(commit, saveSelection = false) {
+  function proposal() {
+    if (!spec) return {};
     try {
       const inputs = convertFields(spec, draft, false);
+      const resolved = { ...inputs };
+      for (const [key, value] of Object.entries(inputs)) {
+        if (!value?.parameter) continue;
+        const p = parameters.find(item => item.id === value.parameter);
+        resolved[key] = typeof p?.value === "string" ? undefined : p?.value;
+      }
+      const issues = issuesFor(spec, resolved).filter(issue =>
+        !initial.some(p => p.id === inputs[issue.key]?.parameter && typeof p.value === "string"));
       const call = { command: spec.id, inputs };
-      if (spec.mode !== "feature" && !saveSelection && !editing) return run({ requests: [call] }, label(spec));
       let n = features.length + 1;
-      while (features.some(item => item.id === "f" + n)) n++;
-      const feature = { op: "upsert", id: editing?.id ?? "f" + n, name: name.trim() || label(spec), ...call };
-      const parameters = initial.map(({ id, definition }) => ({ op: "set_parameter", id, value: definition }));
-      return run({ operations: [...parameters, feature], commit }, feature.name);
-    } catch (failure) { setError(tr("参数格式错误", "Invalid input") + " " + failure.message); }
+      while (featureById("f" + n)) n++;
+      const feature = { op: "upsert", id: editing?.id ?? "f" + n, component, name: name.trim() || label(spec), ...call };
+      const operations = [...initial.map(({ id, definition }) => ({ op: "set_parameter", id, value: definition })), feature];
+      return { call, operations, issues, valid: issues.length === 0, summary: feature.name };
+    } catch (failure) { return { invalid: failure.message }; }
   }
+  const plan = proposal();
+  function submit(commit, saveSelection = false) {
+    if (!plan.valid) return;
+    if (spec.mode !== "feature" && !saveSelection && !editing) return run({ requests: [plan.call] }, label(spec));
+    return run({ operations: plan.operations, commit }, plan.summary);
+  }
+  function modify(patch) {
+    setError("");
+    setDetails(null);
+    setResult(null);
+    setPaused(false);
+    setDraft(previous => ({ ...previous, ...patch }));
+  }
+  const previewKey = !locked && !paused && live && plan.valid && spec.mode === "feature" ? JSON.stringify(plan.operations) : null;
+  const previewJob = useRef({ next: null, controller: null });
+  useEffect(() => {
+    const job = previewJob.current;
+    if (!previewKey) {
+      job.next = null;
+      job.controller?.abort();
+      onPreview(null);
+      return;
+    }
+    job.next = { command: spec.id, operations: plan.operations };
+    async function schedule() {
+      if (job.controller || !job.next || !active.current) return;
+      const input = job.next;
+      job.next = null;
+      const controller = job.controller = new AbortController();
+      try {
+        const result = await request("execute", { ...target, operations: input.operations, commit: false, scene: true }, controller.signal);
+        if (!controller.signal.aborted && (!job.next || job.next.command === input.command)) {
+          setError("");
+          setDetails(null);
+          onPreview(result);
+        }
+      } catch (failure) {
+        if (controller.signal.aborted || job.next) return;
+        onPreview(null);
+        setDetails({ ...failure.details, operations: input.operations });
+        setError(failure.localized?.[language] || failure.message);
+      } finally {
+        job.controller = null;
+        if (job.next) requestAnimationFrame(schedule);
+      }
+    }
+    const frame = requestAnimationFrame(schedule);
+    return () => cancelAnimationFrame(frame);
+  }, [previewKey, request, onPreview]);
+  useEffect(() => () => previewJob.current.controller?.abort(), []);
+
+  const body = draft.body || draft.profile;
+  const anchor = scene?.ranges.find(o => body && JSON.stringify(objectRef(o)) === JSON.stringify(body))
+    ?? scene?.ranges.find(o => editing && o.ref === editing.id && !body)
+    ?? scene?.ranges.find(o => o.id === view.active);
+  useEffect(() => {
+    if (!anchor || locked || spec?.mode !== "feature") { setManipulator(null); return; }
+    const transform = ["part.translate", "part.rotate"].includes(spec.id);
+    const field = spec.fields.find(f => f.key === dimension);
+    const key = transform ? spec.id === "part.translate" ? "by" : "angle" : dimension;
+    setManipulator(key ? { center: anchor.center, command: spec.id, value: draft[key] ?? "", axis: draft.axis, key,
+      label: tr(fields[key], title(key)), unit: field?.unit, modify } : null);
+    return () => setManipulator(null);
+  }, [anchor, locked, spec, draft, dimension, language, setManipulator]);
+
   function change(op, text, extra) {
     return <Button type="button" size="sm" variant="ghost" disabled={locked}
       onClick={() => run({ operations: [{ op, id: editing.id, ...extra }] }, text + " · " + editing.name)}>{text}</Button>;
@@ -242,9 +340,39 @@ export function CommandPanel({ project, language, request, disabled, onApplied, 
     : item.id.startsWith(group + "."));
   const write = spec?.mode === "feature" || editing;
   const canSet = parameter.trim() && expression.trim();
-  return <section className="mc-parameter-panel mc-command-panel mc-panel" aria-busy={busy}>
+  const tree = <DesignTree components={components} features={features} view={view} openFeature={openFeature}
+    update={update} run={run} tr={tr} locked={locked} />;
+  const actions = ["part.box", "sketch.rectangle", "part.extrude", "part.fillet", "part.translate", "part.rotate"].map(commandById).filter(Boolean);
+  const downstream = editing && dependenciesOf(model, editing.id).downstream;
+  React.useImperativeHandle(commandKeys, () => event => {
+    if (locked || event.altKey) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      if (spec) navigate(tab);
+      else if (picks.length) update({ selection: [] });
+      else onClose();
+      return;
+    }
+    if (!event.ctrlKey && !event.metaKey) return;
+    const key = event.key.toLowerCase();
+    if (key !== "z" && key !== "y") return;
+    event.preventDefault();
+    if (event.repeat) return;
+    if (key === "y" || event.shiftKey) {
+      if (project.canRedo) run({}, tr("重做", "Redo"), "redo");
+    } else if (project.canUndo) run({}, tr("撤销", "Undo"), "undo");
+  });
+  const separateTree = splitTree && !!view.objects.length;
+  return <>
+  <ModelingBar project={project} workspace={workspace} locked={locked} run={run} tr={tr} actions={actions}
+    choose={choose} label={label} states={states} navigate={navigate} />
+  <Timeline model={model} editing={editing} openFeature={openFeature} run={run} locked={locked} tr={tr} />
+  {separateTree && <aside className="mc-scene-tree mc-panel" aria-label={tr("设计树", "Design tree")}>
+    <div className="mc-panel-scroll">{tree}</div>
+  </aside>}
+  <section className="mc-parameter-panel mc-command-panel mc-panel" aria-busy={busy}>
     <header className="mc-view-header">
-      <strong>{spec ? label(spec) : tr("CAD 命令", "CAD commands")}</strong>
+      <strong>{spec ? label(spec) : tr("设计", "Design")}</strong>
       <span className="mc-parameter-version">{busy ? "…" : "v" + project.head}</span>
       <Button variant="ghost" size="sm" icon={<IconCloseOutlineRegular size={16} />} disabled={busy} aria-label={t("close")} onClick={onClose} />
     </header>
@@ -260,17 +388,31 @@ export function CommandPanel({ project, language, request, disabled, onApplied, 
       <fieldset disabled={locked}>
         {spec ? <>
           {(write || spec.output === "selection") && <Input value={name} aria-label={tr("名称", "Name")} onChange={e => setName(e.target.value)} />}
-          {spec.fields.map(field => <div key={field.key} className="mc-command-field">
+          {write && components.length > 1 && <Picker value={component} items={components.map(c => ({ id: c.id, label: c.name }))} onChange={setComponent} />}
+          {!!downstream?.length && <div className="mc-command-actions">{tr("受影响的特征", "Affected features")}
+            {downstream.map(id => <Button size="sm" variant="ghost" key={id} onClick={() => openFeature(featureById(id))}>{featureById(id).name}</Button>)}
+          </div>}
+          {spec.fields.map(field => <div key={field.key} className="mc-command-field" data-invalid={plan.issues?.some(issue => issue.key === field.key) || undefined}
+            onFocus={() => { if (field.type === "number") setDimension(field.key); }}>
             <span>{tr(fields[field.key], title(field.key))}{field.unit === "mm" ? " (mm)" : field.unit === "deg" ? " (°)" : ""}{field.required ? " *" : ""}</span>
             <Field field={field} value={draft[field.key]} context={context}
-              change={value => { reset(); setDraft({ ...draft, [field.key]: value }); }} />
+              change={value => modify({ [field.key]: value })} />
           </div>)}
           <div className="mc-command-actions">
-            {write && <Button size="sm" variant="outline" onClick={() => submit(false)}>{tr("预览", "Preview")}</Button>}
-            {spec.output === "selection" && !editing && <Button size="sm" variant="outline" onClick={() => submit(true, true)}>{tr("保存选择", "Save selection")}</Button>}
-            <Button size="sm" variant="primary" onClick={() => submit(true)}>{write ? tr("应用", "Apply") :
+            {write && <Button size="sm" variant="ghost" aria-pressed={live} onClick={() => { setPaused(false); setLive(!live); onPreview(null); }}>{tr("实时预览", "Live preview")}</Button>}
+            {write && <Button size="sm" variant="outline" disabled={!plan.valid} onClick={() => submit(false)}>{tr("预览", "Preview")}</Button>}
+            {spec.output === "selection" && !editing && <Button size="sm" variant="outline" disabled={!plan.valid} onClick={() => submit(true, true)}>{tr("保存选择", "Save selection")}</Button>}
+            <Button size="sm" variant="primary" disabled={!plan.valid} onClick={() => submit(true)}>{write ? tr("应用", "Apply") :
               spec.mode === "query" ? tr("查询", "Query") : tr("生成", "Generate")}</Button>
           </div>
+          {plan.invalid && <div role="alert">{tr("参数格式错误", "Invalid input")} {plan.invalid}</div>}
+          {!!plan.issues?.length && <div role="alert">{plan.issues.map(issue => {
+            const key = tr(fields[issue.key], title(issue.key));
+            if (issue.reason === "required") return key + tr("必填", " required");
+            const range = [issue.min != null && "≥ " + issue.min, issue.exclusiveMin != null && "> " + issue.exclusiveMin,
+              issue.max != null && "≤ " + issue.max, issue.nonzero && "≠ 0"].filter(Boolean).join(", ");
+            return key + " " + (range || tr("无效", "invalid"));
+          }).join(" · ")}</div>}
           {editing && <div className="mc-command-actions">
             {spec.output !== "selection" && change("activate", tr("设为输出", "Set output"))}
             {change("suppress", editing.suppressed ? tr("解除抑制", "Resume") : tr("抑制", "Suppress"), { suppressed: !editing.suppressed })}
@@ -289,14 +431,20 @@ export function CommandPanel({ project, language, request, disabled, onApplied, 
             <Button variant="primary" size="sm" onClick={() => navigate("catalog")}>{tr("添加命令", "Add command")}</Button>
             {!!features.length && <Button variant="outline" size="sm" onClick={() => run({ operations: [{ op: "rebuild" }] }, tr("重建", "Rebuild"))}>{tr("重建", "Rebuild")}</Button>}
           </div>
-          {features.map(item => <Button className="mc-command-row" key={item.id} variant="ghost" size="sm"
-            aria-pressed={item.id === output} onClick={() => choose(commands.find(command => command.id === item.command), item)}>
-            <span>{item.name} · {item.id}{item.suppressed ? tr(" · 已抑制", " · Suppressed") : item.blockedBy.length ? tr(" · 已阻塞", " · Blocked") : ""}</span>
-            <small>{[...item.dependencies.features, ...item.dependencies.parameters].join(", ")}</small>
-          </Button>)}
+          {!separateTree && tree}
+          <ObjectProperties view={view} scene={scene} features={features} openFeature={openFeature} update={update} tr={tr} />
+          {!!suggested.length && <div className="mc-command-actions">
+            {suggested.map(c => <Button size="sm" variant="outline" key={c.id} onClick={() => choose(commandById(c.id))}>{label(commandById(c.id))}</Button>)}
+          </div>}
         </> : tab === "catalog" ?
           <div className="mc-command-list">
-            {filtered.map(item => <Button key={item.id} variant="ghost" size="sm" onClick={() => choose(item)}>{label(item)}</Button>)}
+            {filtered.map(item => {
+              const state = states.get(item.id);
+              return <Button key={item.id} variant="ghost" size="sm" disabled={!state.available} onClick={() => choose(item)}>
+                {label(item)}
+                {!state.available && <small>{tr("缺少", "Missing ")}{state.missing.map(key => tr(fields[key], title(key))).join(", ")}</small>}
+              </Button>;
+            })}
           </div>
         : <>
           <Input placeholder={tr("参数名", "Parameter")} value={parameter} onChange={e => { reset(); setParameter(e.target.value); }} />
@@ -315,5 +463,18 @@ export function CommandPanel({ project, language, request, disabled, onApplied, 
       </fieldset>
     </div>
     {error && <div role="alert">{error}</div>}
-  </section>;
+    {!!details?.operations && !!details.candidates?.length && <div className="mc-command-actions mc-panel-scroll">
+      {details.candidates.map(candidate => <Button key={candidate.index} variant="outline" size="sm" disabled={locked}
+        onClick={() => {
+          const [field, ...path] = details.path.split(".");
+          const failed = details.operations.findLast(op => op.op === "upsert" && op.id === details.featureId) ?? featureById(details.featureId);
+          const previousRepair = details.operations.findLast(op => op.op === "repair" && op.id === failed.id && op.field === field);
+          const value = structuredClone(previousRepair?.value ?? failed.inputs[field]);
+          const ref = path.reduce((item, key) => item[key], value);
+          ref.index = candidate.index;
+          run({ operations: [...details.operations, { op: "repair", id: failed.id, field, value }] }, tr("修复引用", "Repair reference"));
+        }}>{tr("修复引用", "Repair reference")} · {details.featureId} · {details.kind === "edges" ? "E" : "F"}-{candidate.index + 1} · {candidate.center.map(n => +n.toFixed(2)).join(", ")}</Button>)}
+    </div>}
+  </section>
+  </>;
 }

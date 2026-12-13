@@ -1,3 +1,4 @@
+import { TransformHandles } from "./transform-handles.jsx";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { ArcballControls } from "three/addons/controls/ArcballControls.js";
@@ -23,7 +24,7 @@ const diffColors = {
   added: [0x16834a, 0x61d994], removed: [0xc33a48, 0xff7b86], unchanged: [0x94a0b0, 0x8f9caf],
 };
 
-export function Viewport({ id, active = true, presentation = "workbench", historyOpen = false, sidebarCollapsed = false, design, diff, wire, transparent = false, resetToken, targets = [], measurementResult, selectionTools, selectionInstant, pickingDisabled, onPick, selecting = false, section = null, explode = 0, explodeAxis = "radial", followPreview = true, fitBounds = null, striking = false, onStrike, marks = [], onMarkDelete, onMarkRestrike, onError, t }) {
+export function Viewport({ id, active = true, presentation = "workbench", historyOpen = false, sidebarCollapsed = false, design, diff, wire, transparent = false, resetToken, targets = [], measurementResult, selectionTools, selectionInstant, manipulator, snapRanges, commandLayout, pickingDisabled, onPick, selecting = false, section = null, explode = 0, explodeAxis = "radial", followPreview = true, fitBounds = null, striking = false, onStrike, marks = [], onMarkDelete, onMarkRestrike, onError, t }) {
   const mount = useRef(null);
   const runtime = useRef(null);
   const cube = useRef(null);
@@ -34,8 +35,8 @@ export function Viewport({ id, active = true, presentation = "workbench", histor
   const partHover = useRef(null);
   const [scale, setScale] = useState(null);
   const floating = useRef(null);
-  const selectionProps = useRef(null);
-  selectionProps.current = { design, selecting, targets, onPick, pickingDisabled, striking, onStrike };
+  const selectionProps = useRef(null), snapMarker = useRef(null);
+  selectionProps.current = { design, snapRanges, selecting, targets, onPick, pickingDisabled, striking, onStrike };
   useEffect(() => {
     const el = mount.current;
     const contained = presentation === "record";
@@ -319,10 +320,30 @@ export function Viewport({ id, active = true, presentation = "workbench", histor
     }
     function clearCoordinates() {
       cursorOnCanvas = false;
+      if (snapMarker.current) snapMarker.current.hidden = true;
       showCoordinates(null);
       if (partHover.current) partHover.current.hidden = true;
     }
     state.clearCursor = clearCoordinates;
+    const snapPoint = new THREE.Vector3();
+    function nearestSnap(rect, surfaceHit) {
+      const { snapRanges, selecting } = selectionProps.current;
+      if (!selecting || !snapRanges) return null;
+      const limit = (camera.top - camera.bottom) / camera.zoom / rect.height * 9;
+      let distance = limit * limit, match = null;
+      for (const range of snapRanges) {
+        for (const candidate of range.snap) {
+          if (candidate.edge == null && (!surfaceHit || surfaceHit.faceIndex == null) && !range.type.match(/^(Point|Plane|Axis|Frame)$/)) continue;
+          snapPoint.fromArray(candidate.point);
+          const d = raycaster.ray.distanceSqToPoint(snapPoint);
+          if (d >= distance || !state.clipTest(snapPoint)) continue;
+          if (!state.wire && surfaceHit && raycaster.ray.origin.distanceTo(snapPoint) > surfaceHit.distance + limit) continue;
+          match = { ...candidate, range };
+          distance = d;
+        }
+      }
+      return match;
+    }
     function pickTarget(surfaceHit, rect) {
       const { design } = selectionProps.current;
       const preview = design?.previewData;
@@ -335,9 +356,23 @@ export function Viewport({ id, active = true, presentation = "workbench", histor
         const hit = raycaster.intersectObject(state.edgePicker, false).find(hit => state.clipTest(hit.point) && (state.wire || !surfaceHit || hit.distance <= surfaceHit.distance + mmPerPixel * 6));
         if (hit) { index = preview.edgeIndices[Math.floor(hit.index / 2)]; kind = "edges"; point = hit.point; }
       }
+      const snap = nearestSnap(rect, surfaceHit);
+      if (snap) {
+        const prefix = kind === "faces" ? "face" : "edge";
+        const { range } = snap;
+        if (index === undefined || index < range[prefix + "Start"] || index >= range[prefix + "Start"] + range[prefix + "Count"]) {
+          if (snap.edge == null) return null;
+          kind = "edges";
+          index = range.edgeStart + snap.edge;
+        }
+        point = snapPoint.fromArray(snap.point);
+      }
       if (index === undefined) return null;
       const entity = design.entities?.find(entity => entity[kind].includes(index));
-      return { kind, index, point: point.toArray(), entityName: entity?.name,
+      return { kind, index, point: point.toArray(), entityName: entity?.name ?? design.ranges?.find(item => {
+        const prefix = kind === "faces" ? "face" : "edge";
+        return index >= item[prefix + "Start"] && index < item[prefix + "Start"] + item[prefix + "Count"];
+      })?.name,
         label: geometryLabel(kind, index, design.geometryIds || defaultIdFormats),
         reference: geometryReference(design.geometryScope, design.revision, kind, index),
       };
@@ -375,7 +410,17 @@ export function Viewport({ id, active = true, presentation = "workbench", histor
       cursorHits.length = 0;
       const gridHit = !hit && Math.abs(raycaster.ray.direction.z) > 0.04
         ? raycaster.ray.intersectPlane(xyPlane, gridPoint) : null;
-      showCoordinates(hit?.point ?? gridHit);
+      const snap = nearestSnap(rect, hit);
+      if (snapMarker.current) {
+        snapMarker.current.hidden = !snap;
+        if (snap) {
+          const p = snapPoint.fromArray(snap.point).project(camera);
+          snapMarker.current.style.left = (1 + p.x) * rect.width / 2 + "px";
+          snapMarker.current.style.top = (1 - p.y) * rect.height / 2 + "px";
+          snapMarker.current.dataset.snap = snap.type;
+        }
+      }
+      showCoordinates(snap ? snapPoint.fromArray(snap.point) : hit?.point ?? gridHit);
       showPartName(hit, rect);
     }
     let clickStart = null;
@@ -457,7 +502,7 @@ export function Viewport({ id, active = true, presentation = "workbench", histor
       const panel = floating.current;
       const { targets, selecting } = selectionProps.current;
       const target = targets.at(-1);
-      if (!panel || !selecting || !target) return;
+      if (!panel || !selecting || !target?.point || !panel.childElementCount) return;
       const viewport = el.getBoundingClientRect();
       const owner = el.closest(".mc-workbench");
       const box = selector => owner?.querySelector(selector)?.getBoundingClientRect();
@@ -653,11 +698,15 @@ export function Viewport({ id, active = true, presentation = "workbench", histor
         const rect = (selector) => owner?.querySelector(selector)?.getBoundingClientRect();
         const sidebar = owner?.hasAttribute("data-project-panel-collapsed") ? null : rect(".mc-sidebar");
         if (sidebar?.width) area.left = sidebar.right - viewport.left + 24;
-        for (const selector of [".mc-header", ".mc-version-diff", ".mc-record-toolbar"]) {
+        for (const selector of [".mc-header", ".mc-modeling-bar", ".mc-version-diff", ".mc-record-toolbar"]) {
           const box = rect(selector);
           if (box?.height) area.top = Math.max(area.top, box.bottom - viewport.top + 16);
         }
-        const history = rect(".mc-record-reel");
+        const tree = rect(".mc-scene-tree"), properties = rect(".mc-command-panel");
+        if (tree?.width) area.left = Math.max(area.left, tree.right - viewport.left + 16);
+        if (properties?.width && properties.left - viewport.left - area.left > 160)
+          area.right = Math.min(area.right, properties.left - viewport.left - 16);
+        const history = rect(".mc-record-reel") ?? rect(".mc-timeline");
         if (history?.height) area.bottom = Math.min(area.bottom, history.top - viewport.top - 16);
         const navigation = rect(".mc-navigation");
         if (navigation?.width && navigation.top - viewport.top < area.bottom && navigation.bottom - viewport.top > area.top)
@@ -856,6 +905,7 @@ export function Viewport({ id, active = true, presentation = "workbench", histor
       }
       cube.current?.sync(camera, controls);
       state.positionSelection();
+      state.positionHandles?.();
       state.positionMarks();
       renderer.clear();
       if (!contained) {
@@ -948,6 +998,7 @@ export function Viewport({ id, active = true, presentation = "workbench", histor
       s.edges = lines;
     }
     const bounds = new THREE.Box3().setFromObject(mesh);
+    if (s.edgePicker) bounds.expandByObject(s.edgePicker);
     s.bounds.copy(bounds);
     bounds.getCenter(s.center);
     if (s.explode > 0) s.buildExploded(preview, design.parts);
@@ -957,7 +1008,7 @@ export function Viewport({ id, active = true, presentation = "workbench", histor
   }, [design?.previewData]);
   useEffect(() => {
     if (followPreview) runtime.current?.scheduleFit();
-  }, [design?.previewData, followPreview]);
+  }, [design?.previewData, followPreview, commandLayout]);
   useEffect(() => {
     if (fitBounds) runtime.current?.fitToBounds(fitBounds);
   }, [fitBounds]);
@@ -1065,6 +1116,8 @@ export function Viewport({ id, active = true, presentation = "workbench", histor
   }, [wire, design?.previewData]);
   return (
     <div id={id} ref={mount} aria-hidden={!active} className={`mc-viewport ${selecting ? "mc-selecting" : ""} ${striking ? "mc-striking" : ""}`} aria-label="3D">
+      {manipulator && <TransformHandles tool={manipulator} runtime={runtime} />}
+      {snapRanges && selecting && <div className="mc-snap-marker" hidden ref={snapMarker} />}
       {presentation === "workbench" && <div ref={partHover} className="mc-part-hover mc-panel" hidden />}
       {marks.length > 0 && <div ref={marksLayer} className="mc-instrument-marks">
         {marks.map(mark => <span key={mark.index} className="mc-instrument-mark" data-restrike={mark.armed || undefined}>

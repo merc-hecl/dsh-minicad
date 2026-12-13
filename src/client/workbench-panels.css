@@ -200,3 +200,51 @@ html[data-input-modality="keyboard"] :is(.mc-native-input, .mc-version-library, 
 .mc-command-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .mc-command-panel img { width: 100%; }
 .mc-command-panel pre, .mc-command-panel [role="alert"] { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; max-height: 180px; overflow: auto; }
+.mc-modeling-bar, .mc-timeline, .mc-scene-tree {
+  position: absolute;
+  z-index: 12;
+  left: var(--mc-canvas-left);
+  border-radius: var(--dsw-radius-lg);
+  transition: left var(--mc-motion-panel) var(--mc-ease-out);
+}
+.mc-modeling-bar, .mc-timeline, .mc-timeline-steps { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.mc-modeling-bar, .mc-timeline { right: calc(var(--mc-gutter) + var(--mc-tool-panel-width) + 12px); padding: 4px; }
+.mc-modeling-bar, .mc-timeline-steps { overflow-x: auto; scrollbar-width: thin; overscroll-behavior: contain; }
+.mc-modeling-bar { top: var(--mc-tool-panel-top); width: max-content; max-width: calc(100% - var(--mc-canvas-left) - var(--mc-gutter) - var(--mc-tool-panel-width) - 12px); }
+.mc-timeline { bottom: var(--mc-gutter); }
+.mc-timeline-steps { flex: 1; }
+.mc-timeline button, .mc-modeling-bar button { flex: none; white-space: nowrap; }
+.mc-timeline [data-deferred] { opacity: .5; }
+.mc-timeline [aria-current="step"] { box-shadow: inset 0 -2px var(--mc-accent); }
+.mc-scene-tree { top: calc(var(--mc-tool-panel-top) + 56px); width: 260px; padding: 12px; max-height: calc(100% - var(--mc-tool-panel-top) - 140px); }
+.mc-design-tree, .mc-tree-group, .mc-tree-feature { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
+.mc-design-tree { gap: 8px; }
+.mc-tree-feature .mc-command-row { min-width: 0; justify-content: flex-start; }
+.mc-object-row { display: flex; align-items: center; gap: 4px; padding-left: 12px; }
+.mc-object-row > button:first-child { flex: 1; min-width: 0; justify-content: flex-start; }
+.mc-object-row > button:first-child span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+:is(.mc-design-tree, .mc-modeling-bar, .mc-timeline, .mc-command-actions) button[aria-pressed="true"] { background: var(--mc-selected); color: var(--mc-accent); }
+.mc-command-list small { margin-left: auto; color: var(--mc-muted); }
+.mc-command-field[data-invalid] > span { color: var(--mc-accent); }
+.mc-transform, .mc-snap-marker { position: absolute; left: 0; top: 0; z-index: 3; pointer-events: none; }
+.mc-snap-marker { width: 10px; height: 10px; border: 2px solid var(--mc-accent); transform: translate(-50%, -50%); }
+.mc-snap-marker[data-snap="mid"] { transform: translate(-50%, -50%) rotate(45deg); }
+.mc-snap-marker[data-snap="center"] { border-radius: 50%; }
+.mc-transform [data-axis] { position: absolute; width: 62px; height: 2px; background: currentColor; transform-origin: 0 50%; transform: rotate(var(--angle)); }
+.mc-transform [data-axis] button { position: absolute; right: 0; top: 50%; pointer-events: auto; cursor: grab; touch-action: none;
+  transform: translate(50%, -50%) rotate(calc(-1 * var(--angle))); color: inherit; }
+.mc-transform [data-axis] button:active { cursor: grabbing; }
+.mc-transform-input { position: absolute; top: 16px; left: 0; z-index: 1; display: flex; align-items: center; gap: 6px;
+  padding: 4px 8px; width: max-content; max-width: 240px; font-size: 12px; white-space: nowrap; pointer-events: auto; transform: translateX(-50%); }
+.mc-transform-input[data-transform] { top: 84px; }
+.mc-transform-input input { width: 110px; }
+.mc-scene-tree { display: flex; flex-direction: column; }
+.mc-object-properties { display: grid; min-width: 0; gap: 8px; }
+.mc-object-properties dl { margin: 0; display: grid; grid-template-columns: auto minmax(0,1fr); gap: 6px 12px; font-size: 12px; }
+.mc-object-properties dt { color: var(--mc-muted); }
+.mc-object-properties dd { text-align: right; margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+@container mc-workbench (max-width: 940px) {
+  .mc-modeling-bar { right: var(--mc-gutter); max-width: calc(100% - var(--mc-canvas-left) - var(--mc-gutter)); }
+  .mc-timeline { right: var(--mc-gutter); }
+  .mc-command-panel.mc-parameter-panel { top: calc(var(--mc-tool-panel-top) + 52px); max-height: calc(100% - var(--mc-tool-panel-top) - 132px); }
+}
