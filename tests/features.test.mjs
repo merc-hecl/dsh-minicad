@@ -10,16 +10,17 @@ import { createWorker } from "../src/host/worker.js";
 const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-5, actual + " != " + expected);
 const bind = parameter => ({ parameter });
 const set = (id, value) => ({ op: "set_parameter", id, value });
-const feature = (id, name, operation) => ({ op: "upsert", id, name, operation });
+const feature = (id, name, command, inputs) => ({ op: "upsert", id, name, command, inputs });
 const widthCheck = { measurement: { kind: "size", axis: "x" }, expected: bind("板宽"), tolerance: 1e-5 };
-const outline = { op: "set_sketch", id: "profile", profile: { shape: "rectangle", size: [bind("板宽"), 50] } };
+const outline = feature("profile", "板轮廓", "sketch.rectangle", { width: bind("板宽"), height: 50 });
 const plate = [
   set("left", { expression: "-(板宽 / 2 - margin)" }), set("right", { expression: "-left" }),
   set("板宽", 80), set("margin", 8), set("t", 6), set("r", 2.5), outline,
-  feature("body", "拉伸底板", { op: "extrude", name: "安装底板", profile: { sketch: "profile" }, amount: bind("t") }),
-  feature("round", "四角圆角", { op: "fillet", radius: 3, edges: { geomType: "line", parallelTo: [0, 0, 1] } }),
-  ...["left", "right"].flatMap(side => [17, -17].map(y =>
-    feature(side + y, "安装孔", { op: "cut", tool: { shape: "cylinder", height: 24, radius: bind("r"), center: [bind(side), y, 0] } }))),
+  feature("body", "拉伸底板", "part.extrude", { profile: "@profile", height: bind("t") }),
+  feature("round", "四角圆角", "part.fillet", { body: "@body", radius: 3, edges: { ref: "body", kind: "edges", selector: { geomType: "line", parallelTo: [0, 0, 1] } } }),
+  feature("drill", "钻头", "part.cylinder", { radius: bind("r"), height: 24 }),
+  feature("tools", "孔位", "part.locations", { body: "@drill", points: ["left", "right"].flatMap(side => [17, -17].map(y => [bind(side), y, 0])) }),
+  feature("holes", "安装孔", "part.cut", { body: "@round", tool: "@tools" }),
 ];
 
 test("parametric plate rebuilds named sketches, edges and holes across candidates, restart, branch and STEP", { timeout: 120000 }, async () => {
@@ -28,26 +29,26 @@ test("parametric plate rebuilds named sketches, edges and holes across candidate
   try {
     const project = await worker.call("create");
     const target = { projectId: project.id, modelFile: "model.smp" };
-    const edit = (expectedRevision, operations, options) => worker.call("edit_features", { ...target, expectedRevision, operations,
+    const edit = (expectedRevision, operations, options) => worker.call("execute", { ...target, expectedRevision, operations,
       summary: "调整安装底板", checks: [widthCheck], ...options });
     const first = await edit(0, plate);
     assert.equal(first.design.validation.passed, true);
     assert.equal(first.design.featureModel.values.right, 32);
-    assert.deepEqual(first.design.featureModel.features[0].dependencies.sketches, ["profile"]);
-    assert.deepEqual(first.design.featureModel.sketches[0].parameters, ["板宽"]);
-    assert.deepEqual(first.design.featureModel.features[1].dependencies.input, "body");
+    assert.deepEqual(first.design.featureModel.features[1].dependencies.features, ["profile"]);
+    assert.deepEqual(first.design.featureModel.features[0].dependencies.parameters, ["板宽"]);
+    assert.deepEqual(first.design.featureModel.features[2].dependencies.features, ["body"]);
     assert.deepEqual(first.parameterPanelRecipes, ["featureOperations"]);
     const trial = await edit(1, [set("板宽", 100)], { commit: false });
     assert.equal(trial.validation.passed, true);
-    const next = await worker.call("read_features", { ...target, runId: trial.runId });
+    const next = await worker.call("document", { ...target, runId: trial.runId });
     assert.equal(next.featureModel.values.left, -42);
-    assert.equal((await worker.call("read_features", target)).featureModel.values.left, -32);
+    assert.equal((await worker.call("document", target)).featureModel.values.left, -32);
     await worker.dispose();
     worker = createWorker({ dataDir });
     const result = await worker.call("commit", { ...target, expectedRevision: 1, runId: trial.runId });
     assert.deepEqual(result.design.featureModel, next.featureModel);
     const changed = await edit(2, [set("r", 3)]);
-    assert.deepEqual(changed.diagnostics.featureChanges.rebuiltFeatureIds, ["left17", "left-17", "right17", "right-17"]);
+    assert.deepEqual(changed.diagnostics.featureChanges.rebuiltFeatureIds, ["drill", "tools", "holes"]);
     const holes = (await worker.call("query", { ...target, expectedRevision: 3, kind: "holes" })).items;
     assert.equal(holes.length, 4);
     for (const { hole } of holes) {
@@ -64,16 +65,16 @@ test("parametric plate rebuilds named sketches, edges and holes across candidate
     } finally { solid.dispose(); }
     const restored = await worker.call("restore", { ...target, expectedRevision: 3, revision: 1 });
     assert.deepEqual(restored.design.featureModel, first.design.featureModel);
-    const branch = await edit(1, [{ op: "remove_feature", id: "round" }, set("t", 7)]);
+    const branch = await edit(1, [{ op: "remove_feature", id: "round" }, feature("holes", "安装孔", "part.cut", { body: "@body", tool: "@tools" }), set("t", 7)]);
     assert.equal(branch.head, 4);
     near(branch.design.metrics.volume, (80 * 50 - Math.PI * 25) * 7);
-    assert.equal((await worker.call("read_features", { ...target, revision: 3 })).featureModel.values.r, 3);
+    assert.equal((await worker.call("document", { ...target, revision: 3 })).featureModel.values.r, 3);
     const before = await readFile(join(project.directory, "model.smp"));
     await assert.rejects(edit(4, [{ op: "remove_parameter", id: "margin" }]), { code: "PARAMETER_MISSING" });
     await assert.rejects(edit(4, [set("margin", { expression: "right + 1" })]), { code: "PARAMETER_CYCLE" });
-    await assert.rejects(edit(4, [{ op: "remove_sketch", id: "profile" }]), e => e.details.featureId === "body");
+    await assert.rejects(edit(4, [{ op: "remove_feature", id: "profile" }]), e => e.details.featureId === "body");
     await assert.rejects(edit(4, [set("t", { expression: "1 / (2 - 2)" })]), { code: "INVALID_EXPRESSION" });
-    await assert.rejects(edit(4, [set("r", -2)]), e => e.details.featureId === "left17");
+    await assert.rejects(edit(4, [set("r", -2)]), e => e.details.featureId === "drill");
     await assert.rejects(edit(4, [set("t", 9)], { checks: [{ measurement: { kind: "size", axis: "z" }, expected: 7 }] }));
     await assert.rejects(edit(3, [set("r", 1)]), { code: "REVISION_CONFLICT" });
     assert.deepEqual(await readFile(join(project.directory, "model.smp")), before);
@@ -87,29 +88,34 @@ test("a feature inserted before a later operation reuses the correct older snaps
   try {
     const project = await worker.call("create");
     const target = { projectId: project.id, modelFile: "model.smp" };
-    const edit = (expectedRevision, operations) => worker.call("edit_features", { ...target, expectedRevision, operations });
-    const hole = (id, x, r) => feature(id, "定位孔", { op: "cut", tool: { shape: "cylinder", center: [x, 0, 0], radius: r, height: 10 } });
-    const first = await edit(0, [
-      feature("plate", "底板", { op: "box", size: [70, 40, 6], name: "定位板" }),
-      hole("left", -20, 2),
+    const edit = (expectedRevision, operations) => worker.call("execute", { ...target, expectedRevision, operations });
+    const cylinder = (id, radius) => feature(id, id, "part.cylinder", { radius, height: 12 });
+    const cut = (tool, body) => feature("cut", "孔", "part.cut", { tool, body });
+    await edit(0, [
+      feature("plate", "底板", "part.box", { length: 70, width: 40, height: 6 }),
+      cylinder("left", 2), cut("@left", "@plate"),
     ]);
-    const second = await edit(1, [hole("right", 20, 4)]);
+    const second = await edit(1, [cylinder("right", 4)]);
     assert.deepEqual(second.diagnostics.featureChanges.rebuiltFeatureIds, ["right"]);
-    const inserted = await edit(2, [{ ...hole("middle", 0, 3), before: "right" }]);
-    assert.deepEqual(inserted.diagnostics.featureChanges.rebuiltFeatureIds, ["middle", "right"]);
-    near(inserted.design.metrics.volume, (2800 - Math.PI * 29) * 6);
-    const replaced = await edit(3, [hole("left", -20, 5)]);
-    assert.deepEqual(replaced.diagnostics.featureChanges.rebuiltFeatureIds, ["left", "middle", "right"]);
-    near(replaced.design.metrics.volume, (2800 - Math.PI * 50) * 6);
-    await rm(join(project.directory, first.revisions[0].folder, "features/0.smp"));
-    const rebuilt = await edit(4, [hole("left", -20, 2)]);
-    assert.deepEqual(rebuilt.diagnostics.featureChanges.rebuiltFeatureIds, ["plate", "left", "middle", "right"]);
+    const inserted = await edit(2, [{ ...cylinder("middle", 3), before: "cut" }, cut("@middle", "@plate"), { op: "activate", id: "cut" }]);
+    assert.deepEqual(inserted.diagnostics.featureChanges.rebuiltFeatureIds, ["middle", "cut"]);
+    near(inserted.design.metrics.volume, (2800 - Math.PI * 9) * 6);
+    const replaced = await edit(3, [cylinder("left", 5)]);
+    assert.deepEqual(replaced.diagnostics.featureChanges.rebuiltFeatureIds, ["left"]);
+    near(replaced.design.metrics.volume, inserted.design.metrics.volume);
+    await rm(join(project.directory, replaced.revisions.find(item => item.revision === 4).folder, "features/cache"), { recursive: true });
+    const rebuilt = await edit(4, [cylinder("left", 2)]);
+    assert.deepEqual(rebuilt.diagnostics.featureChanges.rebuiltFeatureIds, ["plate", "left", "middle", "cut", "right"]);
     near(rebuilt.design.metrics.volume, inserted.design.metrics.volume);
-    const trial = await worker.call("edit_features", { ...target, expectedRevision: 5, commit: false,
-      operations: [{ op: "remove_feature", id: "middle" }] });
-    await edit(5, [hole("right", 20, 3)]);
+    const trial = await worker.call("execute", { ...target, expectedRevision: 5, commit: false,
+      operations: [{ op: "remove_feature", id: "left" }] });
+    const suppressed = await edit(5, [{ op: "suppress", id: "middle", suppressed: true }]);
+    assert.deepEqual(suppressed.design.featureModel.features.find(item => item.id === "cut").blockedBy, ["middle"]);
     await assert.rejects(worker.call("commit", { ...target, expectedRevision: 5, runId: trial.runId }), { code: "REVISION_CONFLICT" });
-    assert.equal((await worker.call("read_features", target)).featureModel.features.length, 4);
+    await assert.rejects(edit(6, [{ op: "move", id: "plate", before: "right" }]), e => e.details.featureId === "cut");
+    const restored = await edit(6, [{ op: "suppress", id: "middle", suppressed: false }]);
+    near(restored.design.metrics.volume, inserted.design.metrics.volume);
+    assert.equal((await worker.call("document", target)).featureModel.features.length, 5);
   } finally { await worker.dispose(); await rm(dataDir, { recursive: true, force: true }); }
 });
 
@@ -120,8 +126,9 @@ test("features on a direct model keep the original base and support repeated che
     const project = await worker.call("create");
     const target = { projectId: project.id, modelFile: "model.smp" };
     await worker.call("edit", { ...target, expectedRevision: 0, operations: [{ op: "box", name: "底板", size: [60, 40, 6] }] });
-    const added = await worker.call("edit_features", { ...target, expectedRevision: 1, operations: [
-      set("radius", 3), feature("bore", "中心孔", { op: "cylinder", mode: "cut", radius: bind("radius"), height: 12 }),
+    const added = await worker.call("execute", { ...target, expectedRevision: 1, operations: [
+      set("radius", 3), feature("tool", "孔刀具", "part.cylinder", { radius: bind("radius"), height: 12 }),
+      feature("bore", "中心孔", "part.cut", { body: "@base", tool: "@tool" }),
     ] });
     assert.equal(added.design.featureModel.baseRevision, 1);
     const label = { zh: "半径", en: "Radius" };

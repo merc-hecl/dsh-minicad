@@ -24,7 +24,7 @@ export function previewInfo(input, byteLength = input.byteLength) {
     !positions ||
     positions % 3 ||
     normals !== positions ||
-    !indices ||
+    (!indices && !edges) ||
     indices % 3 ||
     edges % 6 ||
     faceIndices !== indices / 3 ||

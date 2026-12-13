@@ -18,7 +18,7 @@ import { apiTopics } from "../kernel/api.js";
 import { parameterPanelSchema } from "../shared/parameter-panel.js";
 import { relationshipKinds, relationshipOperationsSchema } from "../shared/relationships.js";
 import { buildingElementKinds, buildingOperationsSchema } from "../shared/building.js";
-import { featureOperationsSchema } from "../shared/features.js";
+import { featureOperationsSchema, requestsSchema } from "../shared/features.js";
 import { randomUUID } from "node:crypto";
 import { modelingPrompt } from "./prompts.js";
 export const inject = ["tools", "minicad", "systemPrompt"];
@@ -121,7 +121,7 @@ export function apply(ctx) {
       },
       signal,
     );
-    const publishesModel = ["build", "import", "edit", "edit_relationships", "edit_building", "edit_features", "commit"].includes(method);
+    const publishesModel = ["build", "import", "edit", "edit_relationships", "edit_building", "execute", "commit"].includes(method);
     if ((publishesModel || method === "set_geometry_id_format") && result.committed)
       pendingPanels.set(result.modelFile, result.head);
     if (method === "publish_panel" && pendingPanels.get(result.modelFile) === result.head)
@@ -210,16 +210,25 @@ export function apply(ctx) {
     call("edit_relationships"),
   );
   register(
-    "cad_read_features",
-    "Read a standalone part's persistent parameters, evaluated values, sketches, ordered features and dependencies. Omit revision and runId for the saved head. A null featureModel means there is no feature history yet. A nonzero baseRevision pins the original solid below the features.",
-    schema({ modelFile, revision: savedRevision, runId: string }, ["modelFile"]),
-    call("read_features"),
+    "cad_commands",
+    "Search the shared CAD command catalog by group or substring. Mode feature creates a persistent object. Query and export use requests.",
+    schema({ group: string, search: string }, []), async (...args) => ({ commands: await call("commands")(...args) }),
   );
   register(
-    "cad_edit_features",
-    "Model a standalone parametric part from scratch or add features to a saved standalone base. Batch changes atomically. set_parameter uses an identifier and a number or {expression:'width / 2 - margin'} with + - * / and parentheses. set_sketch defines a profile by ID. upsert inserts or replaces a named feature by stable ID, keeping its position unless before is given. Use one cad_edit operation per feature (see cad_edit_operations), e.g. {op:'extrude',profile:{sketch:'outline'},amount:{parameter:'thickness'},name:'Plate'}. Use geometric selectors, no revision IDs, assemblies or file operations. Operations consume the preceding solid in order. Checks may bind evaluated parameters. Use commit:false to inspect with cad_read_features and cad_query before cad_commit.",
-    schema({ ...target, ...buildOptions, operations: featureOperationsSchema, summary }, ["modelFile", "expectedRevision", "operations", "summary"]),
-    call("edit_features"),
+    "cad_command_schema",
+    "Read exact field names, units, cardinality and output for one command. acceptsMesh allows a mesh in the same field. Numbers accept {parameter:'id'}. Vectors are coordinate arrays, points are vectors, grid is rows of points. Axis accepts X/Y/Z or {origin,direction}, plane accepts XY/XZ/YZ or {origin,normal,xDir}. Geometry accepts '@id', {ref:'id',item:0} for indexed output, or {ref:'id',kind:'edges',selector:{parallelTo:[0,0,1]}}. Use kind faces/edges/solids and selectors e.g. position, geomType, nearest, facing, radius. pick selects a zero-based match. Plurals take references or arrays. A selection can also be upserted as a reusable named reference. Files are design-relative.",
+    schema({ command: string }), async (...args) => (await call("command_schema")(...args))[0],
+  );
+  register(
+    "cad_document",
+    "Read persistent parameters, active output, features, inputs, dependencies, suppression and geometry bindings. Specify a revision or candidate runId, otherwise reads the current model.",
+    schema({ modelFile, revision: savedRevision, runId: string }, ["modelFile"]), call("document"),
+  );
+  register(
+    "cad_execute",
+    "Execute shared commands atomically. Supply operations for modeling OR requests for queries and exports (optional candidate runId). Use set_parameter with a number or {expression:'width / 2'}. Example operations: [{op:'upsert',id:'rim',name:'Rim',command:'sketch.circle',inputs:{radius:8}},{op:'upsert',id:'boss',name:'Boss',command:'part.extrude',inputs:{profile:'@rim',height:4}}]. Features reference earlier objects, @base references the pinned input model. New features become active unless inserted before another. Use activate to change output. Suppress blocks dependents. Rebind after changing selections. Include summary for writes. Use commit:false for a candidate, cad_commit to publish. Example requests: [{command:'measure.volume',inputs:{body:'@boss'}}].",
+    schema({ ...readTarget, ...buildOptions, operations: featureOperationsSchema, requests: requestsSchema, summary }, ["modelFile", "expectedRevision"]),
+    call("execute"),
   );
   register(
     "cad_read_building",

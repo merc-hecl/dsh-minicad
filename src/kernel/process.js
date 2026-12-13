@@ -2,7 +2,7 @@ import { localizedError } from "../shared/errors.js";
 import fs from "node:fs";
 import { join, relative, sep, extname } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
-import { atomicWrite, jsonBytes, readJson, inside } from "./files.js";
+import { atomicWrite, jsonBytes, readJson, inside, geometryFile } from "./files.js";
 import { encodePreview, previewInfo } from "../shared/preview.js";
 import { panelChanges } from "../shared/parameter-panel.js";
 
@@ -105,7 +105,7 @@ export class ProcessJournal {
   saveCandidate(run, state, binary, inputs) {
     const folder = join(this.root, run.id, "candidate"), preview = encodePreview(state.preview);
     atomicWrite(join(folder, "preview.bin"), preview);
-    atomicWrite(join(folder, "model.smp"), binary);
+    atomicWrite(join(folder, geometryFile(state)), binary);
     atomicWrite(join(folder, "state.json"), jsonBytes({ ...state, preview: previewInfo(preview) }));
     atomicWrite(join(folder, "transaction.json"), jsonBytes({
       inputs: [...inputs].map(([path, bytes]) => [relative(this.directory, path).split(sep).join("/"), bytes?.toString("base64") ?? null]),

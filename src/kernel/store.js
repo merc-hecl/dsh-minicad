@@ -17,6 +17,7 @@ import {
   atomicWrite,
   fileBytes,
   hashFile,
+  geometryFile,
   inside,
   jsonBytes,
   readJson,
@@ -46,7 +47,7 @@ async function evaluateRecipe(api, args, { directory, shape, relationships, buil
   if (args.featureOperations !== undefined) {
     const { editFeatures } = await import("./features.js");
     const operations = args.featureOperations.map(item => item.op === "set_parameter" ? api.values(item, args.parameters) : item);
-    return { ...editFeatures({ ...featureContext, current: shape, operations, checkpoint }), relationships };
+    return { ...editFeatures({ ...featureContext, directory, resourceRead, current: shape, operations, checkpoint }), relationships };
   }
   if (args.relationshipOperations !== undefined) {
     const { editRelationships } = await relationshipKernel();
@@ -112,9 +113,16 @@ function modelPath(root, name) {
     throw localizedError("模型文件必须是工作目录内的 SMP 文件", "Choose an SMP model file within the working directory");
   return inside(root, name);
 }
-function paths(root, name) {
+function paths(root, name, state) {
   const solid = modelPath(root, name);
-  return [solid, `${stem(solid)}.state.json`];
+  return [state?.geometryType === "mesh" ? inside(root, stem(name) + ".mesh.stl") : solid, `${stem(solid)}.state.json`];
+}
+
+function switchOutput(changes, root, name, previous, next) {
+  const [source] = paths(root, name, previous), [target] = paths(root, name, next);
+  if (source === target) return;
+  if (fs.existsSync(target)) throw new Conflict("目标文件已存在", "The target file already exists");
+  if (previous) changes.set(source, null);
 }
 function availableDirectory(root, title, current) {
   let name = cleanName(title).slice(0, 80);
@@ -273,13 +281,13 @@ export class Store {
       directory = result.directory,
       saved = this.snapshot(key, undefined, task.modelFile),
       state = saved?.state || null;
-    const working = paths(directory, task.modelFile);
+    const working = paths(directory, task.modelFile, state);
     result.workspaceDirectory = directory;
     result.selectedModelFile = storedTask.modelFile;
     result.models = Object.entries(task.models).map(([modelFile, model]) => ({ modelFile, head: model.head }));
     result.modelVersion = working.map(path => hashFile(path) || "missing").join(":");
     result.workingTreeChanged = Boolean(saved && working.some((path, index) =>
-      hashFile(path) !== hashFile(join(saved.folder, ["model.smp", "state.json"][index]))));
+      hashFile(path) !== hashFile(join(saved.folder, [geometryFile(saved.state), "state.json"][index]))));
     if (state) {
       state.geometryScope = createHash("sha256").update(`${key}\0${task.modelFile}`).digest("hex").slice(0, 24);
     }
@@ -309,16 +317,16 @@ export class Store {
   }
   async shape(saved) {
     return (await this.kernel()).readShape(
-      fs.readFileSync(join(saved.folder, "model.smp")),
-      "model.smp", saved.state.parts, saved.state.entities,
+      fs.readFileSync(join(saved.folder, geometryFile(saved.state))),
+      geometryFile(saved.state), saved.state.parts, saved.state.entities,
     );
   }
   featureContext(key, modelFile, base, materials) {
     return { base, materials, snapshot: revision => this.snapshot(key, revision, modelFile) };
   }
-  prepareInputs(directory, modelFile) {
+  prepareInputs(directory, modelFile, state) {
     return new Map(
-      paths(directory, modelFile).map((path) => [path, fileBytes(path)]),
+      paths(directory, modelFile, state).map((path) => [path, fileBytes(path)]),
     );
   }
   record(
@@ -379,13 +387,14 @@ export class Store {
       ...previewInfo(preview),
       digest: createHash("sha256").update(preview).digest("hex"),
     };
-    const [solid, metadata] = paths(directory, modelFile),
+    const [solid, metadata] = paths(directory, modelFile, state),
       changes = new Map([
         [join(folder, "preview.bin"), preview],
-        [join(folder, "model.smp"), binary],
+        [join(folder, geometryFile(state)), binary],
         [join(folder, "state.json"), jsonBytes(state)],
       ]);
     if (writeWorkingFiles) {
+      switchOutput(changes, directory, modelFile, expected ? this.snapshot(key, expected, modelFile).state : null, state);
       changes.set(solid, binary);
       changes.set(metadata, jsonBytes(state));
     } else if (equalBytes(fileBytes(metadata), jsonBytes(this.snapshot(key, expected, modelFile).state))) {
@@ -404,7 +413,7 @@ export class Store {
     const saved = this.snapshot(key, project.head, project.modelFile);
     if (!saved) throw localizedError("请先完成建模", "Build a model first");
     const definition = definePanel(args.panel);
-    const names = ["panel.json", "panel/model.smp", "panel/state.json"];
+    const names = ["panel.json", "panel/" + geometryFile(saved.state), "panel/state.json"];
     if (!definition) {
       this.commit(new Map(names.map(name => [join(saved.folder, name), null])));
       return { modelFile: project.modelFile, head: project.head, parameterPanel: null };
@@ -419,7 +428,7 @@ export class Store {
       baseScope: (await this.kernel()).modelScope(key, project.modelFile) };
     const materials = new Map([
       ["panel.json", jsonBytes(panel)],
-      ["panel/model.smp", fs.readFileSync(join(saved.folder, "model.smp"))],
+      ["panel/" + geometryFile(saved.state), fs.readFileSync(join(saved.folder, geometryFile(saved.state)))],
       ["panel/state.json", jsonBytes(saved.state)],
     ]);
     const trial = await this.build(key, { modelFile: project.modelFile, expectedRevision: project.head,
@@ -433,7 +442,7 @@ export class Store {
       const original = await this.shape(saved), result = await this.shape(candidate);
       try {
         api.requireNames(result);
-        const difference = api.compareShapes(original, result);
+        const difference = saved.state.metrics.solidCount ? api.compareShapes(original, result) : {};
         const tolerance = Math.max(1, saved.state.metrics.volume) * 1e-8;
         const relationshipsChanged = panel.relationshipOperations &&
           !isDeepStrictEqual(saved.state.relationships ?? [], candidate.state.relationships ?? []);
@@ -443,7 +452,7 @@ export class Store {
         if (trial.validation.passed === false || relationshipsChanged || buildingChanged || featuresChanged ||
             [difference.added, difference.removed].some(region => region && region.metrics.volume > tolerance))
           throw Object.assign(localizedError("面板初始值未保持当前模型或尺寸检查失败", "Panel defaults must preserve the current geometry and model parameters and pass dimensional checks"), { validation: trial.validation });
-      } finally { original.dispose(); result.dispose(); }
+      } finally { for (const item of [original, result].flat()) item.dispose(); }
       const current = this.project(key, project.modelFile);
       this.expect(current.head, args);
       if (current.workingTreeChanged) throw new Conflict();
@@ -481,14 +490,14 @@ export class Store {
         relationships: base.state.relationships ?? [], building: base.state.building,
         featureContext: this.featureContext(key, project.modelFile, base, undefined),
         edit, revision: base.state.revision, scope: panel.baseScope || scope });
-      api.requireSolidShape(shape);
+      if (!panel.featureOperations) api.requireSolidShape(shape);
       const parts = api.partInfo(shape);
       const mesh = api.previewShape(shape, { interactive: args.interactive === true });
       return { parts, preview: Buffer.from(encodePreview(mesh)).toString("base64") };
     }
     const materials = new Map([
       ["panel.json", jsonBytes({ ...panel, values })],
-      ...["model.smp", "state.json"].map(name => [`panel/${name}`, fs.readFileSync(join(base.folder, name))]),
+      ...[geometryFile(base.state), "state.json"].map(name => [`panel/${name}`, fs.readFileSync(join(base.folder, name))]),
     ]);
     const language = args.language === "en" ? "en" : "zh";
     const changes = panelChanges(panel, panel.values, values);
@@ -505,7 +514,7 @@ export class Store {
     const saved = this.snapshot(key, undefined, modelFile);
     const journal = new ProcessJournal(directory, modelFile);
     const run = journal.begin(modelFile, head, nextRevision(task.models[modelFile]), args.summary, saved ? saved.state.geometryIds : defaultIdFormats,
-      { actor: panelExecution?.panelId ? "user" : "agent", purpose: panelExecution?.panelId ? "panel_apply" : panelExecution ? "panel_validation" : "modeling",
+      { actor: panelExecution?.panelId || args.fromWorkbench ? "user" : "agent", purpose: panelExecution?.panelId ? "panel_apply" : panelExecution ? "panel_validation" : "modeling",
         inputRevision: panelExecution?.base?.state.revision ?? args.baseRevision ?? head, changes: panelExecution?.changes });
     try {
       const result = await this.executeBuild(key, args, edit, journal, run, saved, panelExecution);
@@ -528,7 +537,7 @@ export class Store {
     this.expect(head, args);
     if (saved && !args.file && this.project(key, modelFile).workingTreeChanged)
       throw new Conflict("模型工作文件已修改，请先导入或保存修改", "Import or save the modified model working files first.");
-    const api = await this.kernel(), inputs = this.prepareInputs(directory, modelFile);
+    const api = await this.kernel(), inputs = this.prepareInputs(directory, modelFile, saved?.state);
     const parameters = args.parameters ?? {};
     if (!parameters || typeof parameters !== "object" || Array.isArray(parameters))
       throw localizedError("parameters 必须是 JSON 对象", "parameters must be a JSON object");
@@ -539,12 +548,12 @@ export class Store {
     const buildingEdit = args.buildingOperations !== undefined;
     const featureEdit = args.featureOperations !== undefined;
     if (base?.state.featureModel && !featureEdit && !args.file && !args.baseModelFile)
-      throw localizedError("请通过 cad_edit_features 修改参数化零件", "Use cad_edit_features to edit a parametric part");
+      throw localizedError("请通过 cad_execute 修改参数化零件", "Use cad_execute to edit a parametric part");
     if (base?.state.building && !buildingEdit && !args.file)
       throw localizedError("请通过 cad_edit_building 修改建筑构件", "Use cad_edit_building to edit building elements");
     const materials = new Map(panelExecution?.materials);
     const operation = { tool: panelExecution?.panelId ? "cad_apply_panel" : relationshipEdit ? "cad_edit_relationships"
-      : buildingEdit ? "cad_edit_building" : featureEdit ? "cad_edit_features" : args.file ? "cad_import" : edit ? "cad_edit" : "cad_build", kernel: api.kernelName,
+      : buildingEdit ? "cad_edit_building" : featureEdit ? "cad_execute" : args.file ? "cad_import" : edit ? "cad_edit" : "cad_build", kernel: api.kernelName,
       inputModel: args.baseModelFile || modelFile, inputRevision: base?.state.revision || 0,
       ...(panelExecution?.panelId ? { panelId: panelExecution.panelId, parameters, changes: panelExecution.changes } : {}),
       ...(args.part ? { part: args.part } : {}),
@@ -616,7 +625,7 @@ export class Store {
       const { reconcileRelationships } = await relationshipKernel();
       relationships = reconcileRelationships(baseShape, shape, relationships);
     }
-    const state = { ...api.describeShape(shape), formatVersion: 2, unit: "mm", geometryIds: run.geometryIds,
+    const state = { ...api.describeShape(shape, !!featureModel), formatVersion: 2, unit: "mm", geometryIds: run.geometryIds,
       ...(featureModel ? { featureModel } : {}),
       ...(relationships.length ? { relationships } : {}), ...(building ? { building } : {}) };
     if (args.commit !== false) api.requireNames(shape);
@@ -629,7 +638,8 @@ export class Store {
       ...(buildingChanges ? { buildingChanges } : {}), ...(featureChanges ? { featureChanges } : {}) };
     if (args.commit === false) {
       journal.saveCandidate(run, state, api.saveShape(shape), inputs);
-      return { modelFile, head, committed: false, runId: run.id, metrics: state.metrics, validation: state.validation, diagnostics,
+      return { modelFile, head, committed: false, runId: run.id, metrics: state.metrics,
+        validation: state.validation, diagnostics,
         ...(relationshipEdit || relationships.length ? { relationships } : {}) };
     }
     requirePassedChecks(state.validation);
@@ -653,7 +663,7 @@ export class Store {
       const api = await this.kernel();
       const checks = [...new Map([...(state.validation?.checks || []), ...(args.checks || [])]
         .map(check => [JSON.stringify(check), check])).values()];
-      const shape = api.readShape(fs.readFileSync(join(folder, "model.smp")), "model.smp", state.parts, state.entities);
+      const shape = await this.shape(candidate);
       api.requireNames(shape);
       state.validation = checks.length ? { checks, ...api.checkShape(
         shape,
@@ -663,7 +673,7 @@ export class Store {
       state.preview = api.previewShape(shape);
       const finished = { ...run, phase: "done", summary: args.summary || run.summary, validation: state.validation,
         publicationError: undefined, publicationValidation: undefined, committedRevision: nextRevision(model), updated: now() };
-      this.record(key, args.modelFile, state, fs.readFileSync(join(folder, "model.smp")),
+      this.record(key, args.modelFile, state, fs.readFileSync(join(folder, geometryFile(state))),
         args.summary || run.summary, run.baseRevision, inputs, new Map([...materials, ...journal.archive(finished)]), {
           actor: run.actor, processRunId: run.id, selectModel: !args.preserveSelection,
           extraFiles: new Map([[journal.manifest(run.id), jsonBytes(finished)], [journal.index, jsonBytes({ id: run.id })]]),
@@ -699,13 +709,16 @@ export class Store {
     state.geometryIds = geometryIds;
     const materials = new Map([["operations.json", jsonBytes({ tool: "cad_set_geometry_id_format", inputModel: modelFile, inputRevision: head, geometryIds })]]);
     const [directory, , task] = this.locate(key), journal = new ProcessJournal(directory, modelFile);
+    for (const feature of state.featureModel?.features ?? []) {
+      if (feature.asset) materials.set(feature.asset, fs.readFileSync(inside(saved.folder, feature.asset)));
+    }
     const run = journal.begin(modelFile, head, nextRevision(task.models[modelFile]), args.summary, geometryIds);
     try {
       const previewBytes = fs.readFileSync(path);
       journal.saveMaterials(run, materials);
       journal.capture(run, { ...state, preview: decodePreview(previewBytes) }, "", "result");
       const finished = { ...run, phase: "done", committedRevision: run.candidateRevision, validation: state.validation, updated: now() };
-      const revision = this.record(key, modelFile, state, fs.readFileSync(join(saved.folder, "model.smp")),
+      const revision = this.record(key, modelFile, state, fs.readFileSync(join(saved.folder, geometryFile(saved.state))),
         args.summary, head, undefined, new Map([...materials, ...journal.archive(finished)]), {
           processRunId: run.id, selectModel: false, writeWorkingFiles: false, previewBytes,
           extraFiles: new Map([[journal.manifest(run.id), jsonBytes(finished)]]),
@@ -742,7 +755,7 @@ export class Store {
           if (!entry.isFile()) continue;
           const file = join(entry.parentPath, entry.name);
           const path = portable(relative(saved.folder, file));
-          if (!path.startsWith("features/")) archive[path] = fs.readFileSync(file);
+          if (!path.startsWith("features/cache/")) archive[path] = fs.readFileSync(file);
         }
         if (state.featureModel?.baseRevision) {
           const base = this.snapshot(key, state.featureModel.baseRevision, args.modelFile);
@@ -820,6 +833,13 @@ export class Store {
     return { modelFile: args.modelFile, revision: args.expectedRevision, items };
   }
   async dispatch(method, args = {}) {
+    if (method === "commands" || method === "command_schema") {
+      const { catalog } = await import("./commands.js");
+      const commands = catalog(args);
+      return method === "commands" && !args.details
+        ? commands.map(({ id, label, output, mode }) => ({ id, label, output, mode }))
+        : commands;
+    }
     if (method === "api") return readApi(args);
     if (method === "health")
       return {
@@ -872,7 +892,7 @@ export class Store {
       if (!saved) throw localizedError("版本不存在", "Version not found");
       return { ...saved.state, geometryScope: createHash("sha256").update(`${key}\0${modelFile}`).digest("hex").slice(0, 24) };
     }
-    if (method === "relationships" || method === "read_building" || method === "read_features") {
+    if (method === "relationships" || method === "read_building" || method === "document") {
       if (args.runId !== undefined && args.revision !== undefined)
         throw localizedError("请选择已保存版本或候选记录之一", "specify a saved revision or a candidate runId");
       const candidate = args.runId === undefined ? null : new ProcessJournal(directory, modelFile).candidateSnapshot(args.runId);
@@ -881,7 +901,7 @@ export class Store {
       const target = { modelFile, revision: candidate?.run.candidateRevision ?? saved?.state.revision ?? 0,
         ...(candidate ? { runId: candidate.run.id, baseRevision: candidate.run.baseRevision, committed: false } : {}) };
       if (method === "relationships") return { ...target, relationships: saved?.state.relationships ?? [] };
-      if (method === "read_features") return { ...target, unit: "mm", angleUnit: "deg", featureModel: saved?.state.featureModel ?? null };
+      if (method === "document") return { ...target, unit: "mm", angleUnit: "deg", featureModel: saved?.state.featureModel ?? null };
       const building = saved?.state.building;
       return { ...target, unit: "mm", building: building ? { ...building, elements: building.elements.filter(element =>
         (args.elementId === undefined || args.elementId === element.id) && (args.kind === undefined || args.kind === element.kind)) } : null };
@@ -905,6 +925,8 @@ export class Store {
       if (!base || !target) throw localizedError("版本不存在", "Version not found");
       const api = await this.kernel(), shapes = [];
       try {
+        if (!base.state.metrics.solidCount || !target.state.metrics.solidCount)
+          throw localizedError("材料对比需要两个实体版本", "Material comparison requires two solid revisions");
         shapes.push(await this.shape(base));
         shapes.push(await this.shape(target));
         const revisions = { projectId: key, modelFile, baseRevision: base.state.revision,
@@ -922,7 +944,7 @@ export class Store {
           } : null])),
         };
       } finally {
-        shapes.forEach(shape => shape.dispose());
+        shapes.flat().forEach(shape => shape.dispose());
       }
     }
     if (method === "preview_file") {
@@ -983,8 +1005,36 @@ export class Store {
       return this.build(key, { ...args, modelFile, relationshipOperations: args.operations });
     if (method === "edit_building")
       return this.build(key, { ...args, modelFile, buildingOperations: args.operations });
-    if (method === "edit_features")
-      return this.build(key, { ...args, modelFile, featureOperations: args.operations });
+    if (method === "execute") {
+      const { expectedRevision, operations, requests, checks, summary, commit, fromWorkbench, preserveSelection } = args;
+      this.expect(row.head, args);
+      if (requests !== undefined) {
+        if (operations !== undefined) throw localizedError("请分开提交建模与查询", "Send edits and queries separately");
+        const { requestCommands } = await import("./features.js");
+        const base = args.runId ? new ProcessJournal(directory, modelFile).candidateSnapshot(args.runId) : this.snapshot(key, undefined, modelFile);
+        if (base?.run) this.expect(base.run.baseRevision, args);
+        const files = new Map();
+        const results = requestCommands({ ...this.featureContext(key, modelFile, base), directory, requests, files,
+          current: base && !base.state.featureModel ? await this.shape(base) : null, withData: fromWorkbench });
+        if (files.size) this.commit(files);
+        return { modelFile, head: row.head, results };
+      }
+      if (!operations || args.runId) throw localizedError("请提供建模操作", "Supply operations for the saved version");
+      if (fromWorkbench && commit === false) {
+        const base = this.snapshot(key, undefined, modelFile);
+        const api = await this.kernel();
+        const { shape, featureModel } = await evaluateRecipe(api, { featureOperations: operations }, {
+          directory, shape: base && !base.state.featureModel ? await this.shape(base) : null,
+          featureContext: this.featureContext(key, modelFile, base, undefined),
+        });
+        const { preview, metrics, parts, geometryType } = api.describeShape(shape, true);
+        const validation = buildValidation(api, shape, { checks, parameters: featureModel.values }, api.modelScope(key, modelFile), row.head);
+        requirePassedChecks(validation);
+        return { head: row.head, modelFile, metrics, parts, geometryType, validation, committed: false,
+          preview: Buffer.from(encodePreview(preview)).toString("base64") };
+      }
+      return this.build(key, { modelFile, expectedRevision, featureOperations: operations, checks, summary, commit, fromWorkbench, preserveSelection });
+    }
     if (method === "build" || method === "edit" || method === "import")
       return this.build(key, args, method === "edit");
     if (method === "commit") {
@@ -1069,9 +1119,10 @@ export class Store {
       if (revision !== row.head) {
         if (this.project(key, modelFile).workingTreeChanged)
           throw new Conflict("模型工作文件已修改，请先保存或导入修改", "Save or import the modified model working files first.");
-        const changes = new Map(paths(directory, modelFile).map((file, index) => [
-          file, fs.readFileSync(join(saved.folder, ["model.smp", "state.json"][index])),
+        const changes = new Map(paths(directory, modelFile, saved.state).map((file, index) => [
+          file, fs.readFileSync(join(saved.folder, [geometryFile(saved.state), "state.json"][index])),
         ]));
+        switchOutput(changes, directory, modelFile, this.snapshot(key, row.head, modelFile).state, saved.state);
         const model = task.models[modelFile];
         model.head = revision;
         model.updated = task.updated = now();

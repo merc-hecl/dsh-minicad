@@ -37,6 +37,7 @@ import { Timelapse } from "./timelapse.jsx";
 import { revisionPath } from "./revision-path.js";
 import { SolidViewIcon, WireframeViewIcon, TransparentViewIcon, SelectGeometryIcon, SectionViewIcon, InstrumentIcon } from "./viewport-tool-icons.jsx";
 import { ViewPanel } from "./view-panel.jsx";
+import { CommandPanel } from "./command-panel.jsx";
 import { ParameterPanel } from "./parameter-panel.jsx";
 import { InstrumentPanel } from "./instrument-panel.jsx";
 import { analyze, strike, playVoice, noteName, encodeMidi } from "./instrument.js";
@@ -162,6 +163,8 @@ export function Workbench({
   const [progress, setProgress] = useState(null), [processDesign, setProcessDesign] = useState(null);
   const [operationActor, setOperationActor] = useState(null), [userOperation, setUserOperation] = useState(null);
   useEffect(() => { setUserOperation(null); setOperationActor(null); }, [project?.id, project?.modelFile, project?.activeSessionId]);
+  const [commandsOpen, setCommandsOpen] = useState(false), [commandPreview, setCommandPreview] = useState(null);
+  useEffect(() => { setCommandsOpen(false); }, [project?.id, project?.modelFile]);
   const [parameterPanelOpen, setParameterPanelOpen] = useState(false);
   const [parameterPreview, setParameterPreview] = useState(null);
   useEffect(() => { setParameterPanelOpen(false); }, [project?.id, project?.modelFile, project?.parameterPanel?.id]);
@@ -647,13 +650,20 @@ export function Workbench({
       setModal(null);
     });
   }
+  async function refreshAppliedModel(captured) {
+    if (selection.current !== captured.id || projectRef.current?.modelFile !== captured.modelFile) return;
+    const data = await api("get", { projectId: captured.id });
+    if (selection.current === captured.id && projectRef.current?.modelFile === captured.modelFile) setProject(data);
+    await refreshList();
+  }
   const design = project?.design;
   const modelSwitchDisabled = busy || running || nativeRunning || diffOpen || versionLibraryOpen || !!processDesign;
-  const selectionActive = selecting && !!project && !modal && !processDesign && !versionLibraryOpen && !diffOpen && !appMenu;
+  const selectionActive = selecting && !!project && design?.geometryType !== "mesh" && !modal && !processDesign && !versionLibraryOpen && !diffOpen && !appMenu;
   const pickingActive = selectionActive && !modelMenu;
   const hasAssemblyParts = design?.parts?.length > 1;
   const hasModelChoices = project?.models.length > 1;
-  const inspectionVisible = selectionActive && (hasAssemblyParts || hasModelChoices);
+  const commandsVisible = commandsOpen && !!project && !viewOpen && !instrumentOpen && !timelapseOpen && !diffOpen && !versionLibraryOpen && !recordOpen && !parameterPanelOpen;
+  const inspectionVisible = selectionActive && !commandsVisible && (hasAssemblyParts || hasModelChoices);
   const displayModes = diffOpen ? ["solid", "wire"] : ["solid", "wire", "transparent"];
   const currentDisplayMode = diffOpen && transparent ? "solid" : displayMode;
   const nextDisplayMode = displayModes[(displayModes.indexOf(currentDisplayMode) + 1) % displayModes.length];
@@ -668,7 +678,8 @@ export function Workbench({
   const parameterPanelKey = JSON.stringify([project?.id, project?.modelFile, project?.head, project?.parameterPanel?.id]);
   const parameterPreviewDesign = parameterPanelVisible && !project.workingTreeChanged && parameterPreview?.key === parameterPanelKey
     ? parameterPreview.design : null;
-  const originalDesign = timelapseOpen ? timelapseDesign || design : versionLibraryOpen ? libraryDesign : diffOpen ? design : processDesign || parameterPreviewDesign || design;
+  const commandPreviewDesign = commandsVisible && commandPreview?.head === project.head && commandPreview.modelFile === project.modelFile ? commandPreview : null;
+  const originalDesign = timelapseOpen ? timelapseDesign || design : versionLibraryOpen ? libraryDesign : diffOpen ? design : processDesign || commandPreviewDesign || parameterPreviewDesign || design;
   const displayedDesign = useMemo(() => originalDesign && ({ ...originalDesign,
     previewData: visiblePreview(originalDesign.previewData, originalDesign.parts, diffOpen || versionLibraryOpen ? [] : hiddenParts) }), [originalDesign, hiddenParts, diffOpen, versionLibraryOpen]);
   const viewExtent = useMemo(() => {
@@ -786,7 +797,7 @@ export function Workbench({
         marks={instrumentMarks}
         onMarkDelete={deleteInstrumentEvent}
         onMarkRestrike={restrikeInstrumentEvent}
-        selecting={pickingActive}
+        selecting={pickingActive && !commandPreviewDesign}
         targets={selectionTargets}
         selectionInstant={selectionInstant}
         pickingDisabled={busy || versionLibraryOpen}
@@ -831,6 +842,9 @@ export function Workbench({
         <div ref={setStatusTarget} className="mc-header-status" />
         <nav className="mc-header-actions mc-panel" aria-label={t("workbenchTools")}>
           <div className="mc-header-action-group">
+            <Btn icon={IconPlusOutlineRegular} label={language === "zh" ? "CAD 命令" : "CAD commands"} aria-pressed={commandsVisible}
+              disabled={!project || busy || diffOpen || versionLibraryOpen || !!processDesign}
+              onClick={() => { setParameterPanelOpen(false); setViewOpen(false); setInstrumentOpen(false); closeTimelapse(); setRecordOpen(false); setCommandsOpen(!commandsVisible); }} />
             <Btn icon={IconRefreshOutlineRegular} label={t("resetView")} onClick={() => setResetView(value => value + 1)} />
             <Btn icon={currentDisplayMode === "wire" ? WireframeViewIcon : currentDisplayMode === "transparent" ? TransparentViewIcon : SolidViewIcon}
               label={`${t("displayMode")} · ${modeLabel(currentDisplayMode)}`}
@@ -849,7 +863,7 @@ export function Workbench({
               onClick={toggleInstrument} />
             <Btn icon={SelectGeometryIcon} label={t("selectGeometry")} aria-pressed={selectionActive}
               aria-expanded={hasAssemblyParts || hasModelChoices ? inspectionVisible : undefined} aria-controls={inspectionVisible ? "mc-model-inspection" : undefined}
-              disabled={!project || !!processDesign || busy || diffOpen || versionLibraryOpen || explode > 0}
+              disabled={!project || design?.geometryType === "mesh" || !!processDesign || busy || diffOpen || versionLibraryOpen || explode > 0}
               onClick={() => { setInstrumentOpen(false); closeTimelapse(); setViewOpen(false); clearGeometrySelection(); setSelectionInstant(false); setSelecting(value => !value); }} />
           </div>
           <div className="mc-header-action-group">
@@ -861,7 +875,7 @@ export function Workbench({
               onClick={() => recordOpen ? closeSessionRecord() : openSessionRecord()} />
           </div>
           {project && renderSlot("minicad.directoryActions", { absolutePath: project.workspaceDirectory,
-            projectId: project.id, modelFile: project.modelFile, hasModel: project.head > 0, onMenuOpenChange: setAppMenu })}
+            projectId: project.id, modelFile: project.modelFile, hasModel: !!design?.metrics?.solidCount, onMenuOpenChange: setAppMenu })}
         </nav>
       </header>
       <aside id="mc-design-library" className="mc-sidebar mc-panel" aria-label={t("projects")}
@@ -906,17 +920,21 @@ export function Workbench({
         hidden={hiddenParts} setHidden={setHiddenParts}
         busy={modelSwitchDisabled} onModel={selectModelFile} onMenuOpenChange={setModelMenu}
         onClose={() => { clearGeometrySelection(); setSelecting(false); }} t={t} />}
+      {commandsVisible && <CommandPanel key={measurementKey} project={project} language={language} request={request} t={t}
+        disabled={busy || running || nativeRunning || project.workingTreeChanged}
+        picks={selectionTargets.map(target => {
+          const key = target.kind === "faces" ? "face" : "edge";
+          const item = design?.parts?.findIndex(part => target.index >= part[key + "Start"] && target.index < part[key + "Start"] + part[key + "Count"]);
+          return item >= 0 ? { ...target, item, index: target.index - design.parts[item][key + "Start"] } : target;
+        })}
+        onClose={() => setCommandsOpen(false)} onOperation={setUserOperation} onPreview={setCommandPreview}
+        onApplied={refreshAppliedModel} />}
       {parameterPanelVisible && <ParameterPanel
         key={parameterPanelKey} project={project} language={language}
         previewKey={parameterPanelKey} previewActive={!!parameterPreviewDesign && !processDesign} onPreview={setParameterPreview}
         disabled={busy || running || nativeRunning || project.workingTreeChanged} request={request} t={t} onClose={() => setParameterPanelOpen(false)}
         onOperation={setUserOperation}
-        onApplied={async captured => {
-          if (selection.current !== captured.id || projectRef.current?.modelFile !== captured.modelFile) return;
-          const data = await api("get", { projectId: captured.id });
-          if (selection.current === captured.id && projectRef.current?.modelFile === captured.modelFile) setProject(data);
-          await refreshList();
-        }} />}
+        onApplied={refreshAppliedModel} />}
       {viewOpen && project?.head > 0 && <ViewPanel section={section} explode={explode} explodeAxis={explodeAxis}
         explodeAvailable={(design?.parts?.length || 0) > 1} extent={viewExtent}
         onSection={changeSection} onExplode={setExplode} onExplodeAxis={setExplodeAxis}

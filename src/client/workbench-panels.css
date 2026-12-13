@@ -185,3 +185,18 @@ html[data-input-modality="keyboard"] :is(.mc-native-input, .mc-version-library, 
 .mc-parameter-options { max-width: 100%; overflow-x: auto; }
 .mc-parameter-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; margin-top: 14px; }
 .mc-parameter-auto-preview { display: flex; align-items: center; gap: 6px; margin-inline-end: auto; font-size: 12px; }
+.mc-command-panel > :is(header, [role="tablist"], button) { flex: none; }
+.mc-command-panel fieldset, .mc-command-stack, .mc-command-list { grid-template-columns: minmax(0, 1fr); }
+.mc-command-panel .mc-command-filters { flex: none; gap: 8px; }
+.mc-command-panel .mc-inspection-model-picker { justify-content: space-between; padding-inline: 8px; }
+.mc-command-filters .mc-inspection-model-picker { height: 32px; font-size: 14px; }
+.mc-command-panel .mc-command-field { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); align-items: center; gap: 8px; font-size: 13px; overflow-wrap: anywhere; }
+.mc-command-stack, .mc-command-list { min-width: 0; display: grid; gap: 4px; }
+.mc-command-stack > button, .mc-command-list button, .mc-command-panel .mc-command-row { min-width: 0; justify-content: flex-start; }
+.mc-command-list button { padding-inline: 8px; }
+.mc-command-stack > button span, .mc-command-row span, .mc-command-row small { min-width: 0; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.mc-command-row small { margin-left: auto; color: var(--mc-muted); }
+.mc-command-row[aria-pressed="true"] { background: var(--mc-selected); color: var(--mc-accent); }
+.mc-command-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.mc-command-panel img { width: 100%; }
+.mc-command-panel pre, .mc-command-panel [role="alert"] { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; max-height: 180px; overflow: auto; }

@@ -1,0 +1,133 @@
+import * as c from "@classcad/smlibwasm";
+import { selector, validate } from "../shared/cad-schema.js";
+import { localizedError } from "../shared/errors.js";
+import { select, topologyItems } from "./inspection.js";
+
+const vector = v => Array.isArray(v) && [2, 3].includes(v.length) && v.every(Number.isFinite);
+const list = (items, accepts) => Array.isArray(items) && items.length > 0 && items.every(accepts);
+const points = v => list(v, vector);
+const numeric = v => list(v, Number.isFinite);
+const literals = {
+  number: Number.isFinite, int: Number.isInteger, bool: v => typeof v === "boolean",
+  text: v => typeof v === "string", vector, points, numbers: numeric,
+  grid: v => list(v, points) && v.every(row => row.length === v[0].length),
+  pairs: v => list(v, pair => numeric(pair) && pair.length === 2),
+};
+const shapes = {
+  part: v => v instanceof c.Part, shape: v => v instanceof c.Shape,
+  sketch: v => v instanceof c.Sketch, mesh: v => v instanceof c.Mesh,
+  surface: v => v instanceof c.Shell || v instanceof c.Face,
+  face: v => v instanceof c.Face, edge: v => v instanceof c.Edge,
+  wire: v => v instanceof c.Wire, curve: v => v instanceof c.Edge || v instanceof c.Wire,
+};
+
+export function invalid(path) {
+  throw localizedError("无效的命令参数", "Invalid command input", ": " + path);
+}
+
+function signature(item, box) {
+  const center = [...item.center()], size = [...box.size], min = [...box.min];
+  const direction = item.geomType === "plane" ? [...item.normalAt()] : item.geomType === "line" ? [...item.direction] : [];
+  return { type: item.geomType, direction, center: center.map((n, i) => size[i] > 1e-8 ? (n - min[i]) / size[i] : 0) };
+}
+
+function boundItem(body, kind, index, bindings, path, ref) {
+  const items = topologyItems(body, kind);
+  const key = JSON.stringify([path, ref, kind, index]);
+  const anchor = bindings[key], box = body.bbox();
+  if (!anchor) {
+    if (!Number.isInteger(index) || !items[index]) invalid(path);
+    bindings[key] = signature(items[index], box);
+    return items[index];
+  }
+  const matches = Array.from(items).filter(item => item.geomType === anchor.type).map(item => {
+    const { center, direction } = signature(item, box);
+    const dot = direction.reduce((sum, n, i) => sum + n * anchor.direction[i], 0);
+    const deviation = direction.length ? 1 - (kind === "edges" ? Math.abs(dot) : dot) : 0;
+    return { item, distance: Math.hypot(...center.map((n, i) => n - anchor.center[i])) + deviation };
+  }).sort((a, b) => a.distance - b.distance);
+  if (!matches.length || matches[0].distance > 0.25 || matches[1]?.distance - matches[0].distance < 1e-6)
+    throw Object.assign(localizedError("几何引用已失效或存在多个匹配项，请重新选择", "Geometry missing or ambiguous. Reselect geometry", ": " + path),
+      { code: "REFERENCE_UNRESOLVED", details: { path, ref, kind, index } });
+  return matches[0].item;
+}
+
+function reference(value, context, path) {
+  if (Array.isArray(value)) return value.flatMap((v, i) => reference(v, context, path + "." + i));
+  const input = typeof value === "string" && value.startsWith("@") ? { ref: value.slice(1) } : value;
+  const { ref, item, kind, index, selector: filter, pick } = input ?? {};
+  if (!context.objects.has(ref)) invalid(path);
+  let output = context.objects.get(ref);
+  if (item !== undefined) {
+    if (!Array.isArray(output) || !Number.isInteger(item) || !output[item]) invalid(path);
+    output = output[item];
+  }
+  if (kind !== undefined) {
+    if (!["faces", "edges", "solids"].includes(kind) || Array.isArray(output)) invalid(path);
+    if (index !== undefined) {
+      if (kind === "solids" || filter) invalid(path);
+      output = boundItem(output, kind, index, context.bindings, path, ref);
+    } else {
+      for (const rule of [filter ?? {}].flat()) validate(rule, selector, path);
+      output = select(output, kind, filter);
+    }
+  } else if (index !== undefined || filter) invalid(path);
+  if (pick !== undefined) {
+    if (!Array.isArray(output) || !Number.isInteger(pick) || !output[pick]) invalid(path);
+    output = output[pick];
+  }
+  return output;
+}
+
+function resolve(value, field, context) {
+  const { key: path, type } = field;
+  if (Object.hasOwn(literals, type)) {
+    if (!literals[type](value)) invalid(path + " (" + type + ")");
+    return value;
+  }
+  if (type === "axis") {
+    if (["X", "Y", "Z"].includes(value)) return c.Axis[value];
+    if (vector(value?.origin) && vector(value.direction)) return new c.Axis(value.origin, value.direction);
+    invalid(path);
+  }
+  if (type === "plane") {
+    if (["XY", "XZ", "YZ", "YX", "ZX", "ZY"].includes(value)) return c.Plane[value];
+    if (vector(value?.origin) && vector(value.normal)) return new c.Plane(value.origin, value.xDir, value.normal);
+    invalid(path);
+  }
+  if (type === "file") return context.file(value);
+  const multiple = type.endsWith("s");
+  const accepts = shapes[type === "sketches" ? "sketch" : multiple ? type.slice(0, -1) : type];
+  const result = [reference(value, context, path)].flat();
+  if (!list(result, item => accepts(item) || field.acceptsMesh && shapes.mesh(item)) || (!multiple && result.length !== 1)) invalid(path + " (" + type + ")");
+  return multiple ? result : result[0];
+}
+
+export function executeCommand(spec, inputs, context) {
+  const args = {};
+  for (const key of Object.keys(inputs)) if (!spec.fields.some(field => field.key === key)) invalid(key);
+  for (const field of spec.fields) {
+    const { key, required } = field;
+    if (!Object.hasOwn(inputs, key)) {
+      if (required) invalid(key);
+      continue;
+    }
+    args[key] = resolve(inputs[key], field, context);
+  }
+  const result = spec.run(args);
+  if (result == null || (spec.mode === "feature" && Array.isArray(result) && !result.length)) invalid(spec.id);
+  return result;
+}
+
+export function dependencies(spec, inputs) {
+  const features = new Set(), parameters = new Set();
+  function scan(input, geometry) {
+    if (geometry && typeof input === "string" && input.startsWith("@")) features.add(input.slice(1));
+    if (!input || typeof input !== "object") return;
+    if (input.parameter) parameters.add(input.parameter);
+    if (geometry && typeof input.ref === "string") features.add(input.ref);
+    for (const item of Object.values(input)) scan(item, geometry && Array.isArray(input));
+  }
+  for (const { key, type } of spec.fields) scan(inputs[key], !Object.hasOwn(literals, type) && type !== "file");
+  return { features: [...features], parameters: [...parameters] };
+}

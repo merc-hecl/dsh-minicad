@@ -37,10 +37,11 @@ export function readShape(bytes, name, parts, entities) {
     if (bodies.length !== parts.length) throw localizedError("零件存储不完整", "incomplete assembly storage");
     return restoreNames(assembly(parts.map((part, i) => ({ ...part, shape: bodies[i] }))), entities);
   }
+  if (shape instanceof cad.ShapeList && !shape.every(item => item instanceof cad.Part)) return [...shape];
   if (shape instanceof cad.ShapeList) return restoreNames(assembly(shape.map((body, i) => ({ id: `part-${i + 1}`, name: body.name || "", shape: body }))), entities);
   return restoreNames(shape, entities);
 }
-export const saveShape = (shape) =>
+export const saveShape = (shape) => shape instanceof cad.Mesh ? Buffer.from(cad.toStl(shape)) :
   Buffer.from(cad.toSmp(shape instanceof Assembly ? shape.parts.map(p => p.shape.named(p.id)) : shape, { ascii: false }));
 export function readModel(root, name, assets, onRead) {
   const bytes = assets[name] || readFileSync(inside(root, name));
@@ -475,7 +476,22 @@ export function requireSolidShape(shape) {
     throw localizedError("模型必须包含有效的封闭实体；当前版本未被覆盖", "The model must contain valid closed solids. The previous version is preserved.");
 }
 
-export function describeShape(shape) {
+export function describeShape(shape, allowOpen = false) {
+  if (allowOpen && shape instanceof cad.Mesh) {
+    const [sizeX, sizeY, sizeZ] = shape.bbox().size;
+    const closed = shape.isClosed();
+    return { geometryType: "mesh", metrics: { sizeX, sizeY, sizeZ, volume: closed ? shape.volume : null, closed,
+      area: shape.area, triangleCount: shape.length, solidCount: 0, faceCount: 0, valid: true },
+      preview: previewShape(shape), previewVersion: PREVIEW_VERSION, kernel: kernelName };
+  }
+  if (allowOpen && !(shape instanceof cad.Part || shape instanceof Assembly)) {
+    const items = [shape].flat();
+    const box = items.map(item => item.bbox()).reduce((a, b) => a.union(b));
+    const [sizeX, sizeY, sizeZ] = box.size;
+    const preview = previewShape(shape);
+    return { metrics: { sizeX, sizeY, sizeZ, volume: 0, solidCount: 0, faceCount: preview.faceColors.length, valid: true },
+      preview, previewVersion: PREVIEW_VERSION, kernel: kernelName };
+  }
   requireSolidShape(shape);
   const box = shape.bbox(),
     size = vector(box.size);
@@ -547,8 +563,27 @@ export function compareGeometry(base, target) {
 }
 
 export function previewShape(shape, { interactive = false } = {}) {
-  if (shape instanceof Assembly) {
-    const previews = shape.parts.map(p => previewShape(p.shape, { interactive }));
+  if (shape instanceof cad.Mesh) {
+    const vertices = shape.vertices, triangles = shape.triangles;
+    if (!triangles.length || shape.length > 500000)
+      throw localizedError("网格必须包含 1 至 50 万个三角形", "Meshes must have between 1 and 500,000 triangles");
+    const positions = new Float32Array(triangles.length * 3);
+    const normals = new Float32Array(positions.length);
+    const normal = shape.triangleNormals;
+    const indices = new Uint32Array(triangles.length);
+    for (let i = 0; i < triangles.length; i++) {
+      indices[i] = i;
+      const offset = triangles[i] * 3;
+      positions.set(vertices.subarray(offset, offset + 3), i * 3);
+      const face = i - i % 3;
+      normals.set(normal.subarray(face, face + 3), i * 3);
+    }
+    return { positions, normals, indices, faceIndices: new Uint32Array(shape.length),
+      edges: new Float32Array(), edgeIndices: new Uint32Array(), faceColors: new Uint32Array() };
+  }
+  if (shape instanceof Assembly || Array.isArray(shape)) {
+    const items = Array.isArray(shape) ? shape : shape.parts.map(p => p.shape);
+    const previews = items.map(item => previewShape(item, { interactive }));
     const lists = { positions: [], normals: [], indices: [], edges: [], faceIndices: [], edgeIndices: [], faceColors: [] };
     let vertex = 0, face = 0, edge = 0;
     previews.forEach((p, i) => {
@@ -558,7 +593,7 @@ export function previewShape(shape, { interactive = false } = {}) {
       lists.edgeIndices.push(p.edgeIndices.map(n => n + edge));
       vertex += p.positions.length / 3;
       face += p.faceColors.length;
-      edge += topologyItems(shape.parts[i].shape, "edges").length;
+      edge += topologyItems(items[i], "edges").length;
     });
     if (lists.faceIndices.reduce((n, a) => n + a.length, 0) > 500000) throw localizedError("预览网格超过 50 万三角形", "preview exceeds 500,000 triangles");
     return Object.fromEntries(Object.entries(lists).map(([name, blocks]) => {
@@ -572,7 +607,7 @@ export function previewShape(shape, { interactive = false } = {}) {
   const size = vector(shape.bbox().size);
   const meshTolerance = Math.max(0.01, Math.max(...size) * 0.0003);
   const toleranceScale = interactive ? 3 : 1;
-  const meshes = cad.faceMeshes(
+  const meshes = shape instanceof cad.Edge || shape instanceof cad.Wire ? [] : cad.faceMeshes(
     shape,
     toleranceScale * meshTolerance,
     (toleranceScale * 0.15 * 180) / Math.PI,
@@ -653,8 +688,8 @@ export function previewShape(shape, { interactive = false } = {}) {
     }
   }
   return {
-    positions: positions.subarray(0, vertices * 3),
-    normals: normals.subarray(0, vertices * 3),
+    positions: vertices ? positions.subarray(0, vertices * 3) : edges,
+    normals: vertices ? normals.subarray(0, vertices * 3) : new Float32Array(edges.length),
     indices,
     edges,
     faceIndices,
@@ -663,6 +698,16 @@ export function previewShape(shape, { interactive = false } = {}) {
   };
 }
 export function exportShape(shape, format) {
+  if (shape instanceof cad.Mesh) {
+    if (format === "stl") return saveShape(shape);
+    throw localizedError("网格请选择 STL 或项目 ZIP", "Choose STL or a project ZIP for a mesh");
+  }
+  if (!(shape instanceof Assembly || shape instanceof cad.Part)) {
+    if (format === "smp") return saveShape(shape);
+    if (format === "step") return Buffer.from(cad.toStep(shape));
+    if (format === "smb") return Buffer.from(cad.toSmb(shape));
+    return Buffer.from(cad.toStl(shape));
+  }
   const parts = shape instanceof Assembly ? shape.parts.map(p => p.shape) : [shape];
   const solids = parts.flatMap(part => {
     const names = solidNames(part);

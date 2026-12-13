@@ -2,6 +2,7 @@ import { localizedError } from "../shared/errors.js";
 import fs from "node:fs";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
+export const geometryFile = state => state?.geometryType === "mesh" ? "model.stl" : "model.smp";
 export const jsonBytes = (value) =>
   Buffer.from(
     JSON.stringify(

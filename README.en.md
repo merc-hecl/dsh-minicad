@@ -2,9 +2,9 @@
 
 [简体中文](README.md) · [Install](#install) · [Usage](#make-your-first-part) · [Issues](https://github.com/merc-hecl/dsh-minicad/issues)
 
-**Describe a part. Review it in 3D.**
+**Build parametric designs with the same CAD commands as your agent.**
 
-Give the DSH agent dimensions or a reference drawing. It builds, revises and exports the model; you inspect the result and decide what changes next.
+Create geometry, edit features and export files directly in the workbench. Give the DSH agent dimensions or a reference drawing to continue working on the same design.
 
 **AI coding disclosure:** 100% of this project's code was written by AI.
 
@@ -14,12 +14,13 @@ Give the DSH agent dimensions or a reference drawing. It builds, revises and exp
 
 ## What you can do
 
+- **CAD commands** — Search and run part, sketch, curve, surface, sheet metal, deformation, selection, measurement, mold, picture and file commands covering the 213 examples in the [SMLibPy catalog](https://smlibpy.classcad.ch/).
 - **Model through conversation** — Create and revise exact solids from natural language or reference drawings, including sheet metal bends and flat pattern checks, independent parts, and part or face colors.
-- **Parametric parts** — Save driving dimensions, formulas, sketch profiles and features. Changes rebuild dependent geometry. Preview and apply adjustments through agent-created panels. Failed checks preserve the saved model.
+- **Parametric design** — Reference sketches, surfaces, solids and selections by feature ID. Edit dimensions and formulas to rebuild dependent features, suppress or reorder features and switch outputs.
 - **Inspect and measure** — Solid, wireframe and transparent display, part visibility, sections and exploded views. Measure faces, edges and distances, reference selected geometry in requests, and check part clearance or interference.
 - **Review revisions and processes** — Branch, switch and restore in the version tree, review modeling steps and geometry differences, and export design replays as WebM or GIF.
 - **Manage designs and conversations** — Share a design across conversations and read their history; save an independent copy or generate model variants.
-- **Deliver models** — Import SMP, SMB or STEP, export whole models or individual parts as STEP/STL, save a project ZIP, or open the current model in an external CAD application.
+- **Deliver models** — Read and write SMP, SMB, STEP, USD, DXF and STL. Export BREP, GLB, OBJ, SVG or a project ZIP, or open the solid in an external CAD application.
 - **Play the part instrument** — Click the model to synthesize geometry-dependent strikes, record a performance and export MIDI.
 
 | Parameter controls | Geometry measurements |
@@ -64,9 +65,13 @@ For a Desktop npm installation, uninstall through **Plugins** and reinstall by p
 
 1. **Pick a folder** — Open or create a design in MiniCAD.
 2. **Describe it** — Specify dimensions and features, or attach a drawing.
-3. **Review it** — Measure, request changes and compare versions. Ask the agent to export when ready.
+3. **Review it** — Measure, request changes and compare versions. Export with **CAD commands** or ask the agent to export.
 
 > Make an 80 × 50 × 6 mm base plate with a 5 mm through hole at each corner. Each hole center is 8 mm from both adjacent edges.
+
+For manual modeling, open **CAD commands** in the toolbar, add `width = 80` under **Parameters**, then choose **Commands → Sketch → Rectangle**. Bind the width to that parameter, set height to 50 and click **Apply**. Choose **Part → Extrude**, select the rectangle and enter a height of 6. Open **Features** to edit a feature, inspect its dependencies or switch outputs. Lengths use millimeters and angles use degrees. Separate coordinates with commas, points with semicolons and grid rows with `|`.
+
+Enable canvas selection, pick edges or faces and choose **Use selection** in the corresponding field. Save selection commands such as **Parallel** as features to reuse them later. Queries and file generation leave revision history unchanged. Place import files under `resources/` in the design folder. Generated files go to `exports/`.
 
 For repeated changes, ask the agent to make a parametric plate with hole positions driven by its dimensions. Then ask to increase the length to 100 mm while keeping the 8 mm edge offsets, or request panel controls for length and offset. Each revision saves the formulas, profiles and features. For an existing standalone part, the agent can keep the current solid as a base and add parametric features on top.
 
@@ -111,7 +116,8 @@ Leave it empty for automatic detection. When using a Web configuration patch, pr
 ## Design files and boundaries
 
 - Each design has its own folder. Its conversations share models and history while keeping separate chat contexts; **Save as** creates an independent copy.
-- Back up models and history by copying the entire design folder, including `.smp`, `.state.json` and hidden directories. DSH stores chat history separately. **Remove** only closes the catalog entry, preserving files and conversations.
+- Back up models and history by copying the entire design folder, including `.smp`, `.mesh.stl`, `.state.json` and hidden directories. DSH stores chat history separately. **Remove** only closes the catalog entry, preserving files and conversations.
+- This update changes the feature format. Previous feature histories are not migrated. To reuse geometry, import SMP or STEP into a new design. Mesh outputs use `.mesh.stl`. Material comparisons require two solid revisions.
 - Do not let multiple DSH processes write to the same MiniCAD data directory.
 
 Assembly constraints and CAM are outside the current scope. Valid geometry and dimensional checks do not establish structural strength or manufacturability. Design code runs with your user permissions. Only run code from trusted sources.

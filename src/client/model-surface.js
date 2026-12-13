@@ -10,6 +10,7 @@ export function surfaceGeometry(preview) {
 
 export function modelSurface(preview, clippingPlanes) {
   return new THREE.Mesh(surfaceGeometry(preview), new THREE.MeshStandardMaterial({
+    side: THREE.DoubleSide,
     metalness: 0.22,
     roughness: 0.58,
     polygonOffset: true,

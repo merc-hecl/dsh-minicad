@@ -30,7 +30,7 @@ const vector = tuple(3);
 const rotation = object({ axis: vector, angle: scalar });
 const placement = { center: vector, rotate: rotation };
 const choices = (items) => ({ type: "string", enum: items });
-const selector = object(
+export const selector = object(
   {
     part: text,
     geomType: text,
