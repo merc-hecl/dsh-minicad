@@ -1,4 +1,5 @@
 import { accepts, commandContext, dependenciesOf, issuesFor, objectRef, selectionRef, supportsTopology } from "../shared/design.js";
+import { validDimension } from "../shared/dimensions.js";
 import { DesignTree, ObjectProperties, ModelingBar, Timeline } from "./design-controls.jsx";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Button, Input, Menu, Switch, SegmentedControl, IconCloseOutlineRegular, IconChevronDownOutlineRegular } from "@deepseek-ai/dsh-client-ui-primitives";
@@ -339,7 +340,10 @@ export function CommandPanel({ initialTab, project, language, request, disabled,
     ? [item.id, item.label.zh, item.label.en].some(text => text.toLowerCase().includes(search.trim().toLowerCase()))
     : item.id.startsWith(group + "."));
   const write = spec?.mode === "feature" || editing;
-  const canSet = parameter.trim() && expression.trim();
+  const parameterField = project.dimensionFields?.find(field => field.id === parameter.trim());
+  const invalidValue = parameterField && expression.trim() && Number.isFinite(Number(expression)) &&
+    !validDimension(parameterField, Number(expression));
+  const canSet = parameter.trim() && expression.trim() && !invalidValue;
   const tree = <DesignTree commandName={id => commandById(id) ? label(commandById(id)) : id} components={components} features={features} view={view} openFeature={openFeature}
     update={update} run={run} tr={tr} locked={locked} />;
   const actions = ["part.box", "sketch.rectangle", "part.extrude", "part.fillet", "part.translate", "part.rotate"].map(commandById).filter(Boolean);
@@ -457,7 +461,8 @@ export function CommandPanel({ initialTab, project, language, request, disabled,
           </div>
         : <>
           <Input placeholder={tr("参数名", "Parameter")} value={parameter} onChange={e => { reset(); setParameter(e.target.value); }} />
-          <Input placeholder={tr("数值或公式", "Value or expression")} value={expression} onChange={e => { reset(); setExpression(e.target.value); }} />
+          <Input placeholder={tr("数值或公式", "Value or expression")} value={expression} aria-invalid={invalidValue || undefined}
+            onChange={e => { reset(); setExpression(e.target.value); }} />
           <div className="mc-command-actions">
             <Button size="sm" variant="outline" disabled={!canSet || !project.head} onClick={() => setValue(false)}>{tr("预览", "Preview")}</Button>
             <Button size="sm" variant="primary" disabled={!canSet} onClick={() => setValue(true)}>{tr("应用", "Apply")}</Button>

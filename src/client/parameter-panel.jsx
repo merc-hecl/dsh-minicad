@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef,
 import { Button, Input, Switch, SegmentedControl, StateDot, Toast, IconWarningOutlineRegular, IconCloseOutlineRegular } from "@deepseek-ai/dsh-client-ui-primitives";
 import { ErrorDetails } from "./workbench-dialog.jsx";
 import { errorDetail, errorKey } from "../shared/errors.js";
+import { validDimension } from "../shared/dimensions.js";
+import { inputBounds } from "./dimension-input.js";
 
 function sliderTicks(min, max, integer) {
   const interval = Math.max(integer ? 1 : Number.MIN_VALUE, (max - min) / 10);
@@ -30,8 +32,7 @@ export function ParameterPanel({ project, language, disabled, request, previewKe
   const initial = useMemo(() => Object.fromEntries(panel.fields.map(field => [field.key, field.value])), [panel.fields]);
   const fieldRanges = useMemo(() => panel.fields.map(field => {
     const integer = field.type === "integer";
-    const min = integer && field.min !== undefined ? Math.ceil(field.min) : field.min;
-    const max = integer && field.max !== undefined ? Math.floor(field.max) : field.max;
+    const { min, max } = inputBounds(field);
     const ticks = Number.isFinite(min) && Number.isFinite(max) && min < max ? sliderTicks(min, max, integer) : null;
     return { integer, min, max, ticks };
   }), [panel.fields]);
@@ -49,9 +50,7 @@ export function ParameterPanel({ project, language, disabled, request, previewKe
   const previewInput = useMemo(() => ({ values, interactive: dragging }), [values, dragging]);
   const dirty = panel.fields.some(field => values[field.key] !== initial[field.key]);
   const invalidField = panel.fields.find(field => (field.type === "number" || field.type === "integer")
-    && !(typeof values[field.key] === "number" && Number.isFinite(values[field.key])
-      && (field.type !== "integer" || Number.isInteger(values[field.key]))
-      && (field.min === undefined || values[field.key] >= field.min) && (field.max === undefined || values[field.key] <= field.max)));
+    && !validDimension(field, values[field.key]));
   const { id: projectId, modelFile, head: expectedRevision } = project;
   const panelId = panel.id;
   useEffect(() => {
@@ -107,11 +106,11 @@ export function ParameterPanel({ project, language, disabled, request, previewKe
   }, [request, projectId, modelFile, expectedRevision, panelId, previewKey, onPreview]);
   useLayoutEffect(() => stopPreview, [stopPreview]);
   useLayoutEffect(() => {
-    if (!autoPreview || locked || !dirty) {
+    if (!autoPreview || locked || !dirty || invalidField) {
       stopPreview();
       return;
     }
-    previewJob.current.input = invalidField ? null : previewInput;
+    previewJob.current.input = previewInput;
     schedulePreview();
   }, [autoPreview, locked, dirty, invalidField, previewInput, schedulePreview, stopPreview]);
   const change = (key, value) => {
@@ -121,10 +120,12 @@ export function ParameterPanel({ project, language, disabled, request, previewKe
     if (locked || !dirty || submitting.current) return;
     if (invalidField) {
       const value = values[invalidField.key];
-      const key = typeof value !== "number" || !Number.isFinite(value) ? "parameterNumberRequired"
+      const { min, max, exclusiveMin, exclusiveMax } = invalidField;
+      const key = !Number.isFinite(value) ? "parameterNumberRequired"
         : invalidField.type === "integer" && !Number.isInteger(value) ? "parameterIntegerRequired"
-          : value < invalidField.min ? "parameterMinimum" : "parameterMaximum";
-      setNotice({ id: crypto.randomUUID(), text: t(key, { name: label(invalidField.label), min: invalidField.min, max: invalidField.max }) });
+        : value < min ? "parameterMinimum" : value > max ? "parameterMaximum"
+        : value <= exclusiveMin ? "parameterAbove" : value >= exclusiveMax ? "parameterBelow" : "parameterNonzero";
+      setNotice({ id: crypto.randomUUID(), text: t(key, { name: label(invalidField.label), min, max, exclusiveMin, exclusiveMax }) });
       inputElements.current.get(invalidField.key)?.focus();
       return;
     }
@@ -183,7 +184,10 @@ export function ParameterPanel({ project, language, disabled, request, previewKe
                     dragPointer.current = event.pointerId;
                     setDragging(true);
                   }}
-                  onChange={event => change(field.key, sliderValue(event.target.value, min, max, integer))} />
+                  onChange={event => {
+                    const next = sliderValue(event.target.value, min, max, integer);
+                    if (validDimension(field, Number(next))) change(field.key, next);
+                  }} />
                 <datalist id={tickListId}>{ticks.map(value => <option key={value} value={value} />)}</datalist>
               </>}
             </div>

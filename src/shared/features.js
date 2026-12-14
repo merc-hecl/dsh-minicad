@@ -1,6 +1,10 @@
 import { object, text } from "./cad-schema.js";
 
-const setParameter = value => object({ op: { const: "set_parameter" }, id: text, value });
+const bound = { type: "number" };
+const constraints = object({
+  min: bound, max: bound, exclusiveMin: bound, exclusiveMax: bound, integer: { type: "boolean" }, nonzero: { type: "boolean" },
+}, []);
+const setParameter = value => ({ op: { const: "set_parameter" }, id: text, value });
 const byId = op => object({ op: { const: op }, id: text });
 const inputs = { type: "object", properties: {}, additionalProperties: true };
 const call = { command: text, inputs };
@@ -8,7 +12,7 @@ const call = { command: text, inputs };
 export const featureOperationsSchema = {
   type: "array", minItems: 1,
   items: { anyOf: [
-    setParameter({ anyOf: [{ type: "number" }, object({ expression: text })] }),
+    object({ ...setParameter({ anyOf: [{ type: "number" }, object({ expression: text })] }), constraints }, ["op", "id", "value"]),
     byId("remove_parameter"),
     object({ op: { const: "upsert" }, id: text, name: text, before: text, component: text, ...call }, ["op", "id", "name", "command", "inputs"]),
     object({ op: { const: "component" }, id: text, name: text }),
@@ -27,5 +31,5 @@ export const featureOperationsSchema = {
 };
 export const requestsSchema = { type: "array", minItems: 1, items: object(call) };
 export const featurePanelSchema = {
-  type: "array", minItems: 1, items: setParameter(object({ parameter: text })),
+  type: "array", minItems: 1, items: object(setParameter(object({ parameter: text }))),
 };

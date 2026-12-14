@@ -1,15 +1,10 @@
 import { localizedError } from "./errors.js";
+import { numericRules, validDimension } from "./dimensions.js";
 
 import { updateReview } from "./proposal.js";
 
 const geometry = new Set("part parts shape shapes mesh sketch sketches curve curves edge edges face faces surface surfaces wire".split(" "));
-const positives = new Set("length width radius majorRadius minorRadius outerRadius depth sinkRadius boreRadius boreDepth rx ry size tolerance step length2".split(" "));
-const positiveCounts = new Set(["count", "xCount", "yCount", "stripes"]);
 const directions = ["direction", "normal", "tangent", "endTangent", "xDir"];
-const ranges = {
-  sides: { min: 3 }, index: { min: 0 }, kFactor: { min: 0, max: 1 }, fraction: { exclusiveMin: 0, max: 1 },
-  topRadius: { min: 0 }, bottomRadius: { min: 0 }, innerRadius: { min: 0 },
-};
 const defaults = { plane: "XY", axis: "Z", kFactor: 0.44, origin: [0, 0, 0], normal: [0, 0, 1], xDir: [1, 0, 0] };
 
 export function fieldRules(command, field) {
@@ -19,13 +14,7 @@ export function fieldRules(command, field) {
     rules.multiple = type.endsWith("s");
     rules.minItems = ["sections", "u", "v"].includes(key) || ["part.merge", "curve.makeCompatible"].includes(command) ? 2 : 1;
   }
-  if (["int", "number"].includes(type)) {
-    if (positiveCounts.has(key)) rules.min = command === "deform.lattice" ? 2 : 1;
-    if (positives.has(key) && !["curve.radiusArc", "deform.bend"].includes(command)) rules.exclusiveMin = 0;
-    if (Object.hasOwn(ranges, key)) Object.assign(rules, ranges[key]);
-    if (key === "height" && command.startsWith("part.") && !/extrude|tapered/.test(command)) rules.exclusiveMin = 0;
-    if (["height", "thickness", "factor"].includes(key)) rules.nonzero = true;
-  }
+  if (["int", "number"].includes(type)) Object.assign(rules, numericRules(command, key));
   if (type === "vector" && directions.includes(key)) rules.nonzero = true;
   if (type === "points") rules.minItems = key !== "points" ? 1 : ["sketch.profile", "sketch.polygon", "surface.cloud"].includes(command) ? 3 : ["part.locations", "sketch.hull"].includes(command) ? 1 : 2;
   if (type === "pairs") rules.minItems = 2;
@@ -164,8 +153,7 @@ export function issuesFor(spec, inputs) {
       continue;
     }
     if (type === "number" || type === "int") {
-      if (!Number.isFinite(value) || type === "int" && !Number.isInteger(value) ||
-          value < min || value > max || value <= exclusiveMin || nonzero && value === 0)
+      if (!validDimension(field, value))
         issues.push({ key, reason: "range", type, min, max, exclusiveMin, nonzero });
     }
     if (Array.isArray(value) && (value.length < minItems && (!geometry.has(type) || !value.some(v => v?.selector || typeof v === "string")) ||

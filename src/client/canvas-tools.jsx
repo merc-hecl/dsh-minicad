@@ -4,7 +4,8 @@ import { Button, Input, Tooltip, StateDot, IconCheckOutlineRegular, IconCloseOut
   IconPinFillRegular, IconPinOutlineRegular, IconPlusOutlineRegular, IconRefreshOutlineRegular,
   IconEditOutlineRegular, IconSlidersTwoOutlineRegular, IconSparkleRegular, IconChevronRightOutlineRegular,
   IconChevronLeftOutlineRegular, SegmentedControl } from "@deepseek-ai/dsh-client-ui-primitives";
-import { stepValue } from "./canvas-dimensions.jsx";
+import { inputBounds, stepValue } from "./dimension-input.js";
+import { validDimension } from "../shared/dimensions.js";
 
 const fmt = n => Number(n.toFixed(4));
 const volume = n => fmt(n / 1000) + " cm³";
@@ -76,12 +77,15 @@ function Parameter({ field, canvas: c }) {
   const [text, setText] = useState(String(value));
   const input = useRef(null);
   const disabled = c.locked || before || field.locked;
+  const lower = stepValue(value, field, -1);
+  const upper = stepValue(value, field, 1);
+  const invalid = !text.trim() || !validDimension(field, Number(text));
   useEffect(() => setText(String(value)), [value]);
   useEffect(() => { if (c.focus === field.id) { input.current?.focus(); input.current?.select(); } }, [c.focus, field.id]);
   function commit() {
     const n = Number(text);
     setText(String(value));
-    if (text.trim() && Number.isFinite(n) && n !== value) c.edit(field,n);
+    if (!invalid && n !== value) c.edit(field,n);
   }
   return <div className="mc-canvas-field" data-changed={value !== field.value || undefined}>
     <Action icon={field.locked ? IconPinFillRegular : IconPinOutlineRegular} pressed={field.locked}
@@ -92,14 +96,19 @@ function Parameter({ field, canvas: c }) {
     {job && value !== field.value && <Action icon={IconRefreshOutlineRegular} label={tr("恢复原值","Reset")}
       onClick={() => c.edit(field,field.value)} disabled={disabled} />}
     <div className="mc-canvas-step">
-      <Button variant="ghost" size="sm" disabled={disabled} onClick={() => c.edit(field,stepValue(value,field.step,-1))}>−</Button>
-      <Input ref={input} type="number" step="any" aria-label={field.label} disabled={disabled}
+      <Button variant="ghost" size="sm" disabled={disabled || lower >= value} onClick={() => c.edit(field,lower)}>−</Button>
+      <Input ref={input} type="number" step={field.integer ? 1 : "any"} {...inputBounds(field)}
+        aria-label={field.label} aria-invalid={invalid || undefined} disabled={disabled}
         value={before ? String(field.value) : text} onChange={e => setText(e.target.value)} onBlur={commit}
         onKeyDown={event => {
+          if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+            event.preventDefault();
+            setText(String(stepValue(invalid ? value : Number(text), field, event.key === "ArrowDown" ? -1 : 1)));
+          }
           if (event.key === "Enter") event.currentTarget.blur();
           if (event.key === "Escape") { event.stopPropagation(); setText(String(value)); }
         }} />
-      <Button variant="ghost" size="sm" disabled={disabled} onClick={() => c.edit(field,stepValue(value,field.step,1))}>+</Button>
+      <Button variant="ghost" size="sm" disabled={disabled || upper <= value} onClick={() => c.edit(field,upper)}>+</Button>
     </div>
   </div>;
 }

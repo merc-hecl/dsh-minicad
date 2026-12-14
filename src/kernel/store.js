@@ -1,4 +1,6 @@
 import { distinctOptions, parameterEdits, requireLocks } from "../shared/proposal.js";
+import { dimensionFields, requireDimensions } from "../shared/dimensions.js";
+import { resolveParameters } from "./parameters.js";
 import { designContext, updateView, rebuiltView } from "../shared/design.js";
 import { appendErrorDetail, localizedError } from "../shared/errors.js";
 import { defaultIdFormats, validateIdFormat } from "../shared/geometry-ids.js";
@@ -77,6 +79,29 @@ function buildValidation(api, shape, args, scope, revision) {
   const checks = api.values(args.checks || [], args.parameters);
   return checks.length ? { checks, ...api.checkShape(shape, checks, scope, revision) }
     : { passed: null, checks: [], results: [] };
+}
+
+function panelDimensions(directory, model) {
+  const history = new Map(model.revisions.map(item => [item.revision, item]));
+  const fields = new Map();
+  for (let entry = history.get(model.head); entry; entry = history.get(entry.parent)) {
+    const file = join(directory, entry.folder, "panel.json");
+    if (!fs.existsSync(file)) continue;
+    const panel = readJson(file);
+    for (const operation of panel.featureOperations ?? []) {
+      if (operation.op !== "set_parameter" || fields.has(operation.id)) continue;
+      const field = panel.fields.find(f => f.key === operation.value?.parameter);
+      if (field && ["integer", "number"].includes(field.type))
+        fields.set(operation.id, { id: operation.id, label: field.label, step: field.step, unit: field.unit,
+          ...(field.min > 0 ? { exclusiveMin: 0 } : field.min === 0 ? { min: 0 } : {}), integer: field.type === "integer" });
+    }
+    if (fields.size) break;
+  }
+  return [...fields.values()];
+}
+
+function modelDimensions(directory, model, graph) {
+  return dimensionFields(graph.parameters, panelDimensions(directory, model), graph.features);
 }
 
 function metricComparison(base, target) {
@@ -322,24 +347,8 @@ export class Store {
     result.canRedo = !!model?.redo?.length;
     result.design = state;
     const panelFile = saved && join(saved.folder, "panel.json");
-    result.parameterPanel = panelFile && fs.existsSync(panelFile) ? panelView(readJson(panelFile), result.head) : null;
-    if (state?.featureModel) {
-      const history = new Map(model.revisions.map(item => [item.revision, item]));
-      const fields = new Map();
-      for (let entry = history.get(result.head); entry; entry = history.get(entry.parent)) {
-        const file = join(directory, entry.folder, "panel.json");
-        if (!fs.existsSync(file)) continue;
-        const panel = readJson(file);
-        for (const operation of panel.featureOperations ?? []) {
-          if (operation.op !== "set_parameter" || fields.has(operation.id)) continue;
-          const field = panel.fields.find(f => f.key === operation.value?.parameter);
-          if (field && ["integer", "number"].includes(field.type))
-            fields.set(operation.id, { id: operation.id, label: field.label, step: field.step, unit: field.unit });
-        }
-        if (fields.size) break;
-      }
-      result.dimensionFields = [...fields.values()];
-    }
+    if (state?.featureModel) result.dimensionFields = modelDimensions(directory, model, state.featureModel);
+    result.parameterPanel = panelFile && fs.existsSync(panelFile) ? panelView(readJson(panelFile), result.head, result.dimensionFields) : null;
     result.parameterPanelRecipes = supportedPanelRecipes(state);
     result.revisions = [
       ...(task.models[task.modelFile]?.revisions || []),
@@ -415,6 +424,7 @@ export class Store {
     if ((pending || review) && (!pending || pending.id !== review?.id || pending.version !== review.version))
       throw localizedError("请先处理当前提案", "Resolve the current proposal first");
     requireLocks(state.featureModel, model.view?.locks);
+    if (state.featureModel) requireDimensions(modelDimensions(directory, model, state.featureModel), state.featureModel.values);
     model.view = rebuiltView(model.view && expected ? this.snapshot(key, expected, modelFile)?.state : null, state, model.view);
     model.head = revision;
     model.redo = [];
@@ -517,7 +527,7 @@ export class Store {
       this.commit(new Map([...materials].map(([name, bytes]) => [join(saved.folder, name), bytes]).concat([
         [journal.manifest(candidate.run.id), jsonBytes({ ...candidate.run, phase: "done", updated: now() })],
       ])));
-      return { modelFile: project.modelFile, head: project.head, parameterPanel: panelView(panel, project.head) };
+      return { modelFile: project.modelFile, head: project.head, parameterPanel: panelView(panel, project.head, project.dimensionFields) };
     } catch (error) {
       try { journal.finish(candidate.run, "error", { error: error.localized || String(error.message || error), ...(error.validation ? { validation: error.validation } : {}) }); }
       catch (storageError) { appendErrorDetail(error, "过程记录保存失败", "Process log save failed", `: ${storageError.message}`); }
@@ -665,7 +675,8 @@ export class Store {
     } else {
       ({ shape, relationships, building, changes: buildingChanges, featureModel, featureChanges } = await evaluateRecipe(api, recipe, {
         directory, shape, relationships, building: base?.state.building, edit, revision: base?.state.revision || 0,
-        featureContext: this.featureContext(key, modelFile, base, materials),
+        featureContext: { ...this.featureContext(key, modelFile, base, materials),
+          dimensions: featureEdit && head ? panelDimensions(directory, task.models[modelFile]) : [] },
         scope: panelExecution?.scope || api.modelScope(key, args.baseModelFile || modelFile),
         resourceRead, checkpoint, log: (...args) => journal.log(run, format(...args)),
       }));
@@ -953,6 +964,12 @@ export class Store {
       if (method === "set_context") {
         const view = updateView(state, model?.view, args.patch);
         if (model) {
+          if (args.patch.review && view.proposal) {
+            const graph = state.featureModel;
+            const definitions = new Map(graph.parameters.map(p => [p.id, view.proposal.draft[p.id] ?? p.definition]));
+            const resolved = resolveParameters(definitions);
+            requireDimensions(modelDimensions(directory, model, graph), Object.fromEntries(resolved.map(p => [p.id, p.value])));
+          }
           model.view = view;
           model.viewVersion = id();
           this.saveWorkspace(root, data);
@@ -1148,7 +1165,8 @@ export class Store {
         const api = await this.kernel();
         const { shape, featureModel, featureChanges, scene } = await evaluateRecipe(api, { featureOperations: operations }, {
           directory, shape: base && !base.state.featureModel ? await this.shape(base) : null,
-          featureContext: { ...this.featureContext(key, modelFile, base), scene: args.scene ? task.models[modelFile]?.view ?? {} : undefined },
+          featureContext: { ...this.featureContext(key, modelFile, base), scene: args.scene ? view ?? {} : undefined,
+            dimensions: row.head ? panelDimensions(directory, task.models[modelFile]) : [] },
         });
         requireLocks(featureModel, view?.locks);
         const { preview, metrics, parts, geometryType } = api.describeShape(shape, true);

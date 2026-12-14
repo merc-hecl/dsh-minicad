@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { changedValues, distinctOptions, parameterEdits } from "../shared/proposal.js";
 import { canvasModel } from "./canvas-model.js";
+import { validDimension } from "../shared/dimensions.js";
 
 export function useCanvasEdit({ project, workspace, enabled, disabled, language, request, onApplied, onOperation, showError }) {
   const model = project?.design?.featureModel;
@@ -93,9 +94,9 @@ export function useCanvasEdit({ project, workspace, enabled, disabled, language,
   }
   function edit(field, value) {
     setDrag(null);
-    if (locked || field.locked || !Number.isFinite(value)) return;
+    if (locked || field.locked || !validDimension(field, value) || value === (job?.draft[field.id] ?? field.value)) return;
     if (job) return change({ ...job.draft, [field.id]: value });
-    if (value !== field.value) return publish("execute", { [field.id]: value }, field.label + " · " + value + " " + field.unit);
+    return publish("execute", { [field.id]: value }, field.label + " · " + value + " " + field.unit);
   }
   function open(name, id) {
     setFocus(id);

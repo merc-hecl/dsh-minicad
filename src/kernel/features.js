@@ -7,6 +7,7 @@ import { localizedError } from "../shared/errors.js";
 import { featureOperationsSchema, requestsSchema } from "../shared/features.js";
 import { dependencies, executeCommand, invalid } from "./command-inputs.js";
 import { designContext, rebuiltView } from "../shared/design.js";
+import { dimensionFields, requireDimensions } from "../shared/dimensions.js";
 import { datumShape, documentObjects, scenePreview } from "./design-scene.js";
 import { lookup } from "./commands.js";
 import { resolveParameters } from "./parameters.js";
@@ -24,15 +25,21 @@ function missing(kind, id) {
 
 function updateDefinitions(previous, operations) {
   const parameters = new Map(previous?.parameters.map(item => [item.id, item.definition]));
+  const constraints = new Map(previous?.parameters.map(item => [item.id, item.constraints]));
   const features = previous?.features.map(({ id, name, command, inputs, bindings, suppressed, asset, uid, component }) =>
     ({ id, name, command, inputs, bindings, suppressed, asset, uid, component })) ?? [];
   const components = new Map(previous?.components.map(c => [c.id, c]));
   let active = previous?.active, rollback = previous?.rollback ?? null;
   for (const change of operations) {
     const { op, id, before } = change;
-    if (op === "set_parameter") { parameters.set(id, change.value); continue; }
+    if (op === "set_parameter") {
+      parameters.set(id, change.value);
+      if (change.constraints) constraints.set(id, change.constraints);
+      continue;
+    }
     if (op === "remove_parameter") {
       if (!parameters.delete(id)) missing("parameter", id);
+      constraints.delete(id);
       continue;
     }
     if (op === "rebuild") continue;
@@ -90,6 +97,10 @@ function updateDefinitions(previous, operations) {
   }
   for (const item of features) if (item.component !== "root" && !components.has(item.component)) missing("component", item.component);
   const resolved = resolveParameters(parameters);
+  for (const item of resolved) {
+    const rules = constraints.get(item.id);
+    if (rules && Object.keys(rules).length) item.constraints = rules;
+  }
   return { parameters: resolved, values: Object.fromEntries(resolved.map(p => [p.id, p.value])), features, active, components: [...components.values()], rollback };
 }
 
@@ -141,6 +152,7 @@ function evaluate(options) {
   const { base, current, operations, materials, checkpoint, snapshot, requests } = options;
   const previous = base?.state.featureModel;
   const model = updateDefinitions(previous, operations);
+  if (operations.length) requireDimensions(dimensionFields(model.parameters, options.dimensions ?? [], []), model.values);
   model.version = 3;
   model.baseRevision = previous ? previous.baseRevision : base?.state.revision ?? 0;
   const results = new Map(), signatures = new Map(), rebuiltFeatureIds = [], reusedFeatureIds = [];

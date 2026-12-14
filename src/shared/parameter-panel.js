@@ -3,6 +3,7 @@ import { localizedError } from "./errors.js";
 import { relationshipKinds, relationshipUpdatesSchema } from "./relationships.js";
 import { buildingPanelOperationsSchema } from "./building.js";
 import { featurePanelSchema } from "./features.js";
+import { intersectLimits } from "./dimensions.js";
 
 const label = object({ zh: text, en: text });
 const recipes = ["operations", "relationshipOperations", "buildingOperations", "featureOperations", "source"];
@@ -62,9 +63,16 @@ export function definePanel(panel) {
   return { ...panel, values: panelValues(panel, Object.fromEntries(panel.fields.map(field => [field.key, field.value]))) };
 }
 
-export function panelView(panel, revision) {
-  return panel ? { id: panel.id, revision, title: panel.title,
-    fields: panel.fields.map(field => ({ ...field, value: panel.values[field.key] })) } : null;
+export function panelView(panel, revision, dimensions) {
+  const fields = panel.fields.map(field => ({ ...field, value: panel.values[field.key] }));
+  for (const operation of panel.featureOperations ?? []) {
+    const limits = dimensions.find(item => item.id === operation.id);
+    const field = fields.find(item => item.key === operation.value.parameter);
+    if (!limits || !["number", "integer"].includes(field?.type)) continue;
+    intersectLimits(field, limits);
+    if (field.integer) field.type = "integer";
+  }
+  return { id: panel.id, revision, title: panel.title, fields };
 }
 
 export function panelChanges(panel, before, after) {

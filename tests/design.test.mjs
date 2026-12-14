@@ -139,6 +139,80 @@ test("shared proposal rebuilds unlocked dimensions, persists edits and applies o
   assert.equal((await call("context", 2)).proposal, null);
 });
 
+test("command bindings and declared limits constrain edits and derived dimensions without a panel", async t => {
+  const call = await workspace(t);
+  const set = (id, value) => ({ op: "set_parameter", id, value });
+  const bind = parameter => ({ parameter });
+  const constraints = { exclusiveMin: 0, max: 25 };
+  const result = await call("execute", 0, { operations: [
+    { ...set("a", 8), constraints }, set("b", 6), set("c", -4), set("x", 0),
+    set("r", { expression: "a + x" }),
+    feature("profile", "sketch.regularPolygon", { radius: bind("r"), sides: bind("b") }),
+    feature("solid", "part.extrude", { profile: "@profile", height: bind("c") }),
+    feature("moved", "part.translate", { body: "@solid", by: [bind("x"), 0, bind("a")] }),
+  ] });
+  const fields = new Map(result.dimensionFields.map(field => [field.id, field]));
+  assert.deepEqual(fields.get("a"), { id: "a", ...constraints });
+  assert.equal(fields.get("r").exclusiveMin, 0);
+  assert.equal(fields.get("b").integer, true);
+  assert.equal(fields.get("b").min, 3);
+  assert.equal(fields.get("c").nonzero, true);
+  const saved = await call("execute", 1, { operations: [set("a", 25), set("x", -2)] });
+  assert.equal(saved.design.featureModel.values.r, 23);
+  assert.deepEqual(saved.design.featureModel.parameters.find(p => p.id === "a").constraints, constraints);
+  for (const [id, value] of [["a", 0], ["a", 26], ["a", { expression: "x" }], ["b", 2], ["b", 3.5], ["c", 0], ["x", -25]]) {
+    await assert.rejects(call("execute", 2, { operations: [set(id, value)], fromWorkbench: true, commit: false }),
+      e => ["INVALID_PARAMETER_VALUE", "INVALID_COMMAND_INPUT"].includes(e.code));
+  }
+  await assert.rejects(call("execute", 2, { operations: [set("a", -1)] }), /positive number/);
+  const { proposal } = await call("propose", 2, { title: "Move", options: [{ label: "Left", values: { x: -3 } }] });
+  await assert.rejects(call("set_context", 2, { patch: { review: {
+    id: proposal.id, version: proposal.version, values: { x: -26 },
+  } } }), e => e.details.parameter === "r");
+  const current = await call("get", 2);
+  assert.equal(current.head, 2);
+  assert.equal(current.workingTreeChanged, false);
+  assert.deepEqual(current.context.proposal.draft, { x: -3 });
+});
+
+test("panel dimensions keep their sign and integer constraints across revisions and proposal edits", async t => {
+  const call = await workspace(t);
+  const set = (id, value) => ({ op: "set_parameter", id, value });
+  const bind = parameter => ({ parameter });
+  const label = { zh: "高度", en: "Height" };
+  await call("execute", 0, { operations: [
+    set("height", 10), set("count", 4), set("offset", 0), box,
+    feature("position", "part.translate", { body: "@box", by: [bind("offset"), 0, bind("height")] }),
+  ] });
+  await call("publish_panel", 1, { panel: {
+    title: label,
+    fields: [
+      { key: "z", type: "number", label, value: 10, min: 5, max: 15, step: 0.5 },
+      { key: "n", type: "integer", label: { zh: "孔数", en: "Holes" }, value: 4, min: 1, max: 8 },
+      { key: "x", type: "number", label: { zh: "偏移", en: "Offset" }, value: 0, min: -10 },
+    ],
+    featureOperations: [set("height", bind("z")), set("count", bind("n")), set("offset", bind("x"))],
+    checks: [{ measurement: { kind: "count", entityKind: "solids" }, expected: 1 }],
+  } });
+  const changed = await call("execute", 1, { operations: [set("height", 20.5), set("count", 20), set("offset", -3)] });
+  assert.equal(changed.head, 2);
+  assert.deepEqual(changed.dimensionFields.map(f => [f.id, f.exclusiveMin === 0, f.integer]),
+    [["height", true, false], ["count", true, true], ["offset", false, false]]);
+  for (const value of [0, -1]) {
+    await assert.rejects(call("execute", 2, { operations: [set("height", value)], fromWorkbench: true, commit: false }), /positive number/);
+    await assert.rejects(call("propose", 2, { options: [{ label: "Invalid", values: { count: value } }] }), /positive integer/);
+  }
+  await assert.rejects(call("execute", 2, { operations: [set("height", { expression: "offset * 2" })] }), /positive number/);
+  const { proposal } = await call("propose", 2, { title: "Height", options: [{ label: "Raise", values: { height: 22 } }] });
+  await assert.rejects(call("set_context", 2, { patch: { review: {
+    id: proposal.id, version: proposal.version, values: { count: 2.5 },
+  } } }), /positive integer/);
+  const current = await call("get", 2);
+  assert.equal(current.head, 2);
+  assert.equal(current.workingTreeChanged, false);
+  assert.deepEqual(current.context.proposal.draft, { height: 22 });
+});
+
 test("transform hides the consumed original in preview and after saving an explicitly shown body", async t => {
   const call = await workspace(t);
   const { context } = await call("execute", 0, { operations: [box] });

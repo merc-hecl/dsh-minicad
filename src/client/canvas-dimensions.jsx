@@ -1,8 +1,7 @@
 import React, { useLayoutEffect, useRef } from "react";
 import { Button, IconPinFillRegular } from "@deepseek-ai/dsh-client-ui-primitives";
 import { Vector3 } from "three";
-
-export const stepValue = (value, step, ticks) => Number((value + ticks * step).toPrecision(12));
+import { stepValue } from "./dimension-input.js";
 
 function Handle({ field, canvas }) {
   const gesture = useRef(null);
@@ -13,7 +12,9 @@ function Handle({ field, canvas }) {
     const ticks = Math.round((event.clientX - g.x) / 8);
     if (!ticks && !g.moved) return;
     g.moved = true;
-    g.next = stepValue(g.value, field.step, ticks);
+    const next = stepValue(g.value, field, ticks);
+    if (next === g.next) return;
+    g.next = next;
     canvas.setDrag({ id: field.id, value: g.next });
   }
   function cancel() {
