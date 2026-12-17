@@ -21,7 +21,8 @@ function Handle({ field, canvas }) {
     if (gesture.current) canvas.setDrag(null);
     gesture.current = null;
   }
-  return <div className="mc-dimension mc-panel">
+  const short = field.label.split(/[（(]/)[0].trim() || field.label;
+  return <div className="mc-dimension mc-panel" data-focused={canvas.focus === field.id || undefined}>
     <Button variant="ghost" size="sm" title={field.label} disabled={canvas.locked}
       onPointerDown={event => {
         if (event.button !== 0 || field.locked) return;
@@ -39,7 +40,7 @@ function Handle({ field, canvas }) {
       }}
       onClick={event => { if (!event.detail || field.locked) canvas.open("parameters", field.id); }}>
       {field.locked && <IconPinFillRegular size={12} />}
-      <span>{field.label}</span><strong>{value} {field.unit}</strong>
+      <span>{short}</span><strong>{value} {field.unit}</strong>
     </Button>
   </div>;
 }
@@ -79,13 +80,13 @@ export function CanvasDimensions({ runtime, canvas }) {
           [x1,(y0+y1)/2,x1+32,(y0+y1)/2-bh/2]
         ][i];
         const px = Math.max(min, Math.min(x, right - bw - 16));
-        let py = Math.max(116, Math.min(y, bottom - bh - 18));
+        let py = Math.max(72, Math.min(y, bottom - bh - 18));
         while (boxes.some(r => px < r.x+r.w+6 && px+bw+6 > r.x && Math.abs(py-r.y) < bh+6)) py += bh+6;
-        const visible = px+bw < right && py+bh < bottom && a>=0 && a<=w && b>=0 && b<=h;
+        const visible = px+bw < right && py+bh < bottom && !(px < x1 && px+bw > x0 && py < y1 && py+bh > y0) && a>=0 && a<=w && b>=0 && b<=h;
         button.style.visibility = visible ? "" : "hidden";
-        paths[i].setAttribute("d", visible ? "M"+a+","+b+" L"+(px+bw/2)+","+(py+bh/2) : "");
+        paths[i].setAttribute("d", visible ? "M"+a+","+b+" L"+Math.min(px+bw,Math.max(a,px))+","+Math.min(py+bh,Math.max(b,py)) : "");
         button.style.transform = "translate3d("+px+"px,"+py+"px,0)";
-        boxes.push({ x:px, y:py, w:bw });
+        if (visible) boxes.push({ x:px, y:py, w:bw });
       });
     };
     state.positionDimensions();

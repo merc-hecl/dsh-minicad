@@ -1,6 +1,6 @@
 import { sourceFeature } from "./canvas-model.js";
 import { dependenciesOf } from "../shared/design.js";
-import React, { useState } from "react";
+import React, { useLayoutEffect, useRef, useState } from "react";
 import { Button, DisclosureRow, IconFolderOpenRegular, IconFolderCloseRegular, Input, Switch } from "@deepseek-ai/dsh-client-ui-primitives";
 
 const types = {
@@ -21,7 +21,7 @@ export function DesignTree({ components, features, view, openFeature, update, ru
     return !term || [feature.name, feature.id, feature.command, commandName(feature.command),
       ...feature.dependencies.parameters].join(" ").toLowerCase().includes(term);
   };
-  const [collapsed, setCollapsed] = useState([]);
+  const [expanded, setExpanded] = useState([]);
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
   function create() {
@@ -54,12 +54,12 @@ export function DesignTree({ components, features, view, openFeature, update, ru
       </div>
     </div>
     {components.map(c => {
-      const open = !!term || !collapsed.includes(c.id);
+      const open = !!term || expanded.includes(c.id);
       const contents = features.filter(f => f.component === c.id && matches(f));
       if (!contents.length && (term || history)) return null;
-      return <DisclosureRow key={c.id} open={open} expandable expandOnRowClick title={c.name}
+      return <DisclosureRow key={c.id} open={open} expandable expandOnRowClick title={c.name + " · " + contents.length}
         icon={open ? <IconFolderOpenRegular /> : <IconFolderCloseRegular />}
-        onToggle={() => setCollapsed(open ? [...collapsed, c.id] : collapsed.filter(id => id !== c.id))}>
+        onToggle={() => setExpanded(open ? expanded.filter(id => id !== c.id) : [...expanded, c.id])}>
         <div className="mc-tree-group">
           <div className="mc-command-actions">
             <Button size="sm" variant="ghost" disabled={locked || view.component === c.id}
@@ -71,7 +71,7 @@ export function DesignTree({ components, features, view, openFeature, update, ru
           {contents.map(item => <div key={item.id} className="mc-tree-feature">
             <Button className="mc-command-row" size="sm" variant="ghost" disabled={locked} aria-pressed={view.editing === item.id}
               onClick={() => openFeature(item)}>
-              <span>{item.name} · {item.id}{item.deferred ? tr(" · 未重建", " · Deferred") : item.suppressed ? tr(" · 已抑制", " · Suppressed") :
+              <span title={item.id}>{item.name}{item.deferred ? tr(" · 未重建", " · Deferred") : item.suppressed ? tr(" · 已抑制", " · Suppressed") :
                 item.blockedBy.length ? tr(" · 已阻塞", " · Blocked") : ""}</span>
               <small>{commandName(item.command)}</small>
             </Button>
@@ -114,36 +114,35 @@ export function ObjectProperties({ view, scene, features, openFeature, tr, updat
   </div>;
 }
 
-export function ModelingBar({ project, workspace, locked, run, tr, actions, choose, label, states, navigate }) {
-  return <div role="toolbar" aria-label={tr("建模", "Modeling")} className="mc-modeling-bar mc-panel">
-    {["undo", "redo"].map((method, i) => {
-      const text = i ? tr("重做", "Redo") : tr("撤销", "Undo");
-      return <Button key={method} size="sm" variant="ghost" disabled={locked || !(i ? project.canRedo : project.canUndo)}
-        onClick={() => run({}, text, method)}>{text}</Button>;
+export function Timeline({ model, selected, setSelected, openFeature, run, locked, tr }) {
+  const cursor = model.rollback;
+  const selectedRow = useRef(null);
+  useLayoutEffect(() => {
+    selectedRow.current?.scrollIntoView({ block: "nearest" });
+  }, [selected]);
+  return <div className="mc-timeline" role="group" aria-label={tr("建模步骤", "Modeling steps")}>
+    {model.features.map((feature, index) => {
+      const current = cursor === feature.id;
+      const expanded = selected === feature.id;
+      const status = current ? tr("回滚位置", "Rollback point") : feature.deferred ? tr("未重建", "Deferred")
+        : feature.suppressed ? tr("已抑制", "Suppressed") : feature.blockedBy.length ? tr("已阻塞", "Blocked") : null;
+      return <div key={feature.id} className="mc-tree-feature" ref={expanded ? selectedRow : null}>
+        <Button size="sm" variant="ghost" className="mc-command-row" disabled={locked}
+          aria-current={current ? "step" : undefined} aria-expanded={expanded}
+          onClick={() => setSelected(expanded ? null : feature.id)}>
+          <span title={feature.name}>{index + 1} · {feature.name}</span>
+          {status && <small>{status}</small>}
+        </Button>
+        {expanded && <div className="mc-command-actions">
+          <Button size="sm" variant="outline" disabled={locked} onClick={() => openFeature(feature)}>
+            {tr("编辑特征", "Edit feature")}
+          </Button>
+          {!current && <Button size="sm" variant="ghost" disabled={locked}
+            onClick={() => run({ operations: [{ op: "roll", id: feature.id }] }, tr("回滚到", "Roll back to") + " · " + feature.name)}>
+            {tr("回滚到此步", "Roll back here")}
+          </Button>}
+        </div>}
+      </div>;
     })}
-    <Button size="sm" variant="ghost" disabled={locked} onClick={() => navigate("catalog")}>{tr("命令", "Commands")}</Button>
-    {actions.map(item => <Button key={item.id} size="sm" variant="ghost" disabled={locked || !states.get(item.id).available}
-      onClick={() => choose(item)}>{label(item)}</Button>)}
-    <Button size="sm" variant="ghost" aria-pressed={workspace.snapping}
-      onClick={() => workspace.setSnapping(!workspace.snapping)}>{tr("捕捉", "Snap")}</Button>
-  </div>;
-}
-
-export function Timeline({ model, editing, openFeature, run, locked, tr }) {
-  const cursor = model?.rollback;
-  const [selected, setSelected] = useState(cursor ?? model?.output);
-  const marker = editing?.id ?? selected;
-  if (!model?.features.length) return null;
-  return <div className="mc-timeline mc-panel" aria-label={tr("特征时间线", "Feature timeline")}>
-    <div className="mc-timeline-steps">
-      {model.features.map((f, i) => <Button size="sm" variant="ghost" key={f.id} disabled={locked}
-        data-deferred={f.deferred || f.suppressed || undefined} aria-pressed={f.id === marker}
-        aria-current={cursor === f.id ? "step" : undefined}
-        onClick={() => { setSelected(f.id); openFeature(f); }}>{i + 1} · {f.name}</Button>)}
-    </div>
-    <Button size="sm" variant="outline" disabled={locked || !marker || marker === "base" || marker === cursor}
-      onClick={() => run({ operations: [{ op: "roll", id: marker }] }, tr("回滚", "Roll back") + " · " + marker)}>{tr("回滚", "Roll back")}</Button>
-    {cursor && <Button size="sm" variant="primary" disabled={locked}
-      onClick={() => run({ operations: [{ op: "roll" }] }, tr("恢复时间线", "Resume timeline"))}>{tr("恢复", "Resume")}</Button>}
   </div>;
 }

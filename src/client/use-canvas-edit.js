@@ -15,7 +15,7 @@ export function useCanvasEdit({ project, workspace, enabled, disabled, language,
   const [busy, setBusy] = useState(false);
   const [trial, setTrial] = useState(null);
   const [fit, setFit] = useState(null);
-  const [pickMode, setPickMode] = useState("part");
+  const [pickMode, setPickMode] = useState("auto");
   const [labels, setLabels] = useState(true);
   const saving = useRef(false);
   const active = enabled && !!model;
@@ -31,11 +31,14 @@ export function useCanvasEdit({ project, workspace, enabled, disabled, language,
   const locked = busy || disabled;
   const tr = (zh, en) => language === "zh" ? zh : en;
   useEffect(() => {
-    setPanel(last => job ? "review" : last === "parameters" ? last : null);
+    setPanel(job && (job.options.length > 1 || Object.keys(job.draft).length > 1) ? "review" : null);
     setFocus(null);
     setBefore(false);
     setDrag(null);
-  }, [key, job?.id]);
+  }, [project?.id, project?.modelFile, job?.id]);
+  useEffect(() => { setDrag(null); }, [key]);
+  useEffect(() => { if (!data?.selected && panel === "measure") setPanel(null); }, [data?.selected, panel]);
+  useEffect(() => { if (!enabled) { setPanel(null); setBefore(false); } }, [enabled]);
   useEffect(() => {
     if (!active) setDrag(null);
     if (!pending) { setTrial(null); return; }
@@ -106,18 +109,23 @@ export function useCanvasEdit({ project, workspace, enabled, disabled, language,
   if (!active) return null;
   const options = job ? distinctOptions(model, job.options, view.locks) : [];
   const ranges = preview?.ranges ?? workspace.scene?.ranges ?? [];
+  const measured = ranges.find(r => r.id === data.selected?.id);
   const dimensions = [];
-  if (labels && !before && panel !== "fit") {
+  if (labels && !before && (panel === "parameters" || panel === "review")) {
     for (const field of data.fields) {
+      if (panel === "review" && !field.pending) continue;
+      if (!field.published && field.id !== focus && !field.pending) continue;
+      if (!field.pending && !data.selected && !field.published) continue;
       if (data.selected && !field.pending && !data.related.has(field.id)) continue;
       const anchor = ranges.find(r => r.id === field.object);
       if (anchor) dimensions.push({ ...field, anchor });
       if (dimensions.length === 3) break;
     }
   }
-  return { ...data, model, view, tr, project, job, options, values, current, preview, before, setBefore,
+  const modified = current?.result ? model.parameters.filter(p => !Number.isFinite(p.definition) && p.value !== current.result.values[p.id]) : [];
+  return { ...data, measured, modified, model, view, tr, project, job, options, values, current, preview, before, setBefore,
     locked, panel, focus, open, pickMode, setPickMode, dimensions, labels, setLabels, edit, setDrag, update, change, fit,
-    loadingScene: !workspace.scene, loading: pending && !current, error: current?.error, hasChanges,
+    loading: pending && !current, error: current?.error, hasChanges,
     lock: field => update({ lock: { id: field.id, locked: !field.locked }, ...(review ? { review } : {}) }),
     apply: () => publish("execute", job.draft, job.title),
     dismiss: () => update({ review: { ...review, dismiss: true } }),

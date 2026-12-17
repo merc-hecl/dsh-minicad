@@ -25,7 +25,7 @@ const diffColors = {
   added: [0x16834a, 0x61d994], removed: [0xc33a48, 0xff7b86], unchanged: [0x94a0b0, 0x8f9caf],
 };
 
-export function Viewport({ id, active = true, presentation = "workbench", historyOpen = false, sidebarCollapsed = false, design, diff, wire, transparent = false, resetToken, targets = [], measurementResult, selectionTools, selectionInstant, canvasEdit, manipulator, snapRanges, commandLayout, pickingDisabled, onPick, selecting = false, section = null, explode = 0, explodeAxis = "radial", followPreview = true, fitBounds = null, striking = false, onStrike, marks = [], onMarkDelete, onMarkRestrike, onError, t }) {
+export function Viewport({ id, active = true, presentation = "workbench", sidebarCollapsed = false, frameKey, design, diff, wire, transparent = false, resetToken, targets = [], measurementResult, selectionTools, selectionInstant, canvasEdit, manipulator, snapRanges, pickingDisabled, onPick, selecting = false, section = null, explode = 0, explodeAxis = "radial", followPreview = true, fitBounds = null, striking = false, onStrike, marks = [], onMarkDelete, onMarkRestrike, onError, t }) {
   const mount = useRef(null);
   const runtime = useRef(null);
   const cube = useRef(null);
@@ -37,7 +37,7 @@ export function Viewport({ id, active = true, presentation = "workbench", histor
   const [scale, setScale] = useState(null);
   const floating = useRef(null);
   const selectionProps = useRef(null), snapMarker = useRef(null);
-  selectionProps.current = { design, snapRanges, selecting, targets, onPick, pickingDisabled, striking, onStrike };
+  selectionProps.current = { design, browsing: !!canvasEdit, snapRanges, selecting, targets, onPick, pickingDisabled, striking, onStrike };
   useEffect(() => {
     const el = mount.current;
     const contained = presentation === "record";
@@ -123,6 +123,7 @@ export function Viewport({ id, active = true, presentation = "workbench", histor
       dark: false,
       wire: false,
       defaultView: true,
+      lastFrameKey: null,
       orbitDistance: camera.position.length(),
       section: null,
       sectionActive: false,
@@ -319,6 +320,7 @@ export function Viewport({ id, active = true, presentation = "workbench", histor
       raycaster.setFromCamera(ndc, camera);
     }
     function showCoordinates(point) {
+      if (coordinates.current) coordinates.current.hidden = !point || selectionProps.current.browsing || !selectionProps.current.selecting;
       cursorValues?.forEach((element, axis) => {
         const value = point?.getComponent(axis);
         const decimal = value === undefined ? "—" : (Math.abs(value) < 0.005 ? 0 : value).toFixed(2);
@@ -326,7 +328,16 @@ export function Viewport({ id, active = true, presentation = "workbench", histor
         if (element.textContent !== label) element.textContent = label;
       });
     }
+    let hoverRange = null;
+    function hoverPart(range) {
+      if (range === hoverRange) return;
+      hoverRange = range;
+      const { targets, selecting } = selectionProps.current;
+      if (targets.length) return;
+      state.highlightPicks(range && selecting ? [{ kind: "faces", index: range.faceStart, count: range.faceCount, whole: true }] : []);
+    }
     function clearCoordinates() {
+      hoverPart(null);
       cursorOnCanvas = false;
       if (snapMarker.current) snapMarker.current.hidden = true;
       showCoordinates(null);
@@ -388,7 +399,13 @@ export function Viewport({ id, active = true, presentation = "workbench", histor
     function showPartName(surfaceHit, rect) {
       const element = partHover.current;
       if (!element) return;
-      const name = hoverAllowed && !state.diffActive ? pickTarget(surfaceHit, rect)?.entityName : "";
+      const hit = hoverAllowed && !state.diffActive ? pickTarget(surfaceHit, rect) : null;
+      const { design, browsing, selecting, targets } = selectionProps.current;
+      const prefix = hit?.kind === "faces" ? "face" : "edge";
+      const range = hit && browsing && selecting && !targets.length && design?.ranges?.find(item =>
+        hit.index >= item[prefix + "Start"] && hit.index < item[prefix + "Start"] + item[prefix + "Count"]);
+      hoverPart(range || null);
+      const name = hit?.entityName;
       element.hidden = !name;
       if (!name) return;
       if (element.textContent !== name) element.textContent = name;
@@ -434,6 +451,7 @@ export function Viewport({ id, active = true, presentation = "workbench", histor
     let clickStart = null;
     const startPick = (event) => {
       hoverAllowed = false;
+      hoverPart(null);
       if (partHover.current) partHover.current.hidden = true;
       const { selecting, striking, pickingDisabled } = selectionProps.current;
       if (event.button === 0 && (selecting || striking) && !pickingDisabled)
@@ -699,31 +717,8 @@ export function Viewport({ id, active = true, presentation = "workbench", histor
           rebaseControls(currentTarget());
           return;
         }
-        const viewport = el.getBoundingClientRect();
-        const area = { left: 24, right: w - 24, top: 24, bottom: h - 24 };
-        const owner = contained ? null : el.closest(".mc-workbench");
-        const rect = (selector) => owner?.querySelector(selector)?.getBoundingClientRect();
-        const sidebar = owner?.hasAttribute("data-project-panel-collapsed") ? null : rect(".mc-sidebar");
-        if (sidebar?.width) area.left = sidebar.right - viewport.left + 24;
-        for (const selector of [".mc-header", ".mc-modeling-bar", ".mc-version-diff", ".mc-record-toolbar"]) {
-          const box = rect(selector);
-          if (box?.height) area.top = Math.max(area.top, box.bottom - viewport.top + 16);
-        }
-        const tree = rect(".mc-scene-tree"), properties = rect(".mc-command-panel, .mc-canvas-panel");
-        if (tree?.width) area.left = Math.max(area.left, tree.right - viewport.left + 16);
-        if (properties?.width && properties.left - viewport.left - area.left > 160)
-          area.right = Math.min(area.right, properties.left - viewport.left - 16);
-        const history = rect(".mc-record-reel") ?? rect(".mc-timeline");
-        if (history?.height) area.bottom = Math.min(area.bottom, history.top - viewport.top - 16);
-        const toolbar = rect(".mc-native-input[data-open] .mc-canvas-bar");
-        if (toolbar && toolbar.top - viewport.top > h * .55) area.bottom = Math.min(area.bottom, toolbar.top - viewport.top - 18);
-        const navigation = rect(".mc-navigation");
-        if (navigation?.width && navigation.top - viewport.top < area.bottom && navigation.bottom - viewport.top > area.top)
-          area.right = Math.min(area.right, navigation.left - viewport.left - 16);
-        area.left = Math.min(area.left, w - 88);
-        area.right = Math.max(area.right, area.left + 64);
-        area.top = Math.min(area.top, h - 88);
-        area.bottom = Math.max(area.bottom, area.top + 64);
+        const width = Math.max(1, w - 48);
+        const height = Math.max(1, h - Math.min(h * .2, contained ? 48 : 144));
         const inverse = rotation.clone().invert();
         const projection = new THREE.Box3();
         for (const x of [bounds.min.x, bounds.max.x])
@@ -731,13 +726,9 @@ export function Viewport({ id, active = true, presentation = "workbench", histor
             for (const z of [bounds.min.z, bounds.max.z])
               projection.expandByPoint(new THREE.Vector3(x, y, z).sub(center).applyQuaternion(inverse));
         const size = projection.getSize(new THREE.Vector3());
-        const mmPerPixel = Math.max(size.x / (area.right - area.left), size.y / (area.bottom - area.top), 1e-6) * 1.15;
+        const mmPerPixel = Math.max(size.x / width, size.y / height, 1e-6) * 1.15;
         state.span = mmPerPixel * h;
         state.orbitDistance = Math.max(bounds.getSize(new THREE.Vector3()).length() * 3, 1);
-        target.addScaledVector(new THREE.Vector3(1, 0, 0).applyQuaternion(rotation),
-          (w / 2 - (area.left + area.right) / 2) * mmPerPixel);
-        target.addScaledVector(new THREE.Vector3(0, 1, 0).applyQuaternion(rotation),
-          ((area.top + area.bottom) / 2 - h / 2) * mmPerPixel);
       } else {
         state.span = 180;
         state.orbitDistance = state.span * 3;
@@ -773,13 +764,13 @@ export function Viewport({ id, active = true, presentation = "workbench", histor
           ? (index ? 0x9caabe : 0x7b8797)
           : (index ? 0x8e9bab : 0xb2bbc9));
         layer.material.opacity = (state.dark
-          ? (index ? 0.5 : 0.35)
-          : (index ? 0.75 : 0.6)) * fade;
+          ? (index ? 0.23 : 0.11)
+          : (index ? 0.28 : 0.13)) * fade;
       });
       const axisColors = state.dark ? [0xf28b82, 0x79ce9a] : [0xc94b4b, 0x258552];
       gridAxes.forEach((axis, index) => {
         axis.material.color.set(axisColors[index]);
-        axis.material.opacity = 0.72 * fade;
+        axis.material.opacity = 0.38 * fade;
       });
       groundLine.material.color.set(state.dark ? 0x9caabe : 0x8e9bab);
       groundLine.material.opacity = (state.dark ? 0.5 : 0.6) * (1 - fade);
@@ -990,8 +981,12 @@ export function Viewport({ id, active = true, presentation = "workbench", histor
     if (!preview) {
       s.center.set(0, 0, 0);
       s.bounds.makeEmpty();
-      s.span = 180;
-      s.defaultView = true;
+      if (!frameKey) {
+        s.span = 180;
+        s.defaultView = true;
+        s.lastFrameKey = null;
+      }
+      s.invalidate();
       return;
     }
     const mesh = modelSurface(preview, s.clipping);
@@ -1022,9 +1017,14 @@ export function Viewport({ id, active = true, presentation = "workbench", histor
     s.applyExplode();
     s.theme();
   }, [design?.previewData]);
+  const hasPreview = !!design?.previewData;
   useEffect(() => {
-    if (followPreview) runtime.current?.scheduleFit();
-  }, [design?.previewData, followPreview, commandLayout]);
+    const state = runtime.current;
+    if (!state || !hasPreview || state.lastFrameKey === frameKey) return;
+    if (!followPreview && state.lastFrameKey !== null) return;
+    state.lastFrameKey = frameKey;
+    state.scheduleFit();
+  }, [frameKey, hasPreview, followPreview]);
   useEffect(() => {
     if (fitBounds) runtime.current?.fitToBounds(fitBounds);
   }, [fitBounds]);
@@ -1050,19 +1050,8 @@ export function Viewport({ id, active = true, presentation = "workbench", histor
   }, [explodeAxis, design?.previewData]);
   useEffect(() => { runtime.current?.setActive(active); }, [active]);
   useLayoutEffect(() => {
-    const state = runtime.current;
-    if (!state) return;
-    const observer = new ResizeObserver(() => state.scheduleFit());
-    const owner = mount.current?.closest(".mc-workbench");
-    for (const selector of [".mc-record-reel", ".mc-record-toolbar"])
-      if (owner?.querySelector(selector)) observer.observe(owner.querySelector(selector));
-    state.scheduleFit();
-    return () => observer.disconnect();
-  }, [historyOpen]);
-  useLayoutEffect(() => {
     runtime.current?.positionSelection();
-    if (runtime.current?.defaultView) runtime.current.scheduleFit();
-  }, [sidebarCollapsed, !!canvasEdit?.panel]);
+  }, [sidebarCollapsed]);
   useEffect(() => {
     const s = runtime.current;
     if (!s) return;
@@ -1098,14 +1087,13 @@ export function Viewport({ id, active = true, presentation = "workbench", histor
     }
     s.diffBounds = new THREE.Box3().setFromObject(s.diffModel);
     s.theme();
-    s.scheduleFit();
     return () => {
       if (runtime.current !== s) return;
       for (const item of [...s.diffModel.children]) {
         item.geometry.dispose(); item.material.dispose(); s.diffModel.remove(item);
       }
       s.diffBounds = null; s.diffActive = false; s.model.visible = true;
-      s.scheduleFit(); s.invalidate();
+      s.invalidate();
     };
   }, [diff]);
   useLayoutEffect(() => {
@@ -1178,7 +1166,7 @@ export function Viewport({ id, active = true, presentation = "workbench", histor
             <span>{millimetres(scale.distance)} mm</span>
             <span className="mc-scale-bar" style={{ width: scale.width }} aria-hidden="true" />
           </div>}
-          <div ref={coordinates} className="mc-cursor-coordinates" role="group" aria-label={t("cursorCoordinates")}>
+          <div ref={coordinates} hidden className="mc-cursor-coordinates" role="group" aria-label={t("cursorCoordinates")}>
             {["X", "Y", "Z"].map(axis => <span key={axis}>{axis}<span data-coordinate>—</span></span>)}
             <span>mm</span>
           </div>

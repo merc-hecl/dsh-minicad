@@ -1,6 +1,5 @@
 import React, { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import { CompactComposerContext } from "./compact-composer.jsx";
 import { SessionRecord } from "./session-record.jsx";
 
 const SessionRecordContext = createContext(false);
@@ -108,11 +107,9 @@ export function Composer({ renderFactorySlot, useSession, useInput, useSessionSt
   }, [session.running, session.pendingSubmissions, session.promptError, input.draft, input.attachmentIds, input.occurrences,
     interaction, turnId, reason, todos, summary, activity, activityDetail, modelName, chatT]);
   return <SessionRecordContext.Provider value={record.open}>
-    <CompactComposerContext.Provider value={minicadT}>
       <div ref={inlineHost} className="mc-inline-composer-host" />
       {createPortal(renderFactorySlot("conversation.content", { variant: "embedded", phase: "active", hero: false }, { slots: COMPOSER_SLOTS }), nativeMount)}
       {record.host && createPortal(<SessionRecord {...record} turns={chat.navigation.items()} session={session} empty={!chat.timeline.turnOrder.length} waiting={!!interaction}
         loadEarlier={loadEarlier} onReaderTarget={setReaderTarget} t={minicadT} />, record.host)}
-    </CompactComposerContext.Provider>
   </SessionRecordContext.Provider>;
 }

@@ -1,7 +1,6 @@
 import React from "react";
 import { registerGeometryReferences } from "./geometry-reference.jsx";
 import { Composer } from "./composer.jsx";
-import { registerCompactComposer } from "./compact-composer.jsx";
 import { createDesignCatalog, registerMainWorkspaces, mirrorNativeSlot } from "./main-workspaces.jsx";
 import { DirectoryOpenAction } from "./directory-open-action.jsx";
 import { StateDot } from "@deepseek-ai/dsh-client-ui-primitives";
@@ -40,7 +39,6 @@ export function apply(ctx) {
   }, "minicad: styles");
   const t = ctx.locale.bind("minicad");
   const chatT = ctx.locale.bind("chat");
-  registerCompactComposer(ctx);
   const locale = {
     subscribe: (fn) => ctx.locale.subscribe(fn),
     getSnapshot: () => ctx.locale.getSnapshot(),

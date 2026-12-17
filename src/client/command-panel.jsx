@@ -1,8 +1,8 @@
 import { accepts, commandContext, dependenciesOf, issuesFor, objectRef, selectionRef, supportsTopology } from "../shared/design.js";
 import { validDimension } from "../shared/dimensions.js";
-import { DesignTree, ObjectProperties, ModelingBar, Timeline } from "./design-controls.jsx";
+import { DesignTree, ObjectProperties, Timeline } from "./design-controls.jsx";
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Button, Input, Menu, Switch, SegmentedControl, IconCloseOutlineRegular, IconChevronDownOutlineRegular } from "@deepseek-ai/dsh-client-ui-primitives";
+import { Button, Input, Menu, Switch, SegmentedControl, DisclosureRow, IconPinOutlineRegular, IconCloseOutlineRegular, IconChevronDownOutlineRegular } from "@deepseek-ai/dsh-client-ui-primitives";
 import { downloadBlob } from "./download.js";
 
 const catalogs = new WeakMap();
@@ -124,11 +124,17 @@ function convertFields(spec, values, editing) {
   return Object.fromEntries(spec.fields.map(field => [field.key, convert(field, values[field.key], editing)]).filter(([, v]) => v !== undefined));
 }
 
-export function CommandPanel({ initialTab, project, language, request, disabled, onApplied, onOperation, onClose, onPreview, workspace, commandKeys, splitTree, t }) {
+export function CommandPanel({ tab, setTab, project, language, request, disabled, onApplied, onOperation, onClose, onPreview, workspace, commandKeys, splitTree, t }) {
   const tr = (zh, en) => language === "zh" ? zh : en;
   const [commands, setCommands] = useState(() => catalogs.get(request) ?? []);
   const active = useRef(false);
-  const [tab, setTab] = useState(initialTab), [group, setGroup] = useState("part"), [search, setSearch] = useState("");
+  const searchInput = useRef(null);
+  const [selectedStep, setSelectedStep] = useState(project.design?.featureModel?.rollback);
+  const [pinned, setPinned] = useState(false);
+  const [advanced, setAdvanced] = useState(false);
+  const [propertiesOpen, setPropertiesOpen] = useState(false);
+  const [operationsOpen, setOperationsOpen] = useState(false);
+  const [group, setGroup] = useState("part"), [search, setSearch] = useState("");
   const [spec, setSpec] = useState(null), [editing, setEditing] = useState(null);
   const [name, setName] = useState(""), [draft, setDraft] = useState({});
   const [parameter, setParameter] = useState(""), [expression, setExpression] = useState("");
@@ -147,9 +153,10 @@ export function CommandPanel({ initialTab, project, language, request, disabled,
   const target = { projectId: project.id, modelFile: project.modelFile, expectedRevision: project.head };
   const components = [{ id: "root", name: tr("设计", "Design") }, ...model?.components ?? []];
   const options = [
-    { value: "features", label: tr("特征", "Features") },
-    { value: "catalog", label: tr("命令", "Commands") },
-    { value: "parameters", label: tr("参数", "Parameters") },
+    { value: "features", label: tr("结构", "Tree") },
+    ...(features.length ? [{ value: "history", label: tr("步骤", "Steps") }] : []),
+    { value: "catalog", label: tr("命令", "Tools") },
+    { value: "parameters", label: tr("参数", "Params") },
   ];
   const label = item => tr(item.label.zh, item.label.en);
   const locked = disabled || busy;
@@ -193,6 +200,8 @@ export function CommandPanel({ initialTab, project, language, request, disabled,
   function choose(item, feature, external = false) {
     if (!item) return;
     reset();
+    setAdvanced(false);
+    setOperationsOpen(false);
     setEditing(feature);
     setSpec(item);
     setName(feature?.name ?? label(item));
@@ -206,7 +215,7 @@ export function CommandPanel({ initialTab, project, language, request, disabled,
     if (view.editing && commands.length) {
       const feature = featureById(view.editing);
       if (feature && feature.id !== editing?.id) choose(commandById(feature.command), feature, true);
-    } else if (editing) navigate("features");
+    } else if (editing) navigate(tab);
   }, [view.editing, commands]);
 
   async function run(payload, summary, method = "execute") {
@@ -336,9 +345,10 @@ export function CommandPanel({ initialTab, project, language, request, disabled,
     }
     run({ operations: [{ op: "set_parameter", id: parameter.trim(), value }], commit }, parameter + " = " + expression);
   }
+  const recommendations = suggested.slice(0, 3);
   const filtered = commands.filter(item => search.trim()
     ? [item.id, item.label.zh, item.label.en].some(text => text.toLowerCase().includes(search.trim().toLowerCase()))
-    : item.id.startsWith(group + "."));
+    : item.id.startsWith(group + ".") && !recommendations.some(c => c.id === item.id));
   const write = spec?.mode === "feature" || editing;
   const parameterField = project.dimensionFields?.find(field => field.id === parameter.trim());
   const invalidValue = parameterField && expression.trim() && Number.isFinite(Number(expression)) &&
@@ -346,18 +356,28 @@ export function CommandPanel({ initialTab, project, language, request, disabled,
   const canSet = parameter.trim() && expression.trim() && !invalidValue;
   const tree = <DesignTree commandName={id => commandById(id) ? label(commandById(id)) : id} components={components} features={features} view={view} openFeature={openFeature}
     update={update} run={run} tr={tr} locked={locked} />;
-  const actions = ["part.box", "sketch.rectangle", "part.extrude", "part.fillet", "part.translate", "part.rotate"].map(commandById).filter(Boolean);
   const downstream = editing && dependenciesOf(model, editing.id).downstream;
-  React.useImperativeHandle(commandKeys, () => event => {
-    if (locked || event.altKey) return;
+  React.useImperativeHandle(commandKeys, () => (event, action) => {
+    if (busy) return;
+    if (action === "undo" || action === "redo") {
+      if (!locked) run({}, action === "undo" ? tr("撤销","Undo") : tr("重做","Redo"), action);
+      return;
+    }
+    if (action) {
+      navigate(action);
+      if (action === "catalog") { setSearch(""); searchInput.current?.focus(); }
+      return;
+    }
+    if (event.altKey) return;
     if (event.key === "Escape") {
       event.preventDefault();
-      if (spec) navigate(tab);
-      else if (picks.length) update({ selection: [] });
+      if (spec && operationsOpen) setOperationsOpen(false);
+      else if (spec && advanced) setAdvanced(false);
+      else if (spec) navigate(tab);
       else onClose();
       return;
     }
-    if (!event.ctrlKey && !event.metaKey) return;
+    if (locked || !event.ctrlKey && !event.metaKey) return;
     const key = event.key.toLowerCase();
     if (key !== "z" && key !== "y") return;
     event.preventDefault();
@@ -366,40 +386,45 @@ export function CommandPanel({ initialTab, project, language, request, disabled,
       if (project.canRedo) run({}, tr("重做", "Redo"), "redo");
     } else if (project.canUndo) run({}, tr("撤销", "Undo"), "undo");
   });
-  const separateTree = splitTree && !!view.objects.length;
+  const separateTree = pinned && splitTree && !!view.objects.length;
   return <>
-  <ModelingBar project={project} workspace={workspace} locked={locked} run={run} tr={tr} actions={actions}
-    choose={choose} label={label} states={states} navigate={navigate} />
-  <Timeline model={model} editing={editing} openFeature={openFeature} run={run} locked={locked} tr={tr} />
   {separateTree && <aside className="mc-scene-tree mc-panel" aria-label={tr("设计树", "Design tree")}>
     <div className="mc-panel-scroll">{tree}</div>
   </aside>}
   <section className="mc-parameter-panel mc-command-panel mc-panel" aria-busy={busy}>
     <header className="mc-view-header">
-      <strong>{spec ? label(spec) : tr("设计", "Design")}</strong>
-      <span className="mc-parameter-version">{busy ? "…" : "v" + project.head}</span>
+      <strong>{spec ? label(spec) : tab === "catalog" ? tr("CAD 命令", "CAD commands") : tab === "features" ? tr("模型结构", "Model structure")
+        : tab === "history" ? tr("建模步骤", "Modeling steps") + " · " + features.length : tr("参数与表达式", "Parameters and expressions")}</strong>
+      <span className="mc-parameter-version">{busy ? "…" : null}</span>
+      {splitTree && (tab === "features" || pinned) && !!view.objects.length && <Button size="sm" variant="ghost" aria-pressed={pinned}
+        title={tr("固定设计树","Pin tree")} aria-label={tr("固定设计树","Pin tree")} icon={<IconPinOutlineRegular size={16} />} onClick={() => setPinned(!pinned)} />}
       <Button variant="ghost" size="sm" icon={<IconCloseOutlineRegular size={16} />} disabled={busy} aria-label={t("close")} onClick={onClose} />
     </header>
     {model?.rollback && <div className="mc-command-actions">
-      <Button size="sm" variant="outline" onClick={() => navigate("catalog")}>{tr("插入到","Insert after")} · {featureById(model.rollback)?.name}</Button>
-      <Button size="sm" variant="ghost" disabled={locked} onClick={() => run({ operations: [{ op: "roll" }] }, tr("恢复时间线","Resume timeline"))}>{tr("恢复时间线","Resume timeline")}</Button>
+      <Button size="sm" variant="outline" className="mc-command-row" disabled={locked} onClick={() => navigate("catalog")}>
+        <span title={featureById(model.rollback)?.name}>{tr("在此步后插入","Insert after")} · {featureById(model.rollback)?.name}</span>
+      </Button>
+      <Button size="sm" variant="ghost" disabled={locked} onClick={() => run({ operations: [{ op: "roll" }] }, tr("恢复后续步骤","Resume steps"))}>{tr("恢复后续步骤","Resume steps")}</Button>
     </div>}
     {spec ? <Button size="sm" variant="ghost" disabled={busy} onClick={() => navigate(tab)}>
       ‹ {options.find(item => item.value === tab).label}
     </Button> : <SegmentedControl id="mc-command-tabs" label={tr("设计", "Design")} options={options} value={tab} onChange={navigate} disabled={busy} />}
     {!spec && tab === "catalog" && <fieldset className="mc-command-filters" disabled={locked}>
-      <Input placeholder={tr("搜索命令", "Search commands")} value={search} onChange={e => setSearch(e.target.value)} />
+      <Input ref={searchInput} autoFocus onKeyDown={e => { if (e.key === "Escape") { e.stopPropagation(); if (search) setSearch(""); else onClose(); } }} placeholder={tr("搜索命令", "Search commands")} value={search} onChange={e => setSearch(e.target.value)} />
       {!search.trim() && <Picker value={group} items={Object.entries(groups).map(([id, zh]) => ({ id, label: tr(zh, id === "sheetmetal" ? "Sheet metal" : title(id)) }))}
         onChange={setGroup} />}
     </fieldset>}
     <div className="mc-panel-scroll" id={"mc-command-tabs-" + tab + "-panel"} key={spec?.id || (tab === "catalog" ? group + search : tab)}>
       <fieldset disabled={locked}>
         {spec ? <>
+          {write && <div className="mc-command-actions"><Button variant="ghost" size="sm" aria-pressed={workspace.snapping}
+            onClick={() => workspace.setSnapping(!workspace.snapping)}>{tr("捕捉","Snap")}</Button></div>}
           {(write || spec.output === "selection") && <Input value={name} aria-label={tr("名称", "Name")} onChange={e => setName(e.target.value)} />}
           {write && components.length > 1 && <Picker value={component} items={components.map(c => ({ id: c.id, label: c.name }))} onChange={setComponent} />}
-          {!!downstream?.length && <div className="mc-command-actions">{tr("受影响的特征", "Affected features")}
+          {!!downstream?.length && <DisclosureRow expandable expandOnRowClick open={advanced} onToggle={() => setAdvanced(!advanced)}
+            title={tr("受影响的特征", "Affected features") + " · " + downstream.length}><div className="mc-command-actions">
             {downstream.map(id => <Button size="sm" variant="ghost" key={id} onClick={() => openFeature(featureById(id))}>{featureById(id).name}</Button>)}
-          </div>}
+          </div></DisclosureRow>}
           {spec.fields.map(field => <div key={field.key} className="mc-command-field" data-invalid={plan.issues?.some(issue => issue.key === field.key) || undefined}
             onFocus={() => { if (field.type === "number") setDimension(field.key); }}>
             <span>{tr(fields[field.key], title(field.key))}{field.unit === "mm" ? " (mm)" : field.unit === "deg" ? " (°)" : ""}{field.required ? " *" : ""}</span>
@@ -421,7 +446,8 @@ export function CommandPanel({ initialTab, project, language, request, disabled,
               issue.max != null && "≤ " + issue.max, issue.nonzero && "≠ 0"].filter(Boolean).join(", ");
             return key + " " + (range || tr("无效", "invalid"));
           }).join(" · ")}</div>}
-          {editing && <div className="mc-command-actions">
+          {editing && <DisclosureRow expandable expandOnRowClick title={tr("特征操作","Feature actions")} open={operationsOpen}
+            onToggle={() => setOperationsOpen(!operationsOpen)}><div className="mc-command-actions">
             {spec.output !== "selection" && change("activate", tr("设为输出", "Set output"))}
             {activeIndex > 0 && <Button size="sm" variant="outline" disabled={locked}
               onClick={() => run({ operations: [{ op: "roll", id: features[activeIndex-1].id }] }, tr("回滚到此之前","Roll back before") + " · " + editing.name)}>
@@ -431,24 +457,31 @@ export function CommandPanel({ initialTab, project, language, request, disabled,
             {activeIndex > 0 && change("move", tr("上移", "Move up"), { before: features[activeIndex - 1].id })}
             {activeIndex < features.length - 1 && change("move", tr("下移", "Move down"), { before: features[activeIndex + 2]?.id })}
             {change("remove_feature", tr("删除", "Delete"))}
-          </div>}
+          </div></DisclosureRow>}
           {result?.data && <>
             {spec.output === "png" && <img alt={label(spec)} src={"data:image/png;base64," + result.data} />}
             <Button variant="outline" size="sm" onClick={() => download(result)}>{tr("下载", "Download")} · {result.bytes} B</Button>
           </>}
           {result && !result.data && <pre>{JSON.stringify(result.value, null, 2)}</pre>}
-        </> : tab === "features" ? <>
+        </> : tab === "history" ? <Timeline model={model} selected={selectedStep} setSelected={setSelectedStep} openFeature={openFeature} run={run} locked={locked} tr={tr} />
+          : tab === "features" ? <>
           <div className="mc-command-actions">
             <Button variant="primary" size="sm" onClick={() => navigate("catalog")}>{tr("添加命令", "Add command")}</Button>
             {!!features.length && <Button variant="outline" size="sm" onClick={() => run({ operations: [{ op: "rebuild" }] }, tr("重建", "Rebuild"))}>{tr("重建", "Rebuild")}</Button>}
           </div>
           {!separateTree && tree}
-          <ObjectProperties view={view} scene={scene} features={features} openFeature={openFeature} update={update} tr={tr} />
+          {view.active && <DisclosureRow expandable expandOnRowClick title={tr("对象属性","Object properties")} open={propertiesOpen}
+            onToggle={() => setPropertiesOpen(!propertiesOpen)}>
+            <ObjectProperties view={view} scene={scene} features={features} openFeature={openFeature} update={update} tr={tr} />
+          </DisclosureRow>}
           {!!suggested.length && <div className="mc-command-actions">
             {suggested.map(c => <Button size="sm" variant="outline" key={c.id} onClick={() => choose(commandById(c.id))}>{label(commandById(c.id))}</Button>)}
           </div>}
         </> : tab === "catalog" ?
           <div className="mc-command-list">
+            {!search.trim() && !!suggested.length && <div className="mc-command-actions">
+              {recommendations.map(c => <Button size="sm" variant="outline" key={c.id} onClick={() => choose(commandById(c.id))}>{label(commandById(c.id))}</Button>)}
+            </div>}
             {filtered.map(item => {
               const state = states.get(item.id);
               return <Button key={item.id} variant="ghost" size="sm" disabled={!state.available} onClick={() => choose(item)}>

@@ -68,6 +68,11 @@ export const ConversationDock = forwardRef(function ConversationDock({ children,
     }
     wasRunning.current = alive;
   }, [alive, native.terminal, native.failure, latestRevision]);
+  useEffect(() => {
+    if (phase !== "done" || expanded) return;
+    const timer = setTimeout(() => { setDismissed(true); setFeedback(null); }, 3000);
+    return () => clearTimeout(timer);
+  }, [phase, expanded, latestRevision]);
   const completed = native.todos.filter(todo => todo.status === "completed").length;
   const savedRevision = direct?.revision ?? latestRevision;
   const saved = savedRevision > baseline.current;
@@ -116,7 +121,7 @@ export const ConversationDock = forwardRef(function ConversationDock({ children,
   </div>;
   return <>
     <section ref={input} className="mc-bottom mc-native-input" {...floating.handlers}
-      data-open={visible || undefined} data-waiting={native.waiting || undefined} data-instant={!pointerModality() || undefined}
+      data-compact={native.inputEmpty && !alive && !native.waiting || undefined} data-open={visible || undefined} data-waiting={native.waiting || undefined} data-instant={!pointerModality() || undefined}
       inert={!visible ? "" : undefined} aria-hidden={!visible} aria-label={t(native.waiting ? "answer" : "openInput")}>
       {visible && !native.waiting && toolbar}
       {!native.waiting && <Tooltip label={t(pinned ? "unpinInput" : "pinInput")} portal>
@@ -129,6 +134,6 @@ export const ConversationDock = forwardRef(function ConversationDock({ children,
       onRestored: () => { setPending(false); setFeedback("error"); reveal(); } })}
     </section>
     {!visible && !hidden && !embedded && toolbar}
-    {statusTarget && !hidden && createPortal(status, statusTarget)}
+    {statusTarget && !hidden && (phase || !visible && !embedded) && createPortal(status, statusTarget)}
   </>;
 });

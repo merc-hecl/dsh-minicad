@@ -62,7 +62,7 @@ export function canvasModel(project, language) {
     const owner = related.has(p.id) ? selected : objects.find(o => o.inputs && o.inputs.has(p.id));
     const score = (pending ? 16 : 0) + (related.has(p.id) ? 8 : 0) + (info?.label ? 4 : 0) + (locked ? 2 : 0) + (owner ? 1 : 0);
     const step = info?.integer ? Math.max(1, Math.round(info.step ?? 1)) : info?.step ?? (Math.abs(p.value) < 2 ? 0.1 : 1);
-    return { ...p, ...info, object: owner?.id, label: info?.label?.[language] ?? p.id, unit: info?.unit ?? "",
+    return { ...p, ...info, published: !!info?.label, object: owner?.id, label: info?.label?.[language] ?? p.id, unit: info?.unit ?? "",
       step, locked, pending, score };
   }).sort((a,b) => b.score - a.score);
   return { fields, objects, selected, related, targets: outputTargets(project.design, view) };

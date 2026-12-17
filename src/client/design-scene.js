@@ -34,13 +34,13 @@ export function useDesignScene(project, setProject, enabled, request, showError)
         ? { ...data, context, viewVersion } : data);
     } catch (error) { showError(error); }
   }
-  function pick(hit, extend, whole) {
+  function pick(hit, extend, mode) {
     if (!hit) return update({ selection: [] });
     const prefix = offset(hit.kind);
     const object = current?.ranges.find(range => hit.index >= range[prefix + "Start"] &&
       hit.index < range[prefix + "Start"] + range[prefix + "Count"]);
     if (!object) return;
-    if (whole && object.faceCount && !extend) return update({ focused: object.id });
+    if ((mode === "part" || mode === "auto" && object.id !== view.focused && !view.selection.some(p => p.object === object.id)) && object.faceCount && !extend) return update({ focused: object.id });
     const index = hit.index - object[prefix + "Start"];
     const same = item => item.object === object.id && item.index === index && item.kind === hit.kind;
     const selection = extend ? view.selection.filter(item => !same(item)) : [];

@@ -1,9 +1,10 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Button, Input, Tooltip, StateDot, IconCheckOutlineRegular, IconCloseOutlineRegular,
   IconEyeOutlineRegular, IconEyeOffOutlineRegular, IconBranchOutlineRegular, IconLayersOutlineRegular,
-  IconPinFillRegular, IconPinOutlineRegular, IconPlusOutlineRegular, IconRefreshOutlineRegular,
-  IconEditOutlineRegular, IconSlidersTwoOutlineRegular, IconSparkleRegular, IconChevronRightOutlineRegular,
+  IconPinFillRegular, IconPinOutlineRegular, DisclosureRow, IconRefreshOutlineRegular,
+  IconEditOutlineRegular, IconSlidersTwoOutlineRegular, IconChevronRightOutlineRegular,
   IconChevronLeftOutlineRegular, SegmentedControl } from "@deepseek-ai/dsh-client-ui-primitives";
+import { ToolMenu } from "./tool-menu.jsx";
 import { inputBounds, stepValue } from "./dimension-input.js";
 import { validDimension } from "../shared/dimensions.js";
 
@@ -25,49 +26,67 @@ function ObjectTools({ canvas: c, object }) {
   </>;
 }
 
-export function CanvasModes({ canvas: c, commands }) {
-  const { tr, job } = c;
-  return <div className="mc-canvas-modes mc-panel">
-    <SegmentedControl id="mc-canvas-select" label={tr("选择模式","Selection")}
-      value={c.pickMode} onChange={mode => { c.setPickMode(mode); c.update({ selection: [] }); }}
-      options={[{ value: "part", label: tr("零件","Part") }, { value: "face", label: tr("面与边","Faces & edges") }]} />
-    {!!c.fields.length && <Action icon={IconSlidersTwoOutlineRegular} label={tr("尺寸标注","Dimensions")}
-      pressed={c.labels} onClick={() => c.setLabels(!c.labels)} />}
-    {!job && <Action icon={IconBranchOutlineRegular} label={tr("特征历史","Features")} onClick={() => commands("features")} />}
-    {job && <Action icon={IconSparkleRegular} label={job.title} pressed={c.panel === "review"}
-      onClick={() => c.open(c.panel === "review" ? null : "review")}>
-      {c.before ? tr("修改前","Before") : c.preview ? tr("预览中","Preview") : tr("提案","Proposal")}</Action>}
-  </div>;
+function Group({ title, children, initial = false }) {
+  const [open, setOpen] = useState(initial);
+  return <DisclosureRow title={title} open={open} expandable expandOnRowClick onToggle={() => setOpen(!open)}>
+    <div className="mc-canvas-list">{children}</div>
+  </DisclosureRow>;
+}
+
+function ProposalActions({ canvas: c }) {
+  return <>
+    <Button variant="ghost" size="sm" disabled={c.locked} onClick={c.dismiss}>{c.tr("放弃","Discard")}</Button>
+    <Button variant="primary" size="sm" icon={<IconCheckOutlineRegular size={15} />}
+      disabled={c.locked || c.before || !c.preview} onClick={c.apply}>{c.tr("应用","Apply")}</Button>
+  </>;
 }
 
 export function CanvasBar({ canvas: c, commands, reference, measure }) {
   const { tr, project, job, selected, targets, view } = c;
   const hidden = c.objects.some(o => !o.visible) || view.isolate;
-  const canRefer = targets.length && targets.length === view.selection.length && !c.preview;
+  if (job) {
+    if (c.panel === "review") return null;
+    const edits = c.fields.filter(f => Object.hasOwn(job.draft, f.id));
+    const field = edits.length === 1 && edits[0];
+    return <div className="mc-canvas-bar mc-panel">
+      <Action label={job.title} onClick={() => c.open("review")}>
+        <span className="mc-proposal-title">{field ? field.label + "  " + field.value + " → " + job.draft[field.id] + (field.unit || "") : job.title}</span>
+        {c.loading ? <StateDot state="ongoing" /> : c.error ? tr("预览失败","Preview failed") :
+          c.modified.length > 0 ? c.modified.length + tr(" 项联动"," linked") : null}
+        <IconChevronRightOutlineRegular size={14} />
+      </Action>
+      <ProposalActions canvas={c} />
+    </div>;
+  }
+  if (!selected && !hidden && c.pickMode === "auto") return null;
+  const canRefer = targets.length > 0 && targets.length === view.selection.length && !c.preview;
+  const pair = view.selection.length === 2 && view.selection[0].object !== view.selection[1].object;
+  const part = view.selection[0];
+  const title = view.selection.length > 1 ? view.selection.length + tr(" 项选择"," selected") :
+    selected?.name + (part ? " · " + (part.kind === "faces" ? "F" : "E") + (part.index + 1) : "");
+  const modes = [["auto",tr("自动选择","Auto select")], ["part",tr("选择零件","Pick parts")], ["face",tr("选择面与边","Pick faces and edges")]];
   return <div className="mc-canvas-bar mc-panel">
-    {job && <Action label={job.title} onClick={() => c.open("review")}>
-      <span className="mc-object-name">{job.title}</span></Action>}
-    <Action icon={IconLayersOutlineRegular} label={tr("对象","Objects")} pressed={c.panel === "objects"}
-      onClick={() => c.open(c.panel === "objects" ? null : "objects")}>
-      <span className="mc-object-name">{selected?.name ?? tr("对象","Objects")}</span></Action>
     {selected && <>
-      <ObjectTools canvas={c} object={selected} />
-      {!!canRefer && <Action label={tr("引用到对话","Add to chat")} onClick={() => reference(targets)}>{tr("引用","Cite")}</Action>}
-      {!job && selected.source && <Action icon={IconEditOutlineRegular} label={tr("编辑特征","Edit feature")} onClick={() => commands("features", selected.source.id)} />}
-      {!!canRefer && targets.length <= 2 && <Action label={tr("测量","Measure")} onClick={() => measure(targets)}>{tr("测量","Measure")}</Action>}
-      <Action icon={IconCloseOutlineRegular} label={tr("清除选择","Clear selection")} onClick={() => c.update({ selection: [] })} />
+      <Action icon={IconLayersOutlineRegular} label={title} pressed={c.panel === "objects"} onClick={() => c.open(c.panel === "objects" ? null : "objects")}>
+        <span className="mc-object-name">{title}</span>
+      </Action>
+      {pair && project.design.parts?.length > 1 && <Action label={tr("装配检查","Fit check")} onClick={() => c.open("fit")}>{tr("配合","Fit")}</Action>}
+      {c.related.size > 0 && !pair && <Action icon={IconSlidersTwoOutlineRegular} label={tr("调整尺寸","Adjust dimensions")}
+        pressed={c.panel === "parameters"} onClick={() => c.open(c.panel === "parameters" ? null : "parameters")}>{tr("调整","Adjust")}</Action>}
+      {!part && c.measured && <Action label={tr("包围盒尺寸","Bounding dimensions")} pressed={c.panel === "measure"}
+        onClick={() => c.open(c.panel === "measure" ? null : "measure")}>{tr("测量","Measure")}</Action>}
+      {canRefer && targets.length <= 2 && <Action label={tr("测量","Measure")} onClick={() => measure(targets)}>{tr("测量","Measure")}</Action>}
+      {canRefer && <Action label={tr("引用到对话","Add to chat")} onClick={() => reference(targets)}>{tr("引用","Cite")}</Action>}
     </>}
     {hidden && <Action icon={IconRefreshOutlineRegular} label={tr("恢复显示","Restore visibility")} onClick={c.restore} />}
-    {!!c.fields.length && <Action icon={IconSlidersTwoOutlineRegular} label={tr("驱动参数","Parameters")} pressed={c.panel === "parameters"}
-      onClick={() => c.open(c.panel === "parameters" ? null : "parameters")}>{!selected && tr("参数","Parameters")}</Action>}
-    {project.design.parts?.length > 1 && <Action label={tr("装配检查","Fit check")} pressed={c.panel === "fit"}
-      onClick={() => c.open(c.panel === "fit" ? job ? "review" : null : "fit")}>{tr("配合","Fit")}</Action>}
-    {!job && <>
-      <Action icon={IconPlusOutlineRegular} label={tr("添加命令","Add command")} onClick={() => commands("catalog")} />
-      <Action icon={IconChevronLeftOutlineRegular} label={tr("撤销","Undo")} disabled={c.locked || !project.canUndo} onClick={() => c.travel("undo")} />
-      <Action icon={IconChevronRightOutlineRegular} label={tr("重做","Redo")} disabled={c.locked || !project.canRedo} onClick={() => c.travel("redo")} />
-    </>}
-    {(c.loading || c.loadingScene) && <StateDot state="ongoing" />}
+    <ToolMenu label={tr("选择与操作","Selection and actions")} active={c.pickMode !== "auto"} actions={[
+      selected && { id: "isolate", label: view.isolate === selected.id ? tr("退出隔离","End isolation") : tr("隔离","Isolate"), disabled: c.locked, run: () => c.isolate(selected) },
+      selected && { id: "hide", label: tr("隐藏","Hide"), disabled: c.locked, run: () => c.hide(selected) },
+      selected?.source && { id: "edit", label: tr("编辑特征","Edit feature"), run: () => commands("features", selected.source.id) },
+      { id: "catalog", label: tr("CAD 命令","CAD commands"), run: () => commands("catalog") },
+      ...modes.map(([id,label]) => ({ id, label, selected: c.pickMode === id, run: () => c.setPickMode(id) })),
+    ]} />
+    {selected && <Action icon={IconCloseOutlineRegular} label={tr("清除选择","Clear selection")} onClick={() => { c.open(null); c.update({ selection: [] }); }} />}
   </div>;
 }
 
@@ -114,12 +133,12 @@ function Parameter({ field, canvas: c }) {
 }
 
 function Review({ canvas: c }) {
-  const { tr, model, options, job, before, current } = c;
+  const { tr, options, job, before, current } = c;
   const result = current?.result;
-  const modified = result ? model.parameters.filter(p => !Number.isFinite(p.definition) && p.value !== result.values[p.id]) : [];
+  const modified = c.modified;
   return <>
     <strong>{job.title}</strong>
-    {options.map(option => {
+    {options.filter(option => options.length > 1 || JSON.stringify(job.draft) !== JSON.stringify(option.values)).map(option => {
       const active = JSON.stringify(job.draft) === JSON.stringify(option.values);
       const original = job.options.find(o => JSON.stringify(o.values) === JSON.stringify(option.values));
       const summary = Object.entries(option.values).map(([id,value]) => {
@@ -134,15 +153,18 @@ function Review({ canvas: c }) {
     <SegmentedControl id="mc-proposal-version" label={tr("提案对比","Compare proposal")}
       options={[{ value: "base", label: tr("修改前","Before") }, { value: "draft", label: tr("提案","Proposed") }]}
       value={before ? "base" : "draft"} onChange={value => c.setBefore(value === "base")} />
-    {c.fields.filter(f => f.pending).map(f => <Parameter key={f.id} field={f} canvas={c} />)}
+    <Group title={tr("修改参数","Edit parameters")} initial={options.length < 2}>
+      {c.fields.filter(f => f.pending).map(f => <Parameter key={f.id} field={f} canvas={c} />)}
+    </Group>
     <Button size="sm" variant="ghost" onClick={() => c.open("parameters")}>{tr("全部参数","All parameters")}</Button>
     {c.loading && <StateDot state="ongoing" />}
     {c.error && <div role="alert">{c.error}</div>}
     {result && <>
-      <strong>{tr("联动结果","Impact")}</strong>
+      <Group title={tr("联动结果","Impact") + " · " + modified.length}>
       <div className="mc-canvas-pair">{tr("体积","Volume")}<span>{volume(c.project.design.metrics.volume)} → {volume(result.metrics.volume)}</span></div>
       {modified.map(p => <div key={p.id} className="mc-canvas-pair"><span>{p.id}</span>
         <span>{p.value} → {result.values[p.id]}</span></div>)}
+      </Group>
       {result.parts?.length > 1 && <Button variant="outline" size="sm" onClick={() => c.open("fit")}>{tr("装配检查","Fit check")}</Button>}
     </>}
   </>;
@@ -161,16 +183,20 @@ function Fit({ canvas: c }) {
 }
 
 export function CanvasPanel({ canvas: c, commands }) {
-  const { tr, panel, job, project } = c;
+  const { tr, panel, job } = c;
   const [search, setSearch] = useState("");
   const title = { parameters: tr("驱动参数","Parameters"), objects: tr("对象","Objects"),
-    review: tr("设计提案","Proposal"), fit: tr("装配检查","Fit check") }[panel];
+    measure: tr("包围盒尺寸","Bounding dimensions"), review: tr("设计提案","Proposal"), fit: tr("装配检查","Fit check") }[panel];
   if (!panel || panel === "review" && !job) return null;
   const fields = c.fields.filter(f => (f.label + " " + f.id).toLowerCase().includes(search.trim().toLowerCase()));
+  const related = fields.filter(f => !c.selected || c.related.has(f.id));
+  const primary = related.filter(f => f.published || f.pending || f.locked || f.id === c.focus);
+  const visible = search.trim() ? fields : primary.length ? primary : related.slice(0, 4);
+  const extra = fields.filter(f => !visible.includes(f));
   return <section className="mc-panel mc-parameter-panel mc-canvas-panel" aria-label={title}>
     <header className="mc-view-header">
       {job && panel !== "review" && <Action icon={IconChevronLeftOutlineRegular} label={tr("返回提案","Back to proposal")} onClick={() => c.open("review")} />}
-      <strong>{title}</strong><span className="mc-parameter-version">v{project.head}</span>
+      <strong>{panel === "parameters" && c.selected ? c.selected.name : title}</strong><span className="mc-parameter-version" />
       <Action icon={IconCloseOutlineRegular} label={tr("关闭","Close")} onClick={() => c.open(null)} />
     </header>
     {panel === "parameters" && <div className="mc-canvas-line">
@@ -180,8 +206,19 @@ export function CanvasPanel({ canvas: c, commands }) {
     <div className="mc-panel-scroll mc-canvas-list" key={panel}>
       {panel === "review" && <Review canvas={c} />}
       {panel === "fit" && <Fit canvas={c} />}
+      {panel === "measure" && c.measured?.size.map((length,i) => <div key={i} className="mc-canvas-pair">
+        <span>{"XYZ"[i]}</span><span>{fmt(length)} mm</span>
+      </div>)}
       {panel === "parameters" && <>
-        {fields.map(field => <Parameter key={field.id} field={field} canvas={c} />)}
+        {visible.map(field => <Parameter key={field.id} field={field} canvas={c} />)}
+        {!job && c.current?.result && <div className="mc-canvas-pair">
+          <span>{tr("联动结果","Impact")} · {c.modified.length}</span>
+          <span>{volume(c.project.design.metrics.volume)} → {volume(c.current.result.metrics.volume)}</span>
+        </div>}
+        {c.error && <div role="alert">{c.error}</div>}
+        {!!extra.length && <Group title={tr("其他参数","Other parameters") + " · " + extra.length}>
+          {extra.map(field => <Parameter key={field.id} field={field} canvas={c} />)}
+        </Group>}
         {!job && <Button variant="outline" size="sm" onClick={() => commands("parameters")}>{tr("参数与表达式","Parameters and expressions")}</Button>}
       </>}
       {panel === "objects" && <>
@@ -194,14 +231,12 @@ export function CanvasPanel({ canvas: c, commands }) {
         </div>)}
         <Button size="sm" variant="ghost" onClick={c.restore}>{tr("恢复显示","Restore visibility")}</Button>
         {!job && <Button size="sm" variant="outline" icon={<IconBranchOutlineRegular size={14} />}
-          onClick={() => commands("features")}>{tr("特征历史","Feature history")} · {c.model.features.length}</Button>}
+          onClick={() => commands("features")}>{tr("模型结构","Model structure")} · {c.model.features.length}</Button>}
       </>}
     </div>
     {panel === "review" && <footer className="mc-canvas-line">
       <span>{Object.keys(job.draft).length} {tr("项变更","changes")}</span>
-      <Button variant="ghost" size="sm" disabled={c.locked} onClick={c.dismiss}>{tr("放弃","Discard")}</Button>
-      <Button variant="primary" size="sm" icon={<IconCheckOutlineRegular size={15} />}
-        disabled={c.locked || c.before || !c.preview} onClick={c.apply}>{tr("应用","Apply")}</Button>
+      <ProposalActions canvas={c} />
     </footer>}
   </section>;
 }
