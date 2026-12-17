@@ -71,13 +71,13 @@ For a Desktop npm installation, uninstall through **Plugins** and reinstall by p
 
 > Make an 80 × 50 × 6 mm base plate with a 5 mm through hole at each corner. Each hole center is 8 mm from both adjacent edges.
 
-For manual modeling, open **CAD commands** in the toolbar, add `width = 80` under **Parameters**, then choose **Commands → Sketch → Rectangle**. Bind the width to that parameter, set height to 50 and click **Apply**. Choose **Part → Extrude**, select the rectangle and enter a height of 6. Open **Features** to edit a feature, inspect its dependencies or switch outputs. Lengths use millimeters and angles use degrees. Separate coordinates with commas, points with semicolons and grid rows with `|`.
+For manual modeling, open **CAD commands** in the toolbar, add `width = 80` under **Params**, then choose **Tools → Sketch → Rectangle**. Bind the width to that parameter, set height to 50 and click **Apply**. Choose **Part → Extrude**, select the rectangle and enter a height of 6. Open **Tree** to edit a feature, inspect its dependencies or switch outputs. Lengths use millimeters and angles use degrees. Separate coordinates with commas, points with semicolons and grid rows with `|`.
 
 Enable canvas selection, pick edges or faces and choose **Use selection** in the corresponding field. Save selection commands such as **Parallel** as features to reuse them later. Queries and file generation leave revision history unchanged. Place import files under `resources/` in the design folder. Generated files go to `exports/`.
 
 Activate, hide or isolate objects in the design tree. Hold Ctrl to select multiple edges or faces. Select edges and open **Fillet** to fill in the body and edges. In **Translate** or **Rotate**, drag an axis handle and hold Shift for 1 mm or 15° increments. Live previews are temporary. Click **Apply** to save a revision.
 
-Select a feature in the timeline and click **Roll back** to insert features after that point. Click **Resume** to rebuild the remaining features. Saving a change after undo creates a branch. The previous branch stays in the version library. The active object supplies command inputs. **Set output** determines which geometry is saved and opened in external CAD applications.
+Select a feature under **Steps** in the right panel and click **Roll back here** to insert features after that point. Click **Resume steps** to rebuild the remaining features. Saving a change after undo creates a branch. The previous branch stays in the version library. The active object supplies command inputs. **Set output** determines which geometry is saved and opened in external CAD applications.
 
 Use the design library at the top left to switch folders and conversations. Select a part to find its parameters and features. Switch to **Faces & edges** to measure geometry or cite it in the current conversation. In direct editing, releasing a label after dragging or confirming a new input saves a revision.
 
