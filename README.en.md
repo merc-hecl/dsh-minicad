@@ -19,6 +19,7 @@ Create geometry, edit features and export files directly in the workbench. Give 
 - **Collaborative edits** — Select a part, drag parameter labels or enter values on the canvas. You and the agent share parameter definitions, dimensional constraints and design revisions.
 - **Multi-object design** — Organize solids, surfaces, curves, sketches and datums into components. Share the active object, selection and editing position with the agent. Snap to geometry, move, rotate and edit dimensions on the canvas.
 - **Parametric design** — Rebuild dependent features, inspect the impact of edits and repair geometry references. Undo and redo edits, roll back to insert features, suppress or reorder features and switch outputs.
+- **Engineering workspaces** — Fork a revision, trace dependencies, evaluate parameter batches, track engineering requirements and compare or adopt results.
 - **Inspect and measure** — Solid, wireframe and transparent display, part visibility, sections and exploded views. Measure faces, edges and distances, reference selected geometry in requests, and check part clearance or interference.
 - **Review revisions and processes** — Branch, switch and restore in the version tree, review modeling steps and geometry differences, and export design replays as WebM or GIF.
 - **Manage designs and conversations** — Share a design across conversations and read their history; save an independent copy or generate model variants.
@@ -79,6 +80,12 @@ Activate, hide or isolate objects in the design tree. Hold Ctrl to select multip
 
 Select a feature under **Steps** in the right panel and click **Roll back here** to insert features after that point. Click **Resume steps** to rebuild the remaining features. Saving a change after undo creates a branch. The previous branch stays in the version library. The active object supplies command inputs. **Set output** determines which geometry is saved and opened in external CAD applications.
 
+Select a revision in Version history and choose **Fork workspace**. Each workspace has a model file and revision history. Switch workspaces from the model menu or select another workspace’s current revision in the comparison target menu. **Adopt revision** adds a revision to the source model if it is still at the fork point. Archiving retains files and history. Select an archived workspace to reopen it.
+
+In **Params**, select a parameter and expand **Parameter properties** to set units, ranges and integer constraints or inspect dependencies. For an independent parameter on a solid, enter values separated by spaces or commas. **Evaluate batch** reports volume and the number of requirements met for each value. Each case starts from the same revision and leaves history unchanged.
+
+In **Requirements**, choose the model output or a solid feature. Set upper or lower limits for overall dimensions, volume, area, hole count or solid count. Each edit updates and records the measurement. You can save designs with failed or unresolved requirements. Parameter constraints and explicit commit checks remain mandatory.
+
 Use the design library at the top left to switch folders and conversations. Select a part to find its parameters and features. Switch to **Faces & edges** to measure geometry or cite it in the current conversation. In direct editing, releasing a label after dragging or confirming a new input saves a revision.
 
 Enter a value in **Adjust dimensions** or drag a dimension label on the canvas. Releasing the label saves the change. For a trial, ask the agent to preview the edit and check dimensions without saving.
@@ -130,7 +137,7 @@ Leave it empty for automatic detection. When using a Web configuration patch, pr
 - This update changes the feature format. Previous feature histories are not migrated. To reuse geometry, import SMP or STEP into a new design. Mesh outputs use `.mesh.stl`. Material comparisons require two solid revisions.
 - Do not let multiple DSH processes write to the same MiniCAD data directory.
 
-Assembly constraints and CAM are outside the current scope. Valid geometry and dimensional checks do not establish structural strength or manufacturability. Design code runs with your user permissions. Only run code from trusted sources.
+Assembly constraints and CAM are outside the current scope. Valid geometry and dimensional checks do not establish structural strength or manufacturability. Design code and workspace scripts run with your user permissions. Only run code from trusted sources. Each saved edit in a script commits separately. Later errors preserve earlier revisions.
 
 If the entry is missing, check the plugin profile and enabled state, then restart. If the model is invisible, check graphics acceleration/WebGL and whether a model was successfully saved.
 
