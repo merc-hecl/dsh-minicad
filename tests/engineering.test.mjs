@@ -1,0 +1,203 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, rm, readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import * as cad from "@classcad/smlibwasm";
+import { Store } from "../src/kernel/store.js";
+import { createWorker } from "../src/host/worker.js";
+import { createWorkspace } from "dsh-minicad/workspace";
+
+const set = (id, value) => ({ op: "set_parameter", id, value });
+const feature = (id, command, inputs) => ({ op: "upsert", id, name: id, command, inputs });
+const block = feature("block", "part.box", { length: { parameter: "length" }, width: 15, height: 10 });
+const measurement = { kind: "size", axis: "x" };
+const initial = [
+  { ...set("width", 10), unit: "mm", constraints: { exclusiveMin: 0 } },
+  set("length", { expression: "width * 2" }), block,
+  { op: "requirement", id: "limit", source: "drawing", target: "block", check: { measurement, max: 25 } },
+];
+async function fixture(t) {
+  const dir = await mkdtemp(join(tmpdir(), "minicad-engineering-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const project = await new Store(dir).dispatch("create");
+  const call = (method, args) => new Store(dir).dispatch(method, { projectId: project.id, preserveSelection: true, ...args });
+  const base = createWorkspace(call, { modelFile: "model.smp", expectedRevision: 0 });
+  return { call, base, dir, project };
+}
+
+test("engineering graph and requirements retain identity, values and failures through rebuilds", async t => {
+  const { base, call } = await fixture(t);
+  const first = await base.edit(initial, "板");
+  const graph = await first.graph("parameter:width");
+  assert.ok(graph.downstream.includes("requirement:limit"));
+  assert.ok(graph.downstream.includes("feature:block"));
+  const a = (await first.document()).featureModel;
+  assert.equal(a.requirements[0].status, "passed");
+  const second = await first.edit([set("width", 16), { op: "properties", object: "feature:block", properties: { material: "Al" } }], "加宽");
+  const b = (await second.document()).featureModel;
+  assert.equal(b.requirements[0].status, "failed");
+  assert.equal(b.requirements[0].evidence.result.value, 32);
+  assert.equal(b.parameters[0].unit, "mm");
+  assert.equal(b.parameters[0].uid, a.parameters[0].uid);
+  assert.equal(b.objects[0].id, a.objects[0].id);
+  assert.equal((await second.graph(a.features[0].uid)).nodes.find(n => n.key === "feature:block").properties.material, "Al");
+  const third = await second.edit([{ op: "remove_feature", id: "block" }, block], "重建对象");
+  assert.equal((await third.document()).featureModel.requirements[0].status, "unresolved");
+  assert.equal((await first.document()).featureModel.requirements[0].status, "passed");
+  assert.equal((await call("get")).head, 3);
+});
+
+test("trial workspaces, historical forks, isolated edits, adoption conflicts, archive and STEP", async t => {
+  const { base, call } = await fixture(t);
+  const original = await base.edit(initial, "原版");
+  const trial = await original.trial([set("width", 12)]);
+  const fork = await original.fork({ name: "A", runId: trial.runId });
+  assert.equal((await fork.document()).featureModel.values.width, 12);
+  const b = await original.fork({ name: "B" });
+  const modified = await fork.edit([set("width", 17)], "增大");
+  const c = await modified.edit([set("width", 18)], "调整");
+  assert.equal((await call("get")).head, 1);
+  assert.equal((await b.document()).featureModel.values.width, 10);
+  assert.equal((await original.compare(c)).targetRevision, 3);
+  const adopted = await c.adopt("采用 A");
+  assert.equal(adopted.revision, 2);
+  await assert.rejects(b.adopt("采用 B"), { code: "REVISION_CONFLICT" });
+  const historical = await adopted.fork({ revision: 1 });
+  assert.equal((await historical.document()).featureModel.values.width, 10);
+  await historical.archive();
+  assert.ok((await call("get")).models.find(m => m.modelFile === historical.modelFile).workspace.archived);
+  const exported = await call("export", { modelFile: adopted.modelFile, revision: 2, format: "step" });
+  const shape = cad.fromStep(await readFile(exported.path, "utf8"));
+  assert.ok(shape.isValid());
+  assert.ok(Math.abs(shape.volume - 5400) < 1e-5);
+  shape.dispose();
+});
+
+test("batch evaluation and worker programs isolate failures and preserve the source", async t => {
+  const { base, call, project, dir } = await fixture(t);
+  const first = await base.edit(initial, "原版");
+  const options = { requests: [{ command: "measure.volume", inputs: { body: "@block" } }], measurements: [measurement] };
+  const batch = await first.evaluate([8, -1, 16, 8].map(width => ({ parameters: { width } })), options);
+  assert.ok(Math.abs(batch.items[0].results[0].value - 2400) < 1e-6);
+  assert.equal(batch.items[1].error.code, "INVALID_PARAMETER_VALUE");
+  assert.equal(batch.items[2].measurements[0].value, 32);
+  assert.equal(batch.items[2].requirements[0].status, "failed");
+  assert.ok(batch.items[3].featureChanges.reusedFeatureIds.includes("block"));
+  const worker = createWorker({ dataDir: dir });
+  t.after(() => worker.dispose());
+  const run = await worker.call("program", { projectId: project.id, modelFile: "model.smp", expectedRevision: 1,
+    source: `const fork = await workspace.fork({ name: "script" });
+      const branch = await fork.edit([{ op: "set_parameter", id: "width", value: 14 }], "编辑");
+      const batch = await branch.evaluate([{ parameters: { width: 20 } }]);
+      return { file: branch.modelFile, volume: batch.items[0].metrics.volume };` });
+  assert.ok(Math.abs(run.result.volume - 6000) < 1e-6);
+  assert.equal((await call("get", { modelFile: run.result.file })).head, 2);
+  assert.equal((await call("get")).head, 1);
+});
+
+test("derived faces survive dimensional changes and failed references identify dependents", async t => {
+  const { base, call } = await fixture(t);
+  const cut = feature("cut", "part.cut", { body: "@block", tool: "@drill" });
+  const first = await base.edit([...initial, feature("drill", "part.cylinder", { radius: 2, height: 30 }), cut,
+    feature("color", "select.colored", { body: "@cut", faces: { ref: "cut", kind: "faces", derivedFrom: "@drill" }, color: "red" })], "钻孔");
+  const second = await first.edit([set("width", 15)], "加宽");
+  const model = (await second.document()).featureModel;
+  const trace = model.features.at(-1).evolution[0];
+  assert.equal(trace.indices.length, 1);
+  assert.ok(trace.indices[0] >= 0);
+  assert.ok((await second.graph("feature:drill")).downstream.includes("feature:color"));
+  await assert.rejects(second.edit([feature("drill", "part.cylinder", { radius: -1, height: 30 })], "失败"),
+    error => error.details.featureId === "drill" && error.details.downstream.includes("feature:color"));
+  assert.equal((await call("get")).head, 2);
+});
+
+test("component identity and property names follow members across reorder", async t => {
+  const { base, call } = await fixture(t);
+  const group = bodies => feature("pair", "part.compound", { bodies });
+  const first = await base.edit([...initial, feature("other", "part.translate", { body: "@block", by: [40, 0, 0] }),
+    group(["@block", "@other"])], "组合");
+  const original = (await call("get")).design.parts;
+  assert.deepEqual(original.map(part => part.name), ["block", "other"]);
+  const uid = original[0].id;
+  await first.edit([{ op: "properties", object: uid, properties: { name: "左侧" } }, group(["@other", "@block"])], "换序");
+  const result = await call("get");
+  assert.equal(result.design.parts[1].id, uid);
+  assert.equal(result.design.parts[1].name, "左侧");
+});
+
+test("a saved topology reference follows both halves of a divided top face", async t => {
+  const { base, call } = await fixture(t);
+  const first = await base.edit([...initial, set("slotWidth", 8),
+    feature("tool", "part.box", { length: 3, width: { parameter: "slotWidth" }, height: 6 }),
+    feature("slot", "part.translate", { body: "@tool", by: [0, 0, 5] }),
+    feature("cut", "part.cut", { body: "@block", tool: "@slot" }),
+    feature("color", "select.colored", { body: "@cut", faces: { ref: "cut", kind: "faces",
+      derivedFrom: { ref: "block", kind: "faces", selector: { position: "top" } } }, color: "red" }),
+  ], "开槽");
+  const changed = await call("execute", { expectedRevision: first.revision, operations: [set("slotWidth", 20)] });
+  const trace = changed.diagnostics.featureChanges.topology.find(item => item.after?.mode === "derivedFrom");
+  assert.equal(trace.before.indices.length, 1);
+  assert.equal(trace.after.indices.length, 2);
+  assert.equal(new Set(trace.after.indices).size, 2);
+  const graph = await call("graph", { root: "topology:" + trace.uid });
+  assert.ok(graph.downstream.includes("feature:color"));
+  assert.ok(graph.upstream.includes("feature:block"));
+});
+
+test("a fork rebases the panel recipe and native limits remain independent of widget types", async t => {
+  const { base, call } = await fixture(t);
+  const first = await base.edit([...initial, set("offset", 2)], "基准");
+  const second = await first.edit([set("width", 12)], "修改");
+  const title = { zh: "偏移", en: "Offset" };
+  await call("publish_panel", { modelFile: "model.smp", expectedRevision: 2, panel: { title,
+    fields: [{ key: "o", label: title, type: "integer", min: 1, max: 8, value: 2 }],
+    featureOperations: [set("offset", { parameter: "o" })], checks: [{ measurement, expected: 24 }] } });
+  const branch = await second.fork({ name: "panel" });
+  const project = await call("get", { modelFile: branch.modelFile });
+  const applied = await call("apply_panel", { modelFile: branch.modelFile, expectedRevision: 1,
+    panelId: project.parameterPanel.id, values: { o: 5 } });
+  assert.equal(applied.design.featureModel.values.offset, 5);
+  const result = await call("execute", { modelFile: branch.modelFile, expectedRevision: 2, operations: [set("offset", -0.5)] });
+  assert.equal(result.design.featureModel.values.offset, -0.5);
+  assert.equal((await second.document()).featureModel.values.offset, 2);
+});
+
+test("instance references keep the selected member when locations reorder", async t => {
+  const { base } = await fixture(t);
+  const points = [[-25,0,0], [25,0,0]];
+  const copies = points => feature("copies", "part.locations", { body: "@block", points });
+  const first = await base.edit([...initial, copies(points), feature("result", "part.translate", { body: { ref: "copies", item: 0 }, by: [1,0,0] })], "阵列");
+  const next = await first.edit([copies(points.toReversed())], "重排");
+  const request = [{ command: "measure.bbox", inputs: { body: "@result" } }];
+  const result = await next.query(request);
+  assert.equal(result.results[0].value.min[0], -34);
+  await assert.rejects(next.edit([copies([points[1]])], "移除引用对象"), { code: "INSTANCE_MISSING" });
+});
+
+test("programmable edits keep a pinned direct solid across fork, trial, adoption, restore and export", async t => {
+  const { base, call } = await fixture(t);
+  const plate = await base.editDirect([{ op: "box", name: "底板", size: [60, 40, 6] }], "底板");
+  const bored = await plate.edit([set("radius", 3),
+    feature("tool", "part.cylinder", { radius: { parameter: "radius" }, height: 12 }),
+    feature("bore", "part.cut", { body: "@base", tool: "@tool" })], "钻孔");
+  const branch = await bored.fork({ name: "孔径" });
+  assert.equal((await branch.commands({ command: "part.cut" }))[0].id, "part.cut");
+  assert.equal((await branch.context("tool")).downstream[0], "bore");
+  const trial = await branch.trial([set("radius", 5)]);
+  const check = { measurement: { kind: "count", entityKind: "holes" }, expected: 1 };
+  assert.equal((await branch.check([check], trial.runId)).passed, true);
+  assert.equal((await branch.geometry("holes", {}, trial.runId)).items[0].hole.diameter, 10);
+  assert.ok(Math.abs((await branch.measure([measurement], trial.runId)).items[0].value - 60) < 1e-6);
+  const edited = await branch.commit(trial.runId, "扩孔", [check]);
+  const adopted = await edited.adopt("采用扩孔");
+  const next = await adopted.edit([set("radius", 4)], "孔径 8");
+  const file = await next.export("step");
+  const shape = cad.fromStep(await readFile(file.path, "utf8"));
+  assert.ok(Math.abs(shape.volume - (2400 - Math.PI * 16) * 6) < 1e-5);
+  shape.dispose();
+  const restored = await next.restore(2);
+  assert.equal((await restored.document()).featureModel.values.radius, 3);
+  const api = await call("api", { topic: "workspace", symbol: "Workspace.evaluate" });
+  assert.match(api.declarations, /evaluate\(cases:/);
+});

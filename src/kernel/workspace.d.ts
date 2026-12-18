@@ -1,0 +1,32 @@
+export type Operation = { op: string; [field: string]: unknown };
+export type Request = { command: string; inputs: Record<string, unknown> };
+export type Measurement = { kind: string; [field: string]: unknown };
+export type Check = { measurement: Measurement; expected?: number; tolerance?: number; min?: number; max?: number };
+export type Case = { id?: string; parameters?: Record<string, number>; operations?: Operation[] };
+export interface Workspace {
+    readonly modelFile: string;
+    readonly revision: number;
+    document(): Promise<object>;
+    graph(root?: string): Promise<object>;
+    commands(filter?: { command?: string; group?: string; search?: string }): Promise<object[]>;
+    context(featureId?: string): Promise<object>;
+    geometry(kind: string, selector?: object, runId?: string): Promise<{ items: object[] }>;
+    fit(pairs: { from: string; to: string }[], tolerance?: number, runId?: string): Promise<{ items: object[] }>;
+    query(requests: Request[], runId?: string): Promise<{ results: object[] }>;
+    measure(measurements: Measurement[], runId?: string): Promise<{ items: object[] }>;
+    check(checks: Check[], runId?: string): Promise<{ passed: boolean; results: object[] }>;
+    evaluate(cases: Case[], options?: { requests?: Request[]; measurements?: Measurement[]; checks?: Check[] }): Promise<{ items: object[] }>;
+    fork(options?: { name?: string; revision?: number; runId?: string }): Promise<Workspace>;
+    edit(operations: Operation[], summary: string, checks?: Check[]): Promise<Workspace>;
+    editDirect(operations: Operation[], summary: string, checks?: Check[]): Promise<Workspace>;
+    editBuilding(operations: Operation[], summary: string, checks?: Check[]): Promise<Workspace>;
+    editRelationships(operations: Operation[], summary: string, checks?: Check[]): Promise<Workspace>;
+    trial(operations: Operation[], checks?: Check[]): Promise<{ runId: string; metrics: object }>;
+    commit(runId: string, summary: string, checks?: Check[]): Promise<Workspace>;
+    restore(revision: number): Promise<Workspace>;
+    export(format: "step" | "stl" | "smp" | "smb" | "zip", part?: string): Promise<{ name: string; path: string; mediaType: string }>;
+    compare(other: Workspace): Promise<object>;
+    adopt(summary: string): Promise<Workspace>;
+    archive(): Promise<void>;
+}
+export declare function createWorkspace(call: (method: string, args: object) => Promise<unknown>, target: { modelFile: string; expectedRevision: number }): Workspace;

@@ -492,6 +492,11 @@ export function describeShape(shape, allowOpen = false) {
     return { metrics: { sizeX, sizeY, sizeZ, volume: 0, solidCount: 0, faceCount: preview.faceColors.length, valid: true },
       preview, previewVersion: PREVIEW_VERSION, kernel: kernelName };
   }
+  return { metrics: solidMetrics(shape), parts: partInfo(shape), entities: entityInfo(shape),
+    preview: previewShape(shape), previewVersion: PREVIEW_VERSION, kernel: kernelName };
+}
+
+export function solidMetrics(shape) {
   requireSolidShape(shape);
   const box = shape.bbox(),
     size = vector(box.size);
@@ -504,14 +509,7 @@ export function describeShape(shape, allowOpen = false) {
     faceCount: shape.faces().length,
     valid: true,
   };
-  return {
-    metrics,
-    parts: partInfo(shape),
-    entities: entityInfo(shape),
-    preview: previewShape(shape),
-    previewVersion: PREVIEW_VERSION,
-    kernel: kernelName,
-  };
+  return metrics;
 }
 
 function materialDiff(base, target, describe, includeUnchanged = false) {

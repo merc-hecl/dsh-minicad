@@ -4,14 +4,14 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const apiTopics = ["parts", "shapes", "curves", "sketches", "operations", "surfaces",
-  "sheetmetal", "geometry", "exporters", "align", "locations", "profiles", "face_edit", "deformations", "minicad"];
+  "sheetmetal", "geometry", "exporters", "align", "locations", "profiles", "face_edit", "deformations", "minicad", "workspace"];
 
 export function readApi({ topic, symbol, offset = 0, limit = 6000 }) {
   if (!apiTopics.includes(topic)) throw localizedError("不支持的 API 分类", "unsupported API topic");
   if (!Number.isInteger(offset) || offset < 0 || !Number.isInteger(limit) || limit < 1 || limit > 12000)
     throw localizedError("API 分页范围无效", "invalid API page range");
   const root = fileURLToPath(new URL("./dist/", import.meta.resolve("@classcad/smlibwasm/package.json")));
-  const text = fs.readFileSync(topic === "minicad" ? new URL("./minicad.d.ts", import.meta.url) : join(root, `${topic}.d.ts`), "utf8");
+  const text = fs.readFileSync(["minicad", "workspace"].includes(topic) ? new URL("./" + topic + ".d.ts", import.meta.url) : join(root, `${topic}.d.ts`), "utf8");
   const declarations = [...text.matchAll(/^export (?:declare )?(?:abstract )?(?:class|interface|function|type|const|enum) (\w+)/gm)];
   let start = 0, end = text.length, header = "";
   if (symbol) {

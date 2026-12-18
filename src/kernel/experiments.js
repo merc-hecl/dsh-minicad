@@ -1,0 +1,55 @@
+import { Script } from "node:vm";
+import * as cad from "@classcad/smlibwasm";
+import { createWorkspace } from "../shared/workspace.js";
+import { batchSchema } from "../shared/features.js";
+import { validate } from "../shared/cad-schema.js";
+import { editFeatures, queryObjects } from "./features.js";
+import { diagnostic } from "./engineering.js";
+import { checkShape, measureShape, solidMetrics, values } from "./model.js";
+import { jsonBytes } from "./files.js";
+
+export function evaluateBatch(context, args) {
+  const { modelFile, expectedRevision, cases, requests, checks, measurements } = args;
+  const input = Object.fromEntries(Object.entries(args).filter(([key, value]) => value !== undefined && Object.hasOwn(batchSchema.properties, key)));
+  validate(input, batchSchema, "batch");
+  const cache = new Map();
+  return cad.scope(() => {
+    const items = cases.map(({ id, parameters, operations }, index) => {
+      try {
+        const edits = Object.entries(parameters ?? {}).map(([id, value]) => ({ op: "set_parameter", id, value }));
+        edits.push(...operations ?? []);
+        const { shape, objects, featureModel, featureChanges } = editFeatures({
+          ...context, cache, operations: edits, requests, resourceRead: () => {},
+        });
+        const scope = "experiment:" + index;
+        return { index, id, metrics: solidMetrics(shape), featureChanges, requirements: featureModel.requirements,
+          results: requests && queryObjects(requests, objects, featureModel),
+          measurements: measurements && measureShape(shape, values(measurements, featureModel.values), scope, expectedRevision),
+          validation: checks && checkShape(shape, values(checks, featureModel.values), scope, expectedRevision) };
+      } catch (error) {
+        return { index, id, error: diagnostic(error) };
+      }
+    });
+    return { modelFile, revision: expectedRevision, items };
+  });
+}
+
+export async function runProgram(store, projectId, args) {
+  const { source, parameters, modelFile, expectedRevision } = args;
+  let queue = Promise.resolve();
+  const call = (method, input) => {
+    const request = structuredClone(input);
+    const result = queue.then(() => store.dispatch(method, { ...request, projectId, preserveSelection: true }));
+    queue = result.then(() => {}, () => {});
+    return result;
+  };
+  const workspace = createWorkspace(call, args);
+  const program = new Script("(async (workspace, parameters) => {\n" + source + "\n})",
+    { filename: "minicad-program.js", lineOffset: -1 }).runInThisContext();
+  try {
+    const result = await program(workspace, parameters);
+    return { modelFile, revision: expectedRevision, result: JSON.parse(jsonBytes(result ?? null)) };
+  } finally {
+    await queue;
+  }
+}

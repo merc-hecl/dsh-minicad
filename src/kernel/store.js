@@ -1,3 +1,4 @@
+import { changeWorkspace } from "./workspaces.js";
 import { dimensionFields, requireDimensions } from "../shared/dimensions.js";
 import { designContext, updateView, rebuiltView } from "../shared/design.js";
 import { appendErrorDetail, localizedError } from "../shared/errors.js";
@@ -308,7 +309,8 @@ export class Store {
     const working = paths(directory, task.modelFile, state);
     result.workspaceDirectory = directory;
     result.selectedModelFile = storedTask.modelFile;
-    result.models = Object.entries(task.models).map(([modelFile, model]) => ({ modelFile, head: model.head }));
+    result.workspace = task.models[task.modelFile]?.workspace;
+    result.models = Object.entries(task.models).map(([modelFile, model]) => ({ modelFile, head: model.head, workspace: model.workspace }));
     result.modelVersion = working.map(path => hashFile(path) || "missing").join(":");
     result.workingTreeChanged = Boolean(saved && working.some((path, index) =>
       hashFile(path) !== hashFile(join(saved.folder, [geometryFile(saved.state), "state.json"][index]))));
@@ -352,7 +354,7 @@ export class Store {
     );
   }
   featureContext(key, modelFile, base, materials) {
-    return { base, materials, snapshot: revision => this.snapshot(key, revision, modelFile) };
+    return { base, materials, snapshot: (revision, source) => this.snapshot(key, revision, source ?? modelFile) };
   }
   prepareInputs(directory, modelFile, state) {
     return new Map(
@@ -374,7 +376,7 @@ export class Store {
       writeWorkingFiles = true,
       previewBytes,
       actor = "agent",
-      processRunId,
+      processRunId, workspace, source,
     } = {},
   ) {
     const [root, data, task] = this.locate(key),
@@ -396,13 +398,18 @@ export class Store {
       );
     if (state.featureModel) requireDimensions(dimensionFields(state.featureModel.parameters, state.featureModel.features), state.featureModel.values);
     model.view = rebuiltView(model.view && expected ? this.snapshot(key, expected, modelFile)?.state : null, state, model.view);
+    if (source && materials.has("panel.json")) {
+      const panel = JSON.parse(materials.get("panel.json"));
+      if (panel.featureOperations) materials.set("panel.json", jsonBytes({ ...panel, baseRevision: revision }));
+    }
+    if (workspace) model.workspace = workspace;
     model.head = revision;
     model.redo = [];
     model.viewVersion = id();
     model.updated = time;
     model.revisions.push({
       revision,
-      actor,
+      actor, source,
       ...(processRunId ? { processRunId } : {}),
       parent: expected || null,
       folder: portable(relative(directory, folder)),
@@ -797,7 +804,7 @@ export class Store {
           if (!path.startsWith("features/cache/")) archive[path] = fs.readFileSync(file);
         }
         if (state.featureModel?.baseRevision) {
-          const base = this.snapshot(key, state.featureModel.baseRevision, args.modelFile);
+          const base = this.snapshot(key, state.featureModel.baseRevision, state.featureModel.baseModelFile ?? args.modelFile);
           for (const name of ["model.smp", "state.json"])
             archive["features/base/" + name] = fs.readFileSync(join(base.folder, name));
         }
@@ -917,6 +924,14 @@ export class Store {
               relative(directory, modelPath(directory, args.modelFile)),
             ),
       row = this.row(root, { ...task, modelFile });
+    if (method === "workspace") return changeWorkspace(this, key, { ...args, modelFile });
+    if (method === "evaluate" || method === "program") {
+      this.expect(row.head, args);
+      const { evaluateBatch, runProgram } = await import("./experiments.js");
+      if (method === "program") return runProgram(this, key, { ...args, modelFile });
+      const base = this.snapshot(key, args.expectedRevision, modelFile);
+      return evaluateBatch({ ...this.featureContext(key, modelFile, base), directory }, args);
+    }
     if (method === "process_location") return { directory, modelFile };
     if (["process_state", "process_history", "checkpoint_file"].includes(method)) {
       const journal = new ProcessJournal(directory, modelFile);
@@ -989,7 +1004,7 @@ export class Store {
         }
       }
       const base = this.snapshot(key, args.baseRevision, modelFile);
-      const target = candidate ?? this.snapshot(key, args.targetRevision, modelFile);
+      const target = candidate ?? this.snapshot(key, args.targetRevision, args.targetModelFile ?? modelFile);
       if (!base || !target) throw localizedError("版本不存在", "Version not found");
       const api = await this.kernel(), shapes = [];
       try {
@@ -997,7 +1012,7 @@ export class Store {
           throw localizedError("材料对比需要两个实体版本", "Material comparison requires two solid revisions");
         shapes.push(await this.shape(base));
         shapes.push(await this.shape(target));
-        const revisions = { projectId: key, modelFile, baseRevision: base.state.revision,
+        const revisions = { projectId: key, modelFile, targetModelFile: args.targetModelFile, baseRevision: base.state.revision,
           targetRevision: candidate?.run.candidateRevision ?? target.state.revision };
         if (summary) Object.assign(revisions, candidate ? { runId: candidate.run.id,
           candidateBaseRevision: candidate.run.baseRevision, committed: false } : { committed: true });
