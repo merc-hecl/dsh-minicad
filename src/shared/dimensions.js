@@ -31,9 +31,10 @@ export function intersectLimits(field, rules) {
   if (rules.nonzero) field.nonzero = true;
 }
 
-export function dimensionFields(parameters, panel, features) {
-  const fields = new Map(panel.map(field => [field.id, { ...field }]));
-  for (const { id, constraints } of parameters) {
+export function dimensionFields(parameters, features) {
+  const fields = new Map();
+  for (const { id, constraints, unit } of parameters) {
+    if (unit) fields.set(id, { id, unit });
     if (!constraints) continue;
     const field = fields.get(id) ?? { id };
     intersectLimits(field, constraints);

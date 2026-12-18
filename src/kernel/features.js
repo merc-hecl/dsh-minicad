@@ -1,3 +1,4 @@
+import { applyProperties, designGraph, evaluateRequirements, lifecycle, outputIdentity, topologyChanges } from "./engineering.js";
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { extname, join } from "node:path";
@@ -25,27 +26,44 @@ function missing(kind, id) {
 
 function updateDefinitions(previous, operations) {
   const parameters = new Map(previous?.parameters.map(item => [item.id, item.definition]));
+  const metadata = new Map(previous?.parameters.map(({ id, uid, unit }) => [id, { uid, unit }]));
+  const properties = { ...previous?.properties };
+  const requirements = new Map(previous?.requirements?.map(rule => [rule.id, structuredClone(rule)]));
   const constraints = new Map(previous?.parameters.map(item => [item.id, item.constraints]));
-  const features = previous?.features.map(({ id, name, command, inputs, bindings, suppressed, asset, uid, component }) =>
-    ({ id, name, command, inputs, bindings, suppressed, asset, uid, component })) ?? [];
+  const features = previous?.features.map(({ id, name, command, inputs, bindings, suppressed, asset, uid, component, outputs, evolution }) =>
+    ({ id, name, command, inputs, bindings: structuredClone(bindings), suppressed, asset, uid, component, outputs, evolution })) ?? [];
   const components = new Map(previous?.components.map(c => [c.id, c]));
   let active = previous?.active, rollback = previous?.rollback ?? null;
   for (const change of operations) {
     const { op, id, before } = change;
     if (op === "set_parameter") {
       parameters.set(id, change.value);
+      const meta = metadata.get(id) ?? {};
+      const uid = meta.uid ?? randomUUID();
+      metadata.set(id, { uid, unit: change.unit ?? meta.unit });
+      if (change.properties) properties[uid] = change.properties;
       if (change.constraints) constraints.set(id, change.constraints);
       continue;
     }
     if (op === "remove_parameter") {
       if (!parameters.delete(id)) missing("parameter", id);
       constraints.delete(id);
+      metadata.delete(id);
       continue;
     }
-    if (op === "rebuild") continue;
+    if (op === "rebuild" || op === "properties") continue;
+    if (op === "requirement") {
+      const { check, target, name, source } = change;
+      requirements.set(id, { id, uid: requirements.get(id)?.uid ?? randomUUID(), check, target, name, source });
+      continue;
+    }
+    if (op === "remove_requirement") {
+      if (!requirements.delete(id)) missing("requirement", id);
+      continue;
+    }
     if (op === "component") {
       if (id === "root") invalid(id);
-      components.set(id, { id, name: change.name });
+      components.set(id, { id, uid: components.get(id)?.uid ?? randomUUID(), name: change.name });
       continue;
     }
     if (op === "remove_component") {
@@ -90,6 +108,7 @@ function updateDefinitions(previous, operations) {
     const same = old?.command === command;
     features.splice(position, 0, op === "move" ? old : {
       id, name, command, inputs, uid: old?.uid ?? randomUUID(), component: change.component ?? old?.component ?? "root", suppressed: old?.suppressed ?? false,
+      outputs: same ? old.outputs : undefined, evolution: same ? old.evolution : undefined,
       bindings: same ? old.bindings : {}, asset: same && inputs.file === old.inputs.file ? old.asset : undefined,
     });
     if (!old && !before && rollback) rollback = id;
@@ -98,10 +117,13 @@ function updateDefinitions(previous, operations) {
   for (const item of features) if (item.component !== "root" && !components.has(item.component)) missing("component", item.component);
   const resolved = resolveParameters(parameters);
   for (const item of resolved) {
+    Object.assign(item, metadata.get(item.id));
+    item.uid ??= randomUUID();
     const rules = constraints.get(item.id);
     if (rules && Object.keys(rules).length) item.constraints = rules;
   }
-  return { parameters: resolved, values: Object.fromEntries(resolved.map(p => [p.id, p.value])), features, active, components: [...components.values()], rollback };
+  for (const item of components.values()) item.uid ??= randomUUID();
+  return { requirements: [...requirements.values()], properties, parameters: resolved, values: Object.fromEntries(resolved.map(p => [p.id, p.value])), features, active, components: [...components.values()], rollback };
 }
 
 function featureError(error, feature, index) {
@@ -125,19 +147,23 @@ function importAsset(feature, options) {
   return data;
 }
 
-function presentation(output, name, uid) {
+function presentation(output, name, members) {
   if (output.datum) return datumShape(output);
   if (Array.isArray(output) && output.every(item => item instanceof cad.Part))
-    return assembly(output.map((shape, i) => ({ shape, id: uid + ":" + i, name: name + " " + (i + 1) })));
+    return assembly(output.map((shape, i) => ({ shape, id: members[i].id, name: members[i].name })));
   if (output instanceof cad.Part)
     return setSolidNames(output, output.solids().map((_, i, list) => list.length === 1 ? name : name + " " + (i + 1)));
   return output;
 }
 
+function needsHistory(input) {
+  return input && typeof input === "object" && (input.derivedFrom || input.newSince || Object.values(input).some(needsHistory));
+}
+
 function historyInputs(features, requests) {
   const required = new Set();
   for (const item of [...features, ...requests]) {
-    if (!["select.new", "select.derivedFrom", "select.joining"].includes(item.command)) continue;
+    if (!["select.new", "select.derivedFrom", "select.joining"].includes(item.command) && !needsHistory(item.inputs)) continue;
     for (const ref of dependencies(lookup(item.command), item.inputs).features) required.add(ref);
   }
   for (let i = features.length - 1; i >= 0; i--) {
@@ -152,13 +178,18 @@ function evaluate(options) {
   const { base, current, operations, materials, checkpoint, snapshot, requests } = options;
   const previous = base?.state.featureModel;
   const model = updateDefinitions(previous, operations);
-  if (operations.length) requireDimensions(dimensionFields(model.parameters, options.dimensions ?? [], []), model.values);
-  model.version = 3;
+  if (operations.length) requireDimensions(dimensionFields(model.parameters, []), model.values);
+  model.version = 4;
   model.baseRevision = previous ? previous.baseRevision : base?.state.revision ?? 0;
+  if (model.baseRevision) {
+    model.baseUid = previous?.baseUid ?? randomUUID();
+    model.baseModelFile = previous?.baseModelFile;
+  }
   const results = new Map(), signatures = new Map(), rebuiltFeatureIds = [], reusedFeatureIds = [];
-  const objects = { has: id => results.has(id), get: id => results.get(id)?.() };
+  const currentFeatures = new Map(model.features.map(item => [item.id, item]));
+  const objects = { members: id => currentFeatures.get(id)?.outputs, has: id => results.has(id), get: id => results.get(id)?.() };
   const prior = new Map(previous?.features.map(feature => [feature.id, feature]));
-  const original = model.baseRevision ? snapshot(model.baseRevision) : null;
+  const original = model.baseRevision ? snapshot(model.baseRevision, model.baseModelFile) : null;
   if (original) {
     const source = previous ? readShape(readFileSync(join(original.folder, "model.smp")), "model.smp", original.state.parts, original.state.entities) : current;
     results.set("base", () => source.parts ? source.parts.map(member => member.shape) : source);
@@ -184,19 +215,22 @@ function evaluate(options) {
       const signature = () => hash(JSON.stringify([cad.version, command, resolved, bindings, feature.asset, parents.map(ref => signatures.get(ref))]));
       const key = signature();
       const cache = "features/cache/" + key + ".smp";
-      const replay = full || history.has(id);
+      const replay = full || history.has(id) || needsHistory(inputs);
       const folder = base?.run ? join(base.folder, "..") : base?.folder;
-      const cached = !replay && folder && fileBytes(join(folder, cache));
+      const shared = !replay && options.cache?.get(key);
+      const cached = !shared && !replay && folder && fileBytes(join(folder, cache));
       const previousFeature = prior.get(id);
       const unchanged = !replay && previousFeature?.fingerprint === key;
-      let output;
+      let output = shared;
       function materialize() {
         if (output) return output;
-        output = cached ? cad.fromSmp(cached) : executeCommand(spec, resolved, { objects, bindings, file: () => file });
+        if (!cached) feature.evolution = [];
+        output = cached ? cad.fromSmp(cached) : executeCommand(spec, resolved, { objects, bindings, evolution: feature.evolution, file: () => file });
         if (output instanceof cad.Part && (!output.isValid() || !(output.volume > 0))) invalid(command);
+        if (!replay && options.cache && output instanceof cad.Part) options.cache.set(signature(), output);
         return output;
       }
-      if (cached || unchanged && previousFeature.output !== "Part") {
+      if (shared || cached || unchanged && previousFeature.output !== "Part") {
         reusedFeatureIds.push(id);
         feature.output = previousFeature?.fingerprint === key ? previousFeature.output : "Part";
         if (cached) materials?.set(cache, cached);
@@ -206,33 +240,47 @@ function evaluate(options) {
         feature.output = Array.isArray(value) ? value.map(item => item.constructor.name) : value.datum ?? value.constructor.name;
         if (value instanceof cad.Part) {
           if (materials) materials.set("features/cache/" + signature() + ".smp", saveShape(value));
-          checkpoint?.(presentation(value, feature.name, feature.uid), feature.name, command);
+          checkpoint?.(presentation(value, feature.name), feature.name, command);
         }
       }
+      feature.outputs = outputIdentity(feature, currentFeatures, resolved);
       feature.fingerprint = signature();
       signatures.set(id, feature.fingerprint);
       results.set(id, materialize);
     } catch (error) {
-      throw featureError(error, feature, index);
+      const failure = featureError(error, feature, index);
+      for (const other of model.features.slice(index + 1)) {
+        try { other.dependencies = dependencies(lookup(other.command), other.inputs); }
+        catch { break; }
+      }
+      const graph = designGraph(model, "feature:" + feature.id);
+      Object.assign(failure.details, { uid: feature.uid, upstream: graph.upstream, downstream: graph.downstream,
+        parameters: Object.fromEntries((feature.dependencies?.parameters ?? []).map(id => [id, model.values[id]])) });
+      throw failure;
     }
   }
   const available = model.features.filter(item => objects.has(item.id) && lookup(item.command).output !== "selection");
   const selected = model.rollback ?? model.active;
   model.output = available.some(item => item.id === selected) ? selected : available.at(-1)?.id ?? (model.baseRevision ? "base" : undefined);
   model.objects = documentObjects(model, original?.state, previous, objects);
+  applyProperties(model, operations);
   return { model, objects, featureChanges: { rebuiltFeatureIds, reusedFeatureIds } };
 }
 
 export function editFeatures(options) {
   validate(options.operations, featureOperationsSchema, "operations");
-  const { model, objects, featureChanges } = evaluate({ ...options, requests: [] });
+  const { model, objects, featureChanges } = evaluate({ ...options, requests: options.requests ?? [] });
   if (!model.output) throw localizedError("请保留至少一个可用的几何特征", "Keep at least one available geometry feature");
   const active = model.features.find(item => item.id === model.output);
   const output = objects.get(model.output);
-  const shape = presentation(output, active?.name ?? "base", active?.uid ?? "base");
+  const members = model.objects.filter(item => item.ref === model.output);
+  const shape = presentation(output, members[0]?.name ?? active?.name ?? "base", members);
+  evaluateRequirements(model, shape, objects);
+  featureChanges.lifecycle = lifecycle(options.base?.state.featureModel, model);
+  featureChanges.topology = topologyChanges(options.base?.state.featureModel, model);
   const state = { featureModel: model };
   const scene = options.scene ? scenePreview(designContext(state, rebuiltView(options.base?.state, state, options.scene)), objects, true) : undefined;
-  return { shape, featureModel: model, featureChanges, scene };
+  return { shape, featureModel: model, featureChanges, scene, objects };
 }
 
 export function readScene(options, context) {
@@ -251,11 +299,16 @@ export function requestCommands(options) {
   const { requests, directory, withData, files } = options;
   validate(requests, requestsSchema, "requests");
   const { objects, model } = evaluate({ ...options, operations: [] });
+  return queryObjects(requests, objects, model, { directory, withData, files });
+}
+
+export function queryObjects(requests, objects, model, output) {
   return requests.map(({ command, inputs }) => {
     const spec = lookup(command);
-    if (spec.mode === "feature") invalid(command);
+    if (spec.mode === "feature" || !output && spec.mode !== "query") invalid(command);
     const result = executeCommand(spec, values(inputs, model.values), { objects, bindings: {} });
     if (spec.mode === "query") return { command, value: spec.output === "selection" ? selection(result) : result };
+    const { directory, files, withData } = output;
     const bytes = Buffer.from(spec.output === "png" ? result.data : result);
     const name = command + "-" + randomUUID() + "." + spec.output;
     const file = "exports/" + name;

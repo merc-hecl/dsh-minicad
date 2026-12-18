@@ -168,13 +168,13 @@ test("command bindings and declared limits constrain edits and derived dimension
   assert.equal(current.design.featureModel.values.x, -2);
 });
 
-test("panel dimensions keep their sign and integer constraints across revisions and trial edits", async t => {
+test("native dimensions are independent of panel widget bounds across revisions and trial edits", async t => {
   const call = await workspace(t);
   const set = (id, value) => ({ op: "set_parameter", id, value });
   const bind = parameter => ({ parameter });
   const label = { zh: "高度", en: "Height" };
   await call("execute", 0, { operations: [
-    set("height", 10), set("count", 4), set("offset", 0), box,
+    { ...set("height", 10), constraints: { exclusiveMin: 0 } }, { ...set("count", 4), constraints: { min: 1, integer: true } }, set("offset", 0), box,
     feature("position", "part.translate", { body: "@box", by: [bind("offset"), 0, bind("height")] }),
   ] });
   await call("publish_panel", 1, { panel: {
@@ -189,8 +189,7 @@ test("panel dimensions keep their sign and integer constraints across revisions 
   } });
   const changed = await call("execute", 1, { operations: [set("height", 20.5), set("count", 20), set("offset", -3)] });
   assert.equal(changed.head, 2);
-  assert.deepEqual(changed.dimensionFields.map(f => [f.id, f.exclusiveMin === 0, f.integer]),
-    [["height", true, false], ["count", true, true], ["offset", false, false]]);
+  assert.deepEqual(changed.dimensionFields, [{ id: "height", exclusiveMin: 0 }, { id: "count", min: 1, integer: true }]);
   for (const value of [0, -1]) {
     await assert.rejects(call("execute", 2, { operations: [set("height", value)], fromWorkbench: true, commit: false }), /positive number/);
     await assert.rejects(call("validate_commands", 2, { operations: [set("count", value)] }), /positive integer/);

@@ -39,7 +39,7 @@ export function documentObjects(model, base, previous, results) {
     const list = Array.isArray(feature.output);
     const selection = lookup(feature.command).output === "selection";
     for (const [i, type] of [feature.output].flat().entries()) {
-      const id = feature.uid + ":" + i;
+      const id = feature.outputs[i].uid;
       const saved = prior.get(id);
       let counts = saved?.counts;
       if (!selection && (!counts || fingerprints.get(feature.id) !== feature.fingerprint)) {
@@ -48,7 +48,7 @@ export function documentObjects(model, base, previous, results) {
         counts = item.datum ? { edges: { Axis: 1, Plane: 4, Frame: 3, Point: 3 }[type], faces: 0 } :
           item instanceof c.Mesh ? { faces: 1, edges: 0 } : { faces: item.faces().length, edges: topologyItems(item, "edges").length };
       }
-      objects.push({ id, counts, ref: feature.id, component: feature.component, type, selection,
+      objects.push({ id, source: feature.outputs[i].source, counts, ref: feature.id, component: feature.component, type, selection,
         name: feature.name + (list ? " " + (i + 1) : ""), ...(list ? { item: i } : {}),
         visible: !selection && visible(feature.id, i) });
     }

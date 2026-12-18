@@ -38,7 +38,7 @@ export function designObjects(state) {
   if (state?.featureModel) return state.featureModel.objects;
   if (!state) return [];
   return (state.parts || [{ name: state.entities?.[0]?.name || "Base" }]).map((part, i) => ({
-    id: "base:" + i, ref: "base", name: part.name, type: "Part", component: "root",
+    id: "base:" + (part.id ?? i), partId: part.id, ref: "base", name: part.name, type: "Part", component: "root",
     visible: true, ...(state.parts ? { item: i } : {}),
   }));
 }

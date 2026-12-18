@@ -79,29 +79,6 @@ function buildValidation(api, shape, args, scope, revision) {
     : { passed: null, checks: [], results: [] };
 }
 
-function panelDimensions(directory, model) {
-  const history = new Map(model.revisions.map(item => [item.revision, item]));
-  const fields = new Map();
-  for (let entry = history.get(model.head); entry; entry = history.get(entry.parent)) {
-    const file = join(directory, entry.folder, "panel.json");
-    if (!fs.existsSync(file)) continue;
-    const panel = readJson(file);
-    for (const operation of panel.featureOperations ?? []) {
-      if (operation.op !== "set_parameter" || fields.has(operation.id)) continue;
-      const field = panel.fields.find(f => f.key === operation.value?.parameter);
-      if (field && ["integer", "number"].includes(field.type))
-        fields.set(operation.id, { id: operation.id, label: field.label, step: field.step, unit: field.unit,
-          ...(field.min > 0 ? { exclusiveMin: 0 } : field.min === 0 ? { min: 0 } : {}), integer: field.type === "integer" });
-    }
-    if (fields.size) break;
-  }
-  return [...fields.values()];
-}
-
-function modelDimensions(directory, model, graph) {
-  return dimensionFields(graph.parameters, panelDimensions(directory, model), graph.features);
-}
-
 function metricComparison(base, target) {
   const before = base.featureModel?.values ?? {}, after = target.featureModel?.values ?? {};
   const definitions = state => new Map(state.featureModel?.features.map(({ id, name, command, inputs, suppressed }) =>
@@ -345,7 +322,7 @@ export class Store {
     result.canRedo = !!model?.redo?.length;
     result.design = state;
     const panelFile = saved && join(saved.folder, "panel.json");
-    if (state?.featureModel) result.dimensionFields = modelDimensions(directory, model, state.featureModel);
+    if (state?.featureModel) result.dimensionFields = dimensionFields(state.featureModel.parameters, state.featureModel.features);
     result.parameterPanel = panelFile && fs.existsSync(panelFile) ? panelView(readJson(panelFile), result.head, result.dimensionFields) : null;
     result.parameterPanelRecipes = supportedPanelRecipes(state);
     result.revisions = [
@@ -417,7 +394,7 @@ export class Store {
         history,
         `v${String(revision).padStart(4, "0")}-${suffix++}`,
       );
-    if (state.featureModel) requireDimensions(modelDimensions(directory, model, state.featureModel), state.featureModel.values);
+    if (state.featureModel) requireDimensions(dimensionFields(state.featureModel.parameters, state.featureModel.features), state.featureModel.values);
     model.view = rebuiltView(model.view && expected ? this.snapshot(key, expected, modelFile)?.state : null, state, model.view);
     model.head = revision;
     model.redo = [];
@@ -583,8 +560,9 @@ export class Store {
     } catch (error) {
       error.phase ||= run.phase;
       error.runId = run.id;
-      error.diagnostics = { logs: run.logs || [], checkpoints: run.steps.map(step => step.label).filter(Boolean) };
-      try { journal.finish(run, "error", { error: error.localized || String(error.message || error), ...(error.validation ? { validation: error.validation } : {}) }); }
+      error.diagnostics = { logs: run.logs || [], checkpoints: run.steps.map(step => step.label).filter(Boolean),
+        modelFile, baseRevision: head, code: error.code, details: error.details };
+      try { journal.finish(run, "error", { error: error.localized || String(error.message || error), diagnostics: error.diagnostics, ...(error.validation ? { validation: error.validation } : {}) }); }
       catch (storageError) {
         appendErrorDetail(error, "过程记录保存失败", "Process log save failed", `: ${storageError.message}`);
       }
@@ -668,8 +646,7 @@ export class Store {
     } else {
       ({ shape, relationships, building, changes: buildingChanges, featureModel, featureChanges } = await evaluateRecipe(api, recipe, {
         directory, shape, relationships, building: base?.state.building, edit, revision: base?.state.revision || 0,
-        featureContext: { ...this.featureContext(key, modelFile, base, materials),
-          dimensions: featureEdit && head ? panelDimensions(directory, task.models[modelFile]) : [] },
+        featureContext: { ...this.featureContext(key, modelFile, base, materials) },
         scope: panelExecution?.scope || api.modelScope(key, args.baseModelFile || modelFile),
         resourceRead, checkpoint, log: (...args) => journal.log(run, format(...args)),
       }));
@@ -701,7 +678,7 @@ export class Store {
     if (args.commit === false) {
       journal.saveCandidate(run, state, api.saveShape(shape), inputs);
       return { modelFile, head, committed: false, runId: run.id, metrics: state.metrics,
-        validation: state.validation, diagnostics,
+        validation: state.validation, requirements: featureModel?.requirements, diagnostics,
         ...(relationshipEdit || relationships.length ? { relationships } : {}) };
     }
     requirePassedChecks(state.validation);
@@ -978,7 +955,7 @@ export class Store {
       if (!saved) throw localizedError("版本不存在", "Version not found");
       return { ...saved.state, geometryScope: createHash("sha256").update(`${key}\0${modelFile}`).digest("hex").slice(0, 24) };
     }
-    if (method === "relationships" || method === "read_building" || method === "document") {
+    if (method === "relationships" || method === "read_building" || method === "document" || method === "graph") {
       if (args.runId !== undefined && args.revision !== undefined)
         throw localizedError("请选择已保存版本或候选记录之一", "specify a saved revision or a candidate runId");
       const candidate = args.runId === undefined ? null : new ProcessJournal(directory, modelFile).candidateSnapshot(args.runId);
@@ -987,6 +964,11 @@ export class Store {
       const target = { modelFile, revision: candidate?.run.candidateRevision ?? saved?.state.revision ?? 0,
         ...(candidate ? { runId: candidate.run.id, baseRevision: candidate.run.baseRevision, committed: false } : {}) };
       if (method === "relationships") return { ...target, relationships: saved?.state.relationships ?? [] };
+      if (method === "graph") {
+        const { stateGraph } = await import("./engineering.js");
+        if (!saved) throw localizedError("版本不存在", "Version not found");
+        return { ...target, ...stateGraph(saved.state, args.root) };
+      }
       if (method === "document") return { ...target, unit: "mm", angleUnit: "deg", featureModel: saved?.state.featureModel ?? null };
       const building = saved?.state.building;
       return { ...target, unit: "mm", building: building ? { ...building, elements: building.elements.filter(element =>
@@ -1127,13 +1109,12 @@ export class Store {
         const api = await this.kernel();
         const { shape, featureModel, featureChanges, scene } = await evaluateRecipe(api, { featureOperations: operations }, {
           directory, shape: base && !base.state.featureModel ? await this.shape(base) : null,
-          featureContext: { ...this.featureContext(key, modelFile, base), scene: args.scene ? view ?? {} : undefined,
-            dimensions: row.head ? panelDimensions(directory, task.models[modelFile]) : [] },
+          featureContext: { ...this.featureContext(key, modelFile, base), scene: args.scene ? view ?? {} : undefined },
         });
         const { preview, metrics, parts, geometryType } = api.describeShape(shape, true);
         const validation = buildValidation(api, shape, { checks, parameters: featureModel.values }, api.modelScope(key, modelFile), row.head);
         requirePassedChecks(validation);
-        return { head: row.head, modelFile, metrics, parts, geometryType, validation, committed: false, featureChanges, output: featureModel.output,
+        return { head: row.head, modelFile, metrics, parts, geometryType, validation, requirements: featureModel.requirements, committed: false, featureChanges, output: featureModel.output,
           values: featureModel.values, ranges: scene?.ranges,
           ...(args.pairs ? { fit: api.inspectFit(shape, args.pairs) } : {}),
           preview: scene ? scene.preview : Buffer.from(encodePreview(preview)).toString("base64") };

@@ -33,13 +33,14 @@ function signature(item, box) {
   return { type: item.geomType, direction, extent, center: center.map((n, i) => size[i] > 1e-8 ? (n - min[i]) / size[i] : 0) };
 }
 
-function boundItem(body, kind, index, bindings, path, ref, member) {
+function boundItem(body, kind, index, bindings, path, ref, member, evolution) {
   const items = topologyItems(body, kind);
   const key = JSON.stringify([path, ref, kind, index, member]);
   const anchor = bindings[key], box = body.bbox();
   if (!anchor) {
     if (!Number.isInteger(index) || !items[index]) invalid(path);
     bindings[key] = signature(items[index], box);
+    evolution?.push({ path, ref, kind, mode: "binding", indices: [index] });
     return items[index];
   }
   const matches = Array.from(items).filter(item => item.geomType === anchor.type).map(item => {
@@ -52,29 +53,53 @@ function boundItem(body, kind, index, bindings, path, ref, member) {
   if (!matches.length || matches[0].distance > 0.25 || matches[1]?.distance - matches[0].distance < 1e-6)
     throw Object.assign(localizedError("几何引用已失效或存在多个匹配项，请重新选择", "Geometry missing or ambiguous. Reselect geometry", ": " + path),
       { code: "REFERENCE_UNRESOLVED", details: { path, ref, kind, index, candidates: matches.slice(0, 5).map(({ index, center, distance }) => ({ index, center, distance })) } });
+  evolution?.push({ path, ref, kind, mode: "binding", indices: [matches[0].index] });
   return matches[0].item;
 }
 
 function reference(value, context, path) {
   if (Array.isArray(value)) return value.flatMap((v, i) => reference(v, context, path + "." + i));
   const input = typeof value === "string" && value.startsWith("@") ? { ref: value.slice(1) } : value;
-  const { ref, item, kind, index, selector: filter, pick } = input ?? {};
+  const { ref, kind, index, selector: filter, pick, derivedFrom, newSince } = input ?? {};
+  let item = input?.item;
   if (!context.objects.has(ref)) invalid(path);
   let output = context.objects.get(ref);
+  const members = context.objects.members?.(ref);
+  if (members && (item !== undefined || input?.object)) {
+    const key = JSON.stringify([path, ref, "item", item]);
+    const uid = input.object ?? context.bindings[key]?.uid ?? members[item]?.uid;
+    item = members.findIndex(member => member.uid === uid);
+    if (item < 0) throw Object.assign(localizedError("引用的实例已失效", "Referenced instance unavailable"),
+      { code: "INSTANCE_MISSING", details: { ref, path, uid, available: members.map(m => m.uid) } });
+    context.bindings[key] = { uid };
+  }
   if (item !== undefined) {
     if (!Array.isArray(output) || !Number.isInteger(item) || !output[item]) invalid(path);
     output = output[item];
   }
   if (kind !== undefined) {
     if (!["faces", "edges", "solids"].includes(kind) || Array.isArray(output)) invalid(path);
-    if (index !== undefined) {
+    if (derivedFrom !== undefined || newSince !== undefined) {
+      if (index !== undefined || kind === "solids" || derivedFrom !== undefined && newSince !== undefined) invalid(path);
+      const mode = derivedFrom !== undefined ? "derivedFrom" : "newSince";
+      const source = reference(input[mode], context, path + "." + mode);
+      const items = topologyItems(output, kind);
+      const lineage = items[mode](source);
+      for (const rule of [filter ?? {}].flat()) validate(rule, selector, path);
+      output = filter ? select(output, kind, filter, output, lineage, true) : lineage;
+      const indices = Array.from(output, value => items.findIndex(item => value.equals(item)));
+      const record = { path, ref, kind, mode, source: input[mode], indices, total: lineage.length };
+      context.evolution?.push(record);
+      if (!output.length) throw Object.assign(localizedError("拓扑引用无匹配结果", "No matching topology"),
+        { code: "TOPOLOGY_MISSING", details: record });
+    } else if (index !== undefined) {
       if (kind === "solids" || filter) invalid(path);
-      output = boundItem(output, kind, index, context.bindings, path, ref, item);
+      output = boundItem(output, kind, index, context.bindings, path, ref, item, context.evolution);
     } else {
       for (const rule of [filter ?? {}].flat()) validate(rule, selector, path);
       output = select(output, kind, filter);
     }
-  } else if (index !== undefined || filter) invalid(path);
+  } else if (index !== undefined || filter || derivedFrom !== undefined || newSince !== undefined) invalid(path);
   if (pick !== undefined) {
     if (!Array.isArray(output) || !Number.isInteger(pick) || !output[pick]) invalid(path);
     output = output[pick];
@@ -126,9 +151,26 @@ export function executeCommand(spec, inputs, context) {
       if (required) invalid(key);
       continue;
     }
-    args[key] = resolve(inputs[key], field, context);
+    try { args[key] = resolve(inputs[key], field, context); }
+    catch (error) {
+      error.details = { field: key, expectedType: field.type, ...error.details };
+      throw error;
+    }
   }
-  const result = spec.run(args);
+  let result;
+  try { result = spec.run(args); }
+  catch (error) {
+    error.code ??= "GEOMETRY_OPERATION_FAILED";
+    error.details = { command: spec.id, inputs, topology: context.evolution, ...error.details };
+    throw error;
+  }
+  if (spec.output === "selection" && context.evolution && result?.length && args.body) {
+    const kind = result[0] instanceof c.Face ? "faces" : "edges";
+    const items = topologyItems(args.body, kind);
+    const ref = typeof inputs.body === "string" ? inputs.body.slice(1) : inputs.body.ref;
+    context.evolution.push({ path: "selection", ref, kind, mode: spec.id,
+      indices: Array.from(result, value => items.findIndex(item => item.equals(value))) });
+  }
   if (result == null || (spec.mode === "feature" && Array.isArray(result) && !result.length)) invalid(spec.id);
   return result;
 }
@@ -140,7 +182,7 @@ export function dependencies(spec, inputs) {
     if (!input || typeof input !== "object") return;
     if (input.parameter) parameters.add(input.parameter);
     if (geometry && typeof input.ref === "string") features.add(input.ref);
-    for (const item of Object.values(input)) scan(item, geometry && Array.isArray(input));
+    for (const [key, item] of Object.entries(input)) scan(item, geometry && (Array.isArray(input) || key === "derivedFrom" || key === "newSince"));
   }
   for (const { key, type } of spec.fields) scan(inputs[key], type === "vector" || !Object.hasOwn(literals, type) && type !== "file");
   return { features: [...features], parameters: [...parameters] };
