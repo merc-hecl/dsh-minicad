@@ -1,5 +1,5 @@
 import React, { useLayoutEffect, useRef } from "react";
-import { Button, IconPinFillRegular } from "@deepseek-ai/dsh-client-ui-primitives";
+import { Button } from "@deepseek-ai/dsh-client-ui-primitives";
 import { Vector3 } from "three";
 import { stepValue } from "./dimension-input.js";
 
@@ -25,7 +25,7 @@ function Handle({ field, canvas }) {
   return <div className="mc-dimension mc-panel" data-focused={canvas.focus === field.id || undefined}>
     <Button variant="ghost" size="sm" title={field.label} disabled={canvas.locked}
       onPointerDown={event => {
-        if (event.button !== 0 || field.locked) return;
+        if (event.button !== 0) return;
         event.currentTarget.setPointerCapture(event.pointerId);
         gesture.current = { pointer: event.pointerId, x: event.clientX, value };
       }}
@@ -38,8 +38,7 @@ function Handle({ field, canvas }) {
         if (g.moved) canvas.edit(field, g.next);
         else canvas.open("parameters", field.id);
       }}
-      onClick={event => { if (!event.detail || field.locked) canvas.open("parameters", field.id); }}>
-      {field.locked && <IconPinFillRegular size={12} />}
+      onClick={event => { if (!event.detail) canvas.open("parameters", field.id); }}>
       <span>{short}</span><strong>{value} {field.unit}</strong>
     </Button>
   </div>;

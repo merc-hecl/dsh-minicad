@@ -1,8 +1,6 @@
 import { localizedError } from "./errors.js";
 import { numericRules, validDimension } from "./dimensions.js";
 
-import { updateReview } from "./proposal.js";
-
 const geometry = new Set("part parts shape shapes mesh sketch sketches curve curves edge edges face faces surface surfaces wire".split(" "));
 const directions = ["direction", "normal", "tangent", "endTangent", "xDir"];
 const defaults = { plane: "XY", axis: "Z", kFactor: 0.44, origin: [0, 0, 0], normal: [0, 0, 1], xDir: [1, 0, 0] };
@@ -82,7 +80,7 @@ export function designContext(state, view) {
     const object = objects.find(obj => obj.id === item.object);
     return { ...item, ref: object.ref, item: object.item };
   });
-  return { focused: shown.includes(view?.focused) ? view.focused : null, locks: view?.locks ?? {}, proposal: view?.proposal ?? null, active, isolate, visibility, shown, selection, objects, editing: view?.editing ?? null,
+  return { focused: shown.includes(view?.focused) ? view.focused : null, active, isolate, visibility, shown, selection, objects, editing: view?.editing ?? null,
     component: state?.featureModel?.components.find(c => c.id === view?.component)?.id ?? "root" };
 }
 
@@ -94,7 +92,7 @@ export function rebuiltView(previous, next, prior) {
     if (!item.visible && visible.has(item.id)) delete visibility[item.id];
   const component = next.featureModel?.components.find(c => c.id === view.component)?.id;
   const sameOutput = previous?.featureModel?.output === next.featureModel?.output;
-  return { locks: view.locks, visibility, component,
+  return { visibility, component,
     ...(sameOutput ? { active: view.active, focused: view.focused, isolate: view.isolate } : {}) };
 }
 
@@ -202,5 +200,5 @@ export function updateView(state, prior, patch) {
     });
   }
   const { active, focused, isolate, visibility, selection, editing, component } = designContext(state, view);
-  return { active, focused, isolate, visibility, selection, editing, component, ...updateReview(state?.featureModel, view, patch) };
+  return { active, focused, isolate, visibility, selection, editing, component };
 }

@@ -1,5 +1,4 @@
 import { dependenciesOf } from "../shared/design.js";
-import { drivers } from "../shared/proposal.js";
 import { geometryReference, geometryLabel, defaultIdFormats } from "../shared/geometry-ids.js";
 
 export function outputTargets(design, context) {
@@ -53,17 +52,13 @@ export function canvasModel(project, language) {
   });
   const selected = objects.find(o => o.id === (view.focused ?? view.selection[0]?.object));
   const related = selected?.inputs ?? new Set();
-  const options = view.proposal?.options ?? [];
-  const proposed = new Set(options.flatMap(o => Object.keys(o.values)));
-  const fields = drivers(model).map(p => {
+  const fields = model.parameters.filter(p => Number.isFinite(p.definition)).map(p => {
     const info = metadata.get(p.id);
-    const locked = Object.hasOwn(view.locks, p.id);
-    const pending = proposed.has(p.id) || Object.hasOwn(view.proposal?.draft ?? {}, p.id);
     const owner = related.has(p.id) ? selected : objects.find(o => o.inputs && o.inputs.has(p.id));
-    const score = (pending ? 16 : 0) + (related.has(p.id) ? 8 : 0) + (info?.label ? 4 : 0) + (locked ? 2 : 0) + (owner ? 1 : 0);
+    const score = (related.has(p.id) ? 4 : 0) + (info?.label ? 2 : 0) + (owner ? 1 : 0);
     const step = info?.integer ? Math.max(1, Math.round(info.step ?? 1)) : info?.step ?? (Math.abs(p.value) < 2 ? 0.1 : 1);
     return { ...p, ...info, published: !!info?.label, object: owner?.id, label: info?.label?.[language] ?? p.id, unit: info?.unit ?? "",
-      step, locked, pending, score };
+      step, score };
   }).sort((a,b) => b.score - a.score);
   return { fields, objects, selected, related, targets: outputTargets(project.design, view) };
 }

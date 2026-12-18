@@ -740,7 +740,7 @@ export function Workbench({
   const parameterPanelVisible = parameterPanelOpen && !!project?.parameterPanel && !viewOpen && !instrumentOpen && !timelapseOpen && !diffOpen && !versionLibraryOpen && !selecting && !recordOpen;
   const tr = (zh, en) => language === "zh" ? zh : en;
   const designBlocked = !project || busy || diffOpen || versionLibraryOpen || !!processDesign;
-  const travelBlocked = designBlocked || !!canvas?.locked || running || nativeRunning || project?.workingTreeChanged || !!project?.context.proposal;
+  const travelBlocked = designBlocked || !!canvas?.locked || running || nativeRunning || project?.workingTreeChanged;
   function travel(method) {
     if (travelBlocked || !(method === "undo" ? project.canUndo : project.canRedo)) return;
     if (commandsVisible) commandKeys.current?.(null, method);
@@ -763,7 +763,7 @@ export function Workbench({
     start();
   }
   const nextDisplayMode = displayModes[(displayModes.indexOf(currentDisplayMode) + 1) % displayModes.length];
-  const quickParameters = !!canvas?.job || (!project?.parameterPanel && !!canvas?.fields.length);
+  const quickParameters = !project?.parameterPanel && !!canvas?.fields.length;
   const drivers = { id: "drivers", label: tr("调整尺寸","Adjust dimensions"), icon: IconSlidersTwoOutlineRegular,
     selected: canvas?.panel === "parameters", disabled: !canvas?.fields.length,
     run: () => canvas.open(canvas.panel === "parameters" ? null : "parameters") };
@@ -794,9 +794,9 @@ export function Workbench({
     { id: "objects", label: tr("对象与可见性","Objects and visibility"), icon: IconLayersOutlineRegular,
       selected: canvas?.panel === "objects", disabled: !canvas, run: () => canvas.open(canvas.panel === "objects" ? null : "objects") },
     { id: "features", label: tr("模型结构","Model structure"), icon: IconBranchOutlineRegular,
-      disabled: designBlocked || !!project?.context.proposal, run: () => openCommands("features") },
+      disabled: designBlocked, run: () => openCommands("features") },
     { id: "history", label: tr("建模步骤","Modeling steps"), icon: IconClockOutlineRegular,
-      disabled: !design?.featureModel?.features.length || designBlocked || !!project?.context.proposal, run: () => openCommands("history") },
+      disabled: !design?.featureModel?.features.length || designBlocked, run: () => openCommands("history") },
     { id: "fit", label: tr("装配检查","Fit check"), icon: IconSearchOutlineRegular,
       selected: canvas?.panel === "fit", disabled: !canvas || !hasAssemblyParts, run: () => canvas.open(canvas.panel === "fit" ? null : "fit") },
   ];
@@ -912,7 +912,7 @@ export function Workbench({
           return;
         }
         if (!event.defaultPrevented && !event.isComposing && !event.target.closest('input,textarea,[contenteditable="true"],[role="dialog"],[role="menu"]')) {
-          if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k" && !designBlocked && !project.context.proposal) {
+          if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k" && !designBlocked) {
             event.preventDefault(); openCommands("catalog"); return;
           }
           if (canvas && (event.ctrlKey || event.metaKey) && ["z","y"].includes(event.key.toLowerCase())) {
@@ -938,7 +938,7 @@ export function Workbench({
         }
         if (canvas && event.key === "Escape" && !event.isComposing && !event.defaultPrevented &&
           !event.target.closest('input,textarea,[contenteditable="true"],[role="dialog"],[role="menu"],[data-trigger-menu]')) {
-          if (canvas.panel) canvas.open(canvas.panel === "fit" && canvas.job ? "review" : null);
+          if (canvas.panel) canvas.open(null);
           else if (!sidebarCollapsed) setPanelCollapsed(true);
           else if (canvas.view.selection.length && canvas.selected) canvas.update({ focused: canvas.selected.id });
           else if (canvas.selected) canvas.update({ selection: [] });
@@ -972,7 +972,7 @@ export function Workbench({
         section={section.axis ? section : null}
         explode={commandsVisible ? 0 : explode}
         explodeAxis={explodeAxis}
-        followPreview={!timelapseOpen && !parameterPreviewDesign && !commandPreviewDesign && !canvas?.job && !canvas?.hasChanges}
+        followPreview={!timelapseOpen && !parameterPreviewDesign && !commandPreviewDesign && !canvas?.hasChanges}
         canvasEdit={canvas}
         fitBounds={timelapseOpen ? timelapseBounds : null}
         striking={instrumentOpen}
@@ -988,7 +988,7 @@ export function Workbench({
         pickingDisabled={busy || versionLibraryOpen}
         measurementResult={!commandsVisible && pickingActive && activeTool === "measure" && selectionTargets.length === 2 ? measurementResult : null}
         onPick={scenePicking ? (hit, extend) => {
-          if (!hit && canvas && !canvas.job && canvas.panel !== "objects") canvas.open(null);
+          if (!hit && canvas && canvas.panel !== "objects") canvas.open(null);
           workspace.pick(hit, extend, canvas?.pickMode);
         } : pickGeometry}
         selectionTools={!scenePicking && project && <SelectionTools targets={selectionTargets} tool={pickingActive ? activeTool : null}
@@ -1035,7 +1035,7 @@ export function Workbench({
           <Btn className="mc-travel" icon={narrow ? IconChevronLeftOutlineRegular : null} label={tr("撤销","Undo")} disabled={travelBlocked || !project?.canUndo} onClick={() => travel("undo")}>{!narrow && tr("撤销","Undo")}</Btn>
           <Btn className="mc-travel" icon={narrow ? IconChevronRightOutlineRegular : null} label={tr("重做","Redo")} disabled={travelBlocked || !project?.canRedo} onClick={() => travel("redo")}>{!narrow && tr("重做","Redo")}</Btn>
           <Btn icon={IconPlusOutlineRegular} label={tr("CAD 命令","CAD commands")} aria-pressed={commandsVisible}
-            disabled={designBlocked || !!project?.context.proposal}
+            disabled={designBlocked}
             onClick={() => commandsVisible ? closeCommands() : openCommands("catalog")} />
           {actions.filter(item => !item.overflow).map(toolButton)}
           <ToolMenu className={wide ? "mc-icon-button" : "mc-icon-button mc-session-record-toggle"}
@@ -1088,14 +1088,14 @@ export function Workbench({
         onClose={() => { clearGeometrySelection(); setSelecting(false); }} t={t} />}
       {canvas?.panel && <CanvasPanel key={measurementKey + canvas.panel + (canvas.focus ?? "")} canvas={canvas} commands={openCommands} />}
       {commandsVisible && <CommandPanel tab={activeTab} setTab={setCommandTab} key={measurementKey} project={project} language={language} request={request} t={t}
-        disabled={busy || running || nativeRunning || project.workingTreeChanged || !!project.context.proposal}
+        disabled={busy || running || nativeRunning || project.workingTreeChanged}
         workspace={workspace} commandKeys={commandKeys} splitTree={wide}
         onClose={closeCommands} onOperation={setUserOperation} onPreview={setCommandPreview}
         onApplied={refreshAppliedModel} />}
       {parameterPanelVisible && <ParameterPanel
         key={parameterPanelKey} project={project} language={language}
         previewKey={parameterPanelKey} previewActive={!!parameterPreviewDesign && !processDesign} onPreview={setParameterPreview}
-        disabled={busy || running || nativeRunning || project.workingTreeChanged || !!project.context.proposal} request={request} t={t} onClose={() => setParameterPanelOpen(false)}
+        disabled={busy || running || nativeRunning || project.workingTreeChanged} request={request} t={t} onClose={() => setParameterPanelOpen(false)}
         onOperation={setUserOperation}
         onApplied={refreshAppliedModel} />}
       {viewOpen && project?.head > 0 && <ViewPanel section={section} explode={explode} explodeAxis={explodeAxis}

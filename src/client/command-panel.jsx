@@ -246,7 +246,7 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
     const data = Uint8Array.from(atob(item.data), c => c.charCodeAt(0));
     downloadBlob(new Blob([data]), item.name);
   }
-  function proposal() {
+  function commandPlan() {
     if (!spec) return {};
     try {
       const inputs = convertFields(spec, draft, false);
@@ -266,7 +266,7 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
       return { call, operations, issues, valid: issues.length === 0, summary: feature.name };
     } catch (failure) { return { invalid: failure.message }; }
   }
-  const plan = proposal();
+  const plan = commandPlan();
   function submit(commit, saveSelection = false) {
     if (!plan.valid) return;
     if (spec.mode !== "feature" && !saveSelection && !editing) return run({ requests: [plan.call] }, label(spec));

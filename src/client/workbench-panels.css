@@ -298,9 +298,7 @@ html[data-input-modality="keyboard"] :is(.mc-native-input, .mc-version-library, 
 .mc-canvas-step > :nth-child(2) { min-width: 0; flex: 1; }
 .mc-canvas-step input { text-align: center; min-width: 0; width: 100%; appearance: textfield; }
 .mc-canvas-step input::-webkit-inner-spin-button { appearance: none; }
-.mc-canvas-choice { white-space: normal; text-align: left; justify-content: space-between; height: auto; padding: 10px 12px; }
 .mc-canvas-list small { display: block; color: var(--mc-muted); font-size: 12px; overflow-wrap: anywhere; margin-top: 3px; }
-.mc-canvas-panel footer { font-size: 12px; border-top: 1px solid var(--mc-border); padding-top: 10px; }
 .mc-canvas-list [role="alert"] { overflow-wrap: anywhere; }
 :is(.mc-canvas-bar,.mc-canvas-panel) button[aria-pressed="true"], .mc-canvas-field[data-changed] > span {
   color: var(--mc-accent);
@@ -333,13 +331,11 @@ html[data-input-modality="keyboard"] :is(.mc-native-input, .mc-version-library, 
 .mc-diff-metrics .mc-canvas-pair span { white-space: normal; }
 
 .mc-workbench[data-scene-picking] .mc-selecting canvas { cursor: default; }
-.mc-proposal-title { overflow: hidden; text-overflow: ellipsis; max-width: 240px; }
 .mc-canvas-bar > button:first-child { flex: 0 1 auto; min-width: 60px; }
 .mc-canvas-panel .mc-canvas-list .mc-canvas-list { padding-block: 6px; }
 .mc-command-panel .mc-view-header strong { flex: 1; }
 @container mc-workbench (max-width: 760px) {
   .mc-workbench .mc-native-input { width: min(560px, calc(100% - 32px)); }
-  .mc-canvas-bar .mc-proposal-title { max-width: 38cqw; }
   .mc-header .mc-header-actions { gap: 0; }
   .mc-header .mc-icon-button:not(.mc-header-version) { width: 28px; }
   .mc-canvas-panel.mc-parameter-panel { max-height: calc(100% - var(--mc-tool-panel-top) - 154px); }

@@ -111,32 +111,28 @@ test("worker shares component membership, mixed mesh topology and transient prev
   assert.equal((await call("redo", 1)).workingTreeChanged, false);
 });
 
-test("shared proposal rebuilds unlocked dimensions, persists edits and applies once", async t => {
+test("workbench previews and agent edits share dimension expressions across revisions", async t => {
   const call = await workspace(t);
   const set = (id, value) => ({ op: "set_parameter", id, value });
   await call("execute", 0, { operations: [set("w", 10), set("h", 4), set("l", { expression: "2*w" }),
     feature("plate", "part.box", { length: { parameter: "l" }, width: { parameter: "w" }, height: { parameter: "h" } })] });
-  await call("set_context", 1, { patch: { lock: { id: "h", locked: true } } });
-  await assert.rejects(call("execute", 1, { operations: [set("h", 7)] }), /Locked parameter/);
-  const options = [{ label: "Wide", values: { w: 12, h: 6 } }, { label: "Duplicate", values: { w: 12 } }];
-  const { proposal } = await call("propose", 1, { title: "Width", options });
-  assert.equal(proposal.options.length, 1);
-  assert.ok(Math.abs(proposal.options[0].metrics.volume - 1152) < 1e-5);
-  assert.equal((await call("get", 1)).head, 1);
-  const review = { id: proposal.id, version: 1 };
-  await call("set_context", 1, { patch: { review: { ...review, values: { w: 14 } } } });
-  await assert.rejects(call("execute", 1, { operations: [set("w", 12)], review }));
-  const context = await call("context", 1);
-  assert.deepEqual(context.proposal.draft, { w: 14 });
-  const result = await call("execute", 1, { operations: [set("w", 14)], fromWorkbench: true, review: { ...review, version: 2 } });
+  const operations = [set("w", 12)];
+  const preview = await call("execute", 1, { operations, fromWorkbench: true, commit: false });
+  assert.equal(preview.values.l, 24);
+  assert.ok(Math.abs(preview.metrics.volume - 1152) < 1e-5);
+  const original = await call("get", 1);
+  assert.equal(original.head, 1);
+  assert.equal(original.design.featureModel.values.w, 10);
+  const result = await call("execute", 1, { operations });
   assert.equal(result.head, 2);
-  assert.equal(result.design.featureModel.values.l, 28);
-  assert.equal(result.context.proposal, null);
-  assert.deepEqual(result.context.locks, { h: 4 });
-  const next = await call("propose", 2, { title: "Narrow", options });
-  await call("set_context", 2, { patch: { review: { id: next.proposal.id, version: 1, dismiss: true } } });
-  assert.equal((await call("get", 2)).head, 2);
-  assert.equal((await call("context", 2)).proposal, null);
+  assert.equal(result.design.featureModel.values.l, 24);
+  assert.ok(Math.abs(result.design.metrics.volume - preview.metrics.volume) < 1e-5);
+  const edited = await call("execute", 2, { operations: [set("h", 7)], fromWorkbench: true });
+  assert.equal(edited.head, 3);
+  assert.ok(Math.abs(edited.design.metrics.volume - 2016) < 1e-5);
+  const restored = await call("undo", 3);
+  assert.equal(restored.head, 2);
+  assert.equal(restored.design.featureModel.values.h, 4);
 });
 
 test("command bindings and declared limits constrain edits and derived dimensions without a panel", async t => {
@@ -165,17 +161,14 @@ test("command bindings and declared limits constrain edits and derived dimension
       e => ["INVALID_PARAMETER_VALUE", "INVALID_COMMAND_INPUT"].includes(e.code));
   }
   await assert.rejects(call("execute", 2, { operations: [set("a", -1)] }), /positive number/);
-  const { proposal } = await call("propose", 2, { title: "Move", options: [{ label: "Left", values: { x: -3 } }] });
-  await assert.rejects(call("set_context", 2, { patch: { review: {
-    id: proposal.id, version: proposal.version, values: { x: -26 },
-  } } }), e => e.details.parameter === "r");
+  await assert.rejects(call("validate_commands", 2, { operations: [set("x", -26)] }), e => e.details.featureId === "profile" && e.details.issues[0].key === "radius");
   const current = await call("get", 2);
   assert.equal(current.head, 2);
   assert.equal(current.workingTreeChanged, false);
-  assert.deepEqual(current.context.proposal.draft, { x: -3 });
+  assert.equal(current.design.featureModel.values.x, -2);
 });
 
-test("panel dimensions keep their sign and integer constraints across revisions and proposal edits", async t => {
+test("panel dimensions keep their sign and integer constraints across revisions and trial edits", async t => {
   const call = await workspace(t);
   const set = (id, value) => ({ op: "set_parameter", id, value });
   const bind = parameter => ({ parameter });
@@ -200,17 +193,14 @@ test("panel dimensions keep their sign and integer constraints across revisions 
     [["height", true, false], ["count", true, true], ["offset", false, false]]);
   for (const value of [0, -1]) {
     await assert.rejects(call("execute", 2, { operations: [set("height", value)], fromWorkbench: true, commit: false }), /positive number/);
-    await assert.rejects(call("propose", 2, { options: [{ label: "Invalid", values: { count: value } }] }), /positive integer/);
+    await assert.rejects(call("validate_commands", 2, { operations: [set("count", value)] }), /positive integer/);
   }
   await assert.rejects(call("execute", 2, { operations: [set("height", { expression: "offset * 2" })] }), /positive number/);
-  const { proposal } = await call("propose", 2, { title: "Height", options: [{ label: "Raise", values: { height: 22 } }] });
-  await assert.rejects(call("set_context", 2, { patch: { review: {
-    id: proposal.id, version: proposal.version, values: { count: 2.5 },
-  } } }), /positive integer/);
+  await assert.rejects(call("execute", 2, { operations: [set("height", 22), set("count", 2.5)] }), /positive integer/);
   const current = await call("get", 2);
   assert.equal(current.head, 2);
   assert.equal(current.workingTreeChanged, false);
-  assert.deepEqual(current.context.proposal.draft, { height: 22 });
+  assert.equal(current.design.featureModel.values.height, 20.5);
 });
 
 test("transform hides the consumed original in preview and after saving an explicitly shown body", async t => {

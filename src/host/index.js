@@ -62,7 +62,7 @@ export async function apply(ctx, config = {}) {
   const renderLifetime = new AbortController();
   const call = async (method, args, signal) => {
     if (method === "execute" && args.fromWorkbench && args.commit === false) return worker.call(method, args, signal);
-    if (!["build", "import", "edit", "edit_building", "execute", "propose", "undo", "redo", "restore", "commit", "variants", "set_geometry_id_format", "publish_panel", "apply_panel"].includes(method)) return worker.call(method, args, signal);
+    if (!["build", "import", "edit", "edit_building", "execute", "undo", "redo", "restore", "commit", "variants", "set_geometry_id_format", "publish_panel", "apply_panel"].includes(method)) return worker.call(method, args, signal);
     if (active.has(args.projectId))
       throw localizedError("当前设计正在构建，请稍后重试", "This design is being built. Try again when it finishes.");
     const controller = new AbortController();

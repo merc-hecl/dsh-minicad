@@ -1,6 +1,4 @@
-import { distinctOptions, parameterEdits, requireLocks } from "../shared/proposal.js";
 import { dimensionFields, requireDimensions } from "../shared/dimensions.js";
-import { resolveParameters } from "./parameters.js";
 import { designContext, updateView, rebuiltView } from "../shared/design.js";
 import { appendErrorDetail, localizedError } from "../shared/errors.js";
 import { defaultIdFormats, validateIdFormat } from "../shared/geometry-ids.js";
@@ -398,7 +396,6 @@ export class Store {
       extraFiles = new Map(),
       writeWorkingFiles = true,
       previewBytes,
-      review,
       actor = "agent",
       processRunId,
     } = {},
@@ -420,10 +417,6 @@ export class Store {
         history,
         `v${String(revision).padStart(4, "0")}-${suffix++}`,
       );
-    const pending = model.view?.proposal;
-    if ((pending || review) && (!pending || pending.id !== review?.id || pending.version !== review.version))
-      throw localizedError("请先处理当前提案", "Resolve the current proposal first");
-    requireLocks(state.featureModel, model.view?.locks);
     if (state.featureModel) requireDimensions(modelDimensions(directory, model, state.featureModel), state.featureModel.values);
     model.view = rebuiltView(model.view && expected ? this.snapshot(key, expected, modelFile)?.state : null, state, model.view);
     model.head = revision;
@@ -714,7 +707,7 @@ export class Store {
     requirePassedChecks(state.validation);
     const finishedRun = { ...run, phase: "done", committedRevision: run.candidateRevision, updated: now() };
     this.record(key, modelFile, state, api.saveShape(shape), args.summary, head, inputs, new Map([...materials, ...journal.archive(finishedRun)]), {
-      review: args.review, actor: run.actor, processRunId: run.id, selectModel: !args.preserveSelection, extraFiles: new Map([[journal.manifest(run.id), jsonBytes(finishedRun)]]),
+      actor: run.actor, processRunId: run.id, selectModel: !args.preserveSelection, extraFiles: new Map([[journal.manifest(run.id), jsonBytes(finishedRun)]]),
     });
     return { ...this.project(key, modelFile), committed: true, diagnostics };
   }
@@ -964,12 +957,6 @@ export class Store {
       if (method === "set_context") {
         const view = updateView(state, model?.view, args.patch);
         if (model) {
-          if (args.patch.review && view.proposal) {
-            const graph = state.featureModel;
-            const definitions = new Map(graph.parameters.map(p => [p.id, view.proposal.draft[p.id] ?? p.definition]));
-            const resolved = resolveParameters(definitions);
-            requireDimensions(modelDimensions(directory, model, graph), Object.fromEntries(resolved.map(p => [p.id, p.value])));
-          }
           model.view = view;
           model.viewVersion = id();
           this.saveWorkspace(root, data);
@@ -1113,29 +1100,6 @@ export class Store {
       const { preview, ...result } = await this.dispatch("execute", { ...args, commit: false, fromWorkbench: true });
       return result;
     }
-    if (method === "propose") {
-      this.expect(row.head, args);
-      const model = task.models[modelFile];
-      const view = model?.view;
-      const previous = view?.proposal;
-      if (previous?.id !== args.replaceId || previous?.version !== args.replaceVersion) throw new Conflict();
-      const graph = this.snapshot(key, row.head, modelFile)?.state.featureModel;
-      const options = distinctOptions(graph, args.options, view?.locks ?? {});
-      if (!options.length) throw localizedError("没有可应用的参数变更", "No unlocked changes to propose");
-      for (const option of options) {
-        const trial = await this.dispatch("execute", { projectId: key, modelFile, expectedRevision: row.head,
-          operations: parameterEdits(option.values), fromWorkbench: true, commit: false });
-        option.metrics = trial.metrics;
-      }
-      const [, latest, current] = this.locate(key);
-      const destination = current.models[modelFile];
-      if (destination.head !== row.head || destination.viewVersion !== model.viewVersion) throw new Conflict();
-      const proposal = { id: id(), version: 1, title: args.title, baseRevision: row.head, options, draft: options[0].values };
-      destination.view = { ...view, proposal };
-      destination.viewVersion = id();
-      this.saveWorkspace(root, latest);
-      return { head: row.head, modelFile, proposal, committed: false };
-    }
     if (method === "execute") {
       const { expectedRevision, requests, checks, summary, commit, fromWorkbench, preserveSelection } = args;
       let { operations } = args;
@@ -1153,8 +1117,6 @@ export class Store {
       }
       if (!operations || args.runId) throw localizedError("请提供建模操作", "Supply operations for the saved version");
       const view = task.models[modelFile]?.view;
-      if (args.review && (!view?.proposal || view.proposal.id !== args.review.id || view.proposal.version !== args.review.version ||
-          !isDeepStrictEqual(operations, parameterEdits(view.proposal.draft)))) throw new Conflict();
       const component = view?.component;
       if (component && component !== "root" && Array.isArray(operations)) {
         const existing = new Set(this.snapshot(key, row.head, modelFile)?.state.featureModel?.features.map(f => f.id));
@@ -1168,7 +1130,6 @@ export class Store {
           featureContext: { ...this.featureContext(key, modelFile, base), scene: args.scene ? view ?? {} : undefined,
             dimensions: row.head ? panelDimensions(directory, task.models[modelFile]) : [] },
         });
-        requireLocks(featureModel, view?.locks);
         const { preview, metrics, parts, geometryType } = api.describeShape(shape, true);
         const validation = buildValidation(api, shape, { checks, parameters: featureModel.values }, api.modelScope(key, modelFile), row.head);
         requirePassedChecks(validation);
@@ -1177,7 +1138,7 @@ export class Store {
           ...(args.pairs ? { fit: api.inspectFit(shape, args.pairs) } : {}),
           preview: scene ? scene.preview : Buffer.from(encodePreview(preview)).toString("base64") };
       }
-      return this.build(key, { modelFile, expectedRevision, featureOperations: operations, checks, summary, commit, fromWorkbench, preserveSelection, review: args.review });
+      return this.build(key, { modelFile, expectedRevision, featureOperations: operations, checks, summary, commit, fromWorkbench, preserveSelection });
     }
     if (method === "build" || method === "edit" || method === "import")
       return this.build(key, args, method === "edit");
@@ -1264,7 +1225,6 @@ export class Store {
       if (revision == null || !model || (!revision && method !== "undo"))
         throw localizedError("版本不存在", "Version not found");
       if (revision !== row.head) {
-        if (model.view?.proposal) throw localizedError("请先处理当前提案", "Resolve the current proposal first");
         const saved = this.snapshot(key, revision, modelFile);
         const files = paths(directory, modelFile, saved?.state ?? current.state);
         if (this.project(key, modelFile).workingTreeChanged || (!current && files.some(path => fs.existsSync(path))))
