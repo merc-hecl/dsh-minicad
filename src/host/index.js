@@ -32,7 +32,7 @@ const json = (value, status = 200) =>
     },
   });
 const clientMethods = new Set([
-  "commands", "command_schema", "document", "context", "set_context", "scene", "undo", "redo", "execute", "fit",
+  "commands", "command_schema", "document", "graph", "evaluate", "workspace", "context", "set_context", "scene", "undo", "redo", "execute", "fit",
   "process_state", "process_history",
   "geometry_annotation", "query", "measure", "compare",
   "list",
@@ -63,7 +63,7 @@ export async function apply(ctx, config = {}) {
   const renderLifetime = new AbortController();
   const call = async (method, args, signal) => {
     if (method === "execute" && args.fromWorkbench && args.commit === false) return worker.call(method, args, signal);
-    if (!["build", "import", "edit", "edit_building", "execute", "undo", "redo", "restore", "commit", "variants", "set_geometry_id_format", "publish_panel", "apply_panel"].includes(method)) return worker.call(method, args, signal);
+    if (!["build", "import", "edit", "edit_building", "execute", "undo", "redo", "restore", "commit", "program", "workspace", "variants", "set_geometry_id_format", "publish_panel", "apply_panel"].includes(method)) return worker.call(method, args, signal);
     if (active.has(args.projectId))
       throw localizedError("当前设计正在构建，请稍后重试", "This design is being built. Try again when it finishes.");
     const controller = new AbortController();
@@ -308,11 +308,11 @@ export async function apply(ctx, config = {}) {
     }
     if (!clientMethods.has(method))
       throw Object.assign(localizedError("不支持的操作", "Unsupported operation"), { status: 404 });
-    if (["execute", "undo", "redo", "restore", "select_model", "apply_panel", "preview_panel"].includes(method)) {
+    if (["execute", "workspace", "undo", "redo", "restore", "select_model", "apply_panel", "preview_panel"].includes(method)) {
       const project = building.get(args.projectId) || await call("get", { projectId: args.projectId }, signal);
       if (designBusy(project)) throw localizedError("当前设计正在构建，请稍后重试", "This design is being built. Try again when it finishes.");
     }
-    const result = await call(method, method === "execute" ? { ...args, fromWorkbench: true } : args, signal);
+    const result = await call(method, ["execute", "workspace"].includes(method) ? { ...args, fromWorkbench: true } : args, signal);
     if (method === "get") { const project = await ensureSession(result); await alignDirectory(project, signal); return project; }
     return result;
   }

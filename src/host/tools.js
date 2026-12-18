@@ -18,8 +18,7 @@ import { apiTopics } from "../kernel/api.js";
 import { parameterPanelSchema } from "../shared/parameter-panel.js";
 import { relationshipKinds, relationshipOperationsSchema } from "../shared/relationships.js";
 import { buildingElementKinds, buildingOperationsSchema } from "../shared/building.js";
-import { featureOperationsSchema, requestsSchema } from "../shared/features.js";
-import { randomUUID } from "node:crypto";
+import { batchSchema, featureOperationsSchema, requestsSchema } from "../shared/features.js";
 import { modelingPrompt } from "./prompts.js";
 export const inject = ["tools", "minicad", "systemPrompt"];
 const parameters = { type: "object", additionalProperties: true };
@@ -37,16 +36,6 @@ const textOutput = {
 };
 
 export function apply(ctx) {
-  const pendingPanels = new Map(), remindedPanels = new Set();
-  ctx.on("agent/turn-stopping", ({ agent, signal }) => {
-    if (signal.aborted) return;
-    const pending = [...pendingPanels].filter(([file, head]) => !remindedPanels.has(`${file}:${head}`));
-    if (!pending.length) return;
-    pending.forEach(([file, head]) => remindedPanels.add(`${file}:${head}`));
-    const text = `Pending parameter panels: ${JSON.stringify(pending)}. Use parameterPanelRecipes from cad_read_project for each saved version. Call cad_publish_panel with a supported recipe, or with panel.fields:[] when no useful adjustment is available.`;
-    agent.steer({ id: randomUUID(), role: "user", source: { kind: "minicad", form: "snapshot", sections: [{ name: "minicad", text }] },
-      content: [{ type: "text", text }] });
-  });
   ctx.systemPrompt.section({
     name: "minicad",
     order: 100,
@@ -122,11 +111,6 @@ export function apply(ctx) {
       signal,
     );
     const publishesModel = ["build", "import", "edit", "edit_relationships", "edit_building", "execute", "commit"].includes(method);
-    if ((publishesModel || method === "set_geometry_id_format") && result.committed)
-      pendingPanels.set(result.modelFile, result.head);
-    if (method === "publish_panel" && pendingPanels.get(result.modelFile) === result.head)
-      pendingPanels.delete(result.modelFile);
-    if (method === "variants") for (const item of result.items) pendingPanels.set(item.modelFile, item.revision);
     if (!publishesModel || !result.committed) return result;
     return { modelFile: result.modelFile, head: result.head, committed: true, parameterPanelRecipes: result.parameterPanelRecipes,
       metrics: result.design.metrics, validation: result.design.validation,
@@ -224,6 +208,19 @@ export function apply(ctx) {
     "Read persistent parameters, active output, features, inputs, dependencies, suppression and geometry bindings. Specify a revision or candidate runId, otherwise reads the current model.",
     schema({ modelFile, revision: savedRevision, runId: string }, ["modelFile"]), call("document"),
   );
+  register("cad_graph",
+    "Query engineering nodes and dependency edges. Optional root is a UID or parameter:id, component:id, feature:id, object:id or requirement:id. Returns upstream and downstream closure.",
+    schema({ modelFile, revision: savedRevision, runId: string, root: string }, ["modelFile"]), call("graph"));
+  register("cad_workspace",
+    "Fork an editable independent model from the head, revision or pending runId. Use its modelFile for all CAD commands. Adopt copies its head into its unchanged origin as a new revision. Archive and reopen retain history.",
+    schema({ ...target, action: { type: "string", enum: ["fork", "adopt", "archive", "reopen"] }, revision: savedRevision, runId: string, name: string, summary },
+      ["modelFile", "expectedRevision", "action"]), call("workspace"));
+  register("cad_evaluate",
+    "Read-only batch of independent solid experiments based on the same revision. Each case supplies parameters (id to number) and/or operations. Optional shared command queries, measurements and checks. Returns per-case metrics, requirement evidence, rebuild impact and errors.",
+    schema({ ...target, ...batchSchema.properties }, ["modelFile", "expectedRevision", "cases"]), call("evaluate"));
+  register("cad_program",
+    "Run trusted JavaScript in the modeling worker with the same local privileges as cad_build. Source is an async function body with workspace and parameters. Each edit is durable and returns a new workspace handle. Return JSON. cad_api topic workspace lists signatures.",
+    schema({ ...target, source: string, parameters }, ["modelFile", "expectedRevision", "source"]), call("program"));
   register("cad_context",
     "Read the shared scene, active object, component, selections, editing feature, rollback position and suggested commands. Supply featureId for upstream and downstream impact, command or group for applicable inputs and unmet prerequisites.",
     schema({ ...target, featureId: string, command: string, group: string }, ["modelFile", "expectedRevision"]), call("context"));
@@ -238,7 +235,7 @@ export function apply(ctx) {
   register("cad_redo", "Reapply the last undone revision.", schema(target), call("redo"));
   register(
     "cad_execute",
-    "Execute shared commands atomically. Supply operations for modeling OR requests for queries and exports (optional candidate runId). Use set_parameter with a number or {expression:'width / 2'}. Optional constraints (min, max, exclusiveMin, exclusiveMax, integer, nonzero) persist across edits. Omit to retain, supply {} to clear declared limits. Command bounds still apply. Example operations: [{op:'upsert',id:'rim',name:'Rim',command:'sketch.circle',inputs:{radius:8}},{op:'upsert',id:'boss',name:'Boss',command:'part.extrude',inputs:{profile:'@rim',height:4}}]. Features reference earlier objects, @base references the pinned input model. New features become active unless inserted before another. Use activate to change output. Suppress blocks dependents. Use repair with id, field and value to replace a failed reference. Use component to create or rename a group, assign to move a feature, roll with id to pause after a feature and insert there, roll without id to resume. Include summary for writes. Use commit:false for a candidate, cad_commit to publish. Example requests: [{command:'measure.volume',inputs:{body:'@boss'}}].",
+    "Execute shared commands atomically. Supply operations for modeling OR requests for queries and exports (optional candidate runId). Use set_parameter with a number or {expression:'width / 2'}. Optional constraints (min, max, exclusiveMin, exclusiveMax, integer, nonzero) persist across edits. Omit to retain, supply {} to clear declared limits. Command bounds still apply. set_parameter accepts unit and properties. properties sets metadata by object graph key or UID. requirement persists a named check (optional target feature ID and source) across rebuilds without blocking a revision. remove_requirement removes it. Topology inputs support {ref,kind,derivedFrom:source} or newSince:source; source is a feature or topology reference. An array instance may be addressed by object UID instead of item index. Example operations: [{op:'upsert',id:'rim',name:'Rim',command:'sketch.circle',inputs:{radius:8}},{op:'upsert',id:'boss',name:'Boss',command:'part.extrude',inputs:{profile:'@rim',height:4}}]. Features reference earlier objects, @base references the pinned input model. New features become active unless inserted before another. Use activate to change output. Suppress blocks dependents. Use repair with id, field and value to replace a failed reference. Use component to create or rename a group, assign to move a feature, roll with id to pause after a feature and insert there, roll without id to resume. Include summary for writes. Use commit:false for a candidate, cad_commit to publish. Example requests: [{command:'measure.volume',inputs:{body:'@boss'}}].",
     schema({ ...readTarget, ...buildOptions, operations: featureOperationsSchema, requests: requestsSchema, summary }, ["modelFile", "expectedRevision"]),
     call("execute"),
   );
@@ -274,8 +271,8 @@ export function apply(ctx) {
   );
   register(
     "cad_compare",
-    "Compare a saved base revision to a saved targetRevision or an unpublished candidate runId for the same model. Supply exactly one of targetRevision and runId. Read-only. Reports the volume (mm3) and world-space bounds (mm) of material added to and removed from the base to reach the target, or null for an empty region. For two assemblies it also reports geometrically changed members by stable ID, including changes masked by overlapping parts. Use cad_check for dimensions and requirements.",
-    schema({ modelFile, baseRevision: savedRevision, targetRevision: savedRevision, runId: string }, ["modelFile", "baseRevision"]),
+    "Compare a saved base revision to a saved targetRevision (optionally in targetModelFile) or a pending runId in the same model. Supply exactly one of targetRevision and runId. Read-only. Reports the volume (mm3) and world-space bounds (mm) of material added to and removed from the base to reach the target, or null for an empty region. For two assemblies it also reports geometrically changed members by stable ID, including changes masked by overlapping parts. Use cad_check for dimensions and requirements.",
+    schema({ modelFile, baseRevision: savedRevision, targetRevision: savedRevision, targetModelFile: modelFile, runId: string }, ["modelFile", "baseRevision"]),
     call("compare_geometry"),
   );
   register(
