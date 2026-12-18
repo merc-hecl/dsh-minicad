@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { Readable } from "node:stream";
-import { basename } from "node:path";
+import { basename, relative } from "node:path";
 import { createModelOpener } from "./model-open.js";
 export const inject = [
   "connection",
@@ -53,6 +53,7 @@ export async function apply(ctx, config = {}) {
     ...(config.dataDir ? {} : { dataDir: undefined }),
   });
   const bySession = new Map(),
+    forkBindings = new Map(),
     lastError = new Map(),
     active = new Map(),
     building = new Map(),
@@ -82,6 +83,7 @@ export async function apply(ctx, config = {}) {
   };
   const modelOpener = createModelOpener(ctx, config, call);
   const projectForSession = async (sessionId) => {
+    await forkBindings.get(sessionId);
     const p = await call("by_session", { sessionId });
     bySession.set(sessionId, p.id);
     await alignDirectory(p, undefined, [sessionId]);
@@ -134,19 +136,32 @@ export async function apply(ctx, config = {}) {
       }),
     )
     .catch((error) => ctx.logger.warn(`MiniCAD: ${error.message}`));
-  ctx.on("session/created", (session) => {
-    if (!session.header.isSeeded || !session.header.parentSession || session.header.origin === "subagent") return;
-    startup.then(async () => {
-      const projectId = bySession.get(session.header.parentSession);
-      if (!projectId || disposed || bySession.has(session.id)) return;
-      const project = await call("bind", { projectId, sessionId: session.id });
-      bySession.set(session.id, projectId);
-      await alignDirectory(project, undefined, [session.id]);
-    }).catch(error => ctx.logger.warn(`MiniCAD fork binding: ${error.message}`));
+  async function bindFork(session) {
+    await startup;
+    if (disposed || bySession.has(session.id)) return;
+    const { parentSession, agentPreset } = session.header;
+    let projectId = bySession.get(parentSession);
+    if (!parentSession && agentPreset === "minicad") {
+      const directory = ctx.workingDirectory.get(session);
+      const projects = await call("list");
+      projectId = projects.find(project => relative(project.directory, directory) === "")?.id;
+    }
+    if (!projectId || disposed) return;
+    const project = await call("bind", { projectId, sessionId: session.id });
+    bySession.set(session.id, projectId);
+    await alignDirectory(project, undefined, [session.id]);
+  }
+  ctx.on("session/created", session => {
+    if (!session.header.isSeeded || session.header.origin === "subagent") return;
+    const binding = bindFork(session);
+    forkBindings.set(session.id, binding);
+    binding.catch(error => ctx.logger.warn(`MiniCAD fork binding: ${error.message}`))
+      .finally(() => forkBindings.delete(session.id));
   });
   ctx.on("session/event", (session, event) => {
     if (event.type !== "user/message" || event.data.source.kind !== "user") return;
     startup.then(async () => {
+      await forkBindings.get(session.id);
       const projectId = bySession.get(session.id);
       if (!projectId || disposed) return;
       await call("message", { projectId, role: "user" });
@@ -228,19 +243,16 @@ export async function apply(ctx, config = {}) {
       return createSession(project);
     }
     if (method === "select_session") {
+      await forkBindings.get(args.sessionId);
       const project = await call("select_session", args);
       await alignDirectory(project, signal);
       return project;
     }
-    if (method === "fork_session") {
+    if (method === "prepare_session_fork") {
       const project = await call("get", { projectId: args.projectId });
       if (!project.sessions.includes(args.sessionId)) throw localizedError("会话不属于当前设计", "session does not belong to this design");
       if (active.has(project.id)) throw localizedError("当前设计正在构建，请稍后重试", "This design is being built. Try again when it finishes.");
-      const created = await ctx.sessionController.fork({ sessionId: args.sessionId, increaseTitle: true, allowMigration: false });
-      const bound = await call("bind", { projectId: project.id, sessionId: created.sessionId });
-      bySession.set(created.sessionId, project.id);
-      await alignDirectory(bound, signal);
-      return bound;
+      return { sessionId: args.sessionId };
     }
     if (method === "rename") return relocateDesign(method, args, signal);
     if (method === "fork_project") {

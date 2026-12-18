@@ -9,8 +9,8 @@ import { SessionActionMenu } from "./session-action-menu.jsx";
 import { errorKey } from "../shared/errors.js";
 
 export function DesignNavigator({ projects, selected, currentSessionId, language, t, onOpen, onCreate,
-  onRename, onFork, onNewSession, onForkSession, onRenameSession, onRemove, onReference,
-  attachments, pickerBusy, sessionState, workspaceState, renderTaskSlot, contextMenus, shortcutCatalog }) {
+  onRename, onFork, onNewSession, onRenameSession, onRemove, onReference,
+  attachments, pickerBusy, sessionState, sessionStatuses, workspaceState, renderTaskSlot, contextMenus, shortcutCatalog }) {
   const [expanded, setExpanded] = useState({});
   const [archivedFilter, setArchivedFilter] = useState("hide-archived");
   const [search, setSearch] = useState(false), [query, setQuery] = useState("");
@@ -32,9 +32,11 @@ export function DesignNavigator({ projects, selected, currentSessionId, language
   useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 60000); return () => clearInterval(timer); }, []);
   const archived = new Set(workspaceState.archivedSessionIds);
   const pins = workspaceState.pinnedSessionIds;
+  const running = id => sessionStatuses.get(id)?.running ?? sessionState.byId[id]?.running;
   const actions = (name, props) => {
     const slots = { "sidebar.workspaces.session.row.action": "minicad.session.rowActions",
-      "sidebar.session.row.leading": "minicad.session.leading", "sidebar.session.row.hover": "minicad.session.hover" };
+      "sidebar.session.row.leading": "minicad.session.leading", "sidebar.session.row.trailing": "minicad.session.trailing",
+      "sidebar.session.row.hover": "minicad.session.hover" };
     return slots[name] ? renderTaskSlot(slots[name], props) : null;
   };
   const queryText = query.trim().toLocaleLowerCase();
@@ -90,10 +92,13 @@ export function DesignNavigator({ projects, selected, currentSessionId, language
         const sessions = project.sessions.flatMap(id => {
           const session = sessionState.byId[id];
           if (!session) return [];
+          const status = sessionStatuses.get(id);
+          const pending = status?.pendingInteraction?.kind;
           return [{ id, title: session.title || "", blank: session.blank,
-            updatedAt: session.updatedAt, running: session.running,
-            runningSubagentCount: sessionState.projectionsBySession[id]?.values.subagentCatalog?.filter(child => sessionState.byId[child.id]?.running).length || 0,
-            completed: false, archived: archived.has(id), pinned: pins.includes(id) }];
+            updatedAt: session.updatedAt, running: running(id),
+            runningSubagentCount: sessionState.projectionsBySession[id]?.values.subagentCatalog?.filter(child => running(child.id)).length || 0,
+            pendingInteraction: ["approval", "plan-review", "question"].includes(pending) ? pending : undefined,
+            unread: status?.completionUnread, failed: status?.completionFailed, archived: archived.has(id), pinned: pins.includes(id) }];
         }).filter(session => (archivedFilter === "show-archived" || session.archived === (archivedFilter === "only-archived"))
           && (!session.blank || session.id === project.activeSessionId)
           && (!queryText || matchesFolder || session.title.toLocaleLowerCase().includes(queryText)));
@@ -118,10 +123,10 @@ export function DesignNavigator({ projects, selected, currentSessionId, language
               select: id => id === "save-as" ? onFork(project) : onReference(id),
             }} t={navigationT} />
           {open && sessions.map(session => <TaskRow key={session.id} node={session} currentId={currentSessionId} now={now}
-            onOpen={() => { if (!session.archived && session.id !== currentSessionId) onOpen(project.id, session.id); }}
+            onOpen={() => { if (!session.archived && session.id !== currentSessionId) onOpen(project.id, session.id, "select"); }}
             renderMenu={props => <SessionActionMenu {...props} sessionId={session.id} displayTitle={session.title}
               contextMenus={contextMenus} shortcuts={shortcuts} renderSlot={renderTaskSlot}
-              onRename={onRenameSession} onFork={onForkSession} />}
+              onRename={onRenameSession} onFork={id => onOpen(project.id, id, "fork")} />}
             onRenameRequest={onRenameSession} renderSlot={actions} t={navigationT} />)}
         </div>;
       })}

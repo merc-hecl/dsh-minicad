@@ -41,13 +41,15 @@ function latestLiveTool(members, nodes) {
 }
 
 export function Composer({ renderFactorySlot, useSession, useInput, useSessionStatus, useProjection, useChat, useConversation, sessionId,
-  onSubmitted, onSessionState, onRestored, minicadT, chatT, modelDirectory, record, loadEarlier }) {
+  onSubmitted, onSessionState, onRestored, minicadT, chatT, modelDirectory, record, readingReady, markRead, loadEarlier, loadThrough }) {
   const session = useSession(s => s);
   const input = useInput(s => s);
   const models = useSyncExternalStore(modelDirectory.subscribe, modelDirectory.getSnapshot);
   const modelName = models.groups.find(group => group.id === models.current?.provider)
     ?.models.find(model => model.id === models.current?.model)?.name;
   const interaction = useSessionStatus(s => s.get(sessionId)?.pendingInteraction);
+  const canMarkRead = useSyncExternalStore(readingReady.subscribe, readingReady.getSnapshot);
+  const outline = useProjection("turnOutline");
   const todos = useProjection("todos") ?? EMPTY_TODOS;
   const chat = useChat(s => s);
   const conversation = useConversation(s => s);
@@ -65,6 +67,29 @@ export function Composer({ renderFactorySlot, useSession, useInput, useSessionSt
   }, [nativeMount, record.open, record.open ? readerTarget : null]);
   const turnId = chat.timeline.turnOrder.at(-1);
   const turn = chat.timeline.turns.get(turnId);
+  const latestCompletion = chat.timeline.turnOrder.findLast(id => chat.timeline.turns.get(id)?.end);
+  const readable = record.open && session.openState === "open" && canMarkRead && turnId !== undefined;
+  useEffect(() => {
+    if (!readable) return;
+    let frame;
+    const stop = () => {
+      window.removeEventListener("focus", schedule);
+      document.removeEventListener("visibilitychange", schedule);
+      cancelAnimationFrame(frame);
+    };
+    function schedule() {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        if (document.visibilityState !== "visible" || !document.hasFocus()) return;
+        stop();
+        markRead(sessionId);
+      });
+    }
+    window.addEventListener("focus", schedule);
+    document.addEventListener("visibilitychange", schedule);
+    schedule();
+    return stop;
+  }, [readable, sessionId, latestCompletion, markRead]);
   const grouped = conversation.views.grouped("chat");
   const group = grouped?.entries.findLast(entry => entry.kind === "group"
     && grouped.groupSource(entry.key).getSnapshot()?.data.turn === turnId);
@@ -109,7 +134,8 @@ export function Composer({ renderFactorySlot, useSession, useInput, useSessionSt
   return <SessionRecordContext.Provider value={record.open}>
       <div ref={inlineHost} className="mc-inline-composer-host" />
       {createPortal(renderFactorySlot("conversation.content", { variant: "embedded", phase: "active", hero: false }, { slots: COMPOSER_SLOTS }), nativeMount)}
-      {record.host && createPortal(<SessionRecord {...record} turns={chat.navigation.items()} session={session} empty={!chat.timeline.turnOrder.length} waiting={!!interaction}
-        loadEarlier={loadEarlier} onReaderTarget={setReaderTarget} t={minicadT} />, record.host)}
+      {record.host && createPortal(<SessionRecord {...record} loaded={chat.navigation.items()} outline={outline}
+        inheritedFolded={conversation.inheritedHistoryFolded} session={session} waiting={!!interaction}
+        loadEarlier={loadEarlier} loadThrough={loadThrough} onReaderTarget={setReaderTarget} t={minicadT} chatT={chatT} />, record.host)}
   </SessionRecordContext.Provider>;
 }

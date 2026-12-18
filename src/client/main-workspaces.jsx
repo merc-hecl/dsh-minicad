@@ -27,9 +27,39 @@ export function createDesignCatalog(read) {
   };
 }
 
-function MainWorkspaces({ NativeBrowser, catalog, request, minicadT, ...props }) {
+function designMenuTarget(target) {
+  if (target?.kind !== "workspace" || !target.value.workspaceId.startsWith("minicad:")) return target;
+  return { kind: "minicad.design", value: target.value };
+}
+
+function designMenu(contextMenus, catalog, setAction, t) {
+  return contextMenus.register({
+    id: "minicad.design", target: "minicad.design", order: 100,
+    async resolve(value, signal) {
+      const { workspaceId, displayTitle } = value;
+      const design = catalog.getSnapshot().find(item => designKey(item.id) === workspaceId);
+      if (!design) return [];
+      const menu = contextMenus.resolve({ kind: "workspace", value });
+      signal.addEventListener("abort", () => queueMicrotask(menu.dispose), { once: true });
+      await menu.ready;
+      const request = action => setAction({ action, workspaceId, displayTitle, storedTitle: design.title });
+      const adapt = item => {
+        if (item.id === "workspace.rename/rename") return { ...item, run: () => request("rename") };
+        if (item.id === "workspace.delete/delete") return { ...item, label: t("removeDesign"), run: () => request("delete") };
+        if (item.children) return { ...item, children: item.children.map(adapt) };
+        return { ...item, run: () => menu.select(item.id) };
+      };
+      return menu.source.getSnapshot().map(adapt);
+    },
+  });
+}
+
+function MainWorkspaces({ NativeBrowser, catalog, request, minicadT, contextMenus, ...props }) {
   const designs = useSyncExternalStore(catalog.subscribe, catalog.getSnapshot);
   const native = props.useWorkspaces(state => state);
+  const nativeAction = props.useWorkspaceActionRequest(value => value);
+  const [designAction, setDesignAction] = useState(null);
+  useEffect(() => designMenu(contextMenus, catalog, setDesignAction, minicadT), [contextMenus, catalog, minicadT]);
   const [order, setOrder] = useState(savedOrder);
   const [error, setError] = useState(null);
   useEffect(() => {
@@ -66,6 +96,20 @@ function MainWorkspaces({ NativeBrowser, catalog, request, minicadT, ...props })
     return result;
   };
   return <><NativeBrowser {...props} useWorkspaces={select => select(workspaces)}
+    useContextMenu={() => {
+      const menu = props.useContextMenu();
+      return { getTriggerProps: (target, ...args) => menu.getTriggerProps(designMenuTarget(target), ...args) };
+    }}
+    renderFactorySlot={(name, input, options) => props.renderFactorySlot(name, name === "contextMenu.button"
+      ? { ...input, target: designMenuTarget(input.target) } : input, options)}
+    useWorkspaceActionRequest={select => select(designAction ?? nativeAction)}
+    settleWorkspaceAction={() => designAction ? setDesignAction(null) : props.settleWorkspaceAction()}
+    t={(key, values) => {
+      if (designAction && key === "delete.workspace") return minicadT("removeDesign");
+      if (designAction && key === "delete.desc") return minicadT("removeDesignDescription", values);
+      if (designAction && key === "rename.workspace.title") return minicadT("renameDesign");
+      return props.t(key, values);
+    }}
     startSession={(id, options) => {
       const design = byKey.get(id);
       if (!design) return props.startSession(id, options);
@@ -114,12 +158,13 @@ export function mirrorNativeSlot(ctx, target, source, select = () => true, adapt
 }
 
 export function registerMainWorkspaces(ctx, catalog, request) {
+  const minicadT = ctx.locale.bind("minicad");
   ctx.slots.inject("sidebar.workspaces", () => {
     let source, dispose;
     const alias = name => `minicad.main.${name}`;
     function MiniCADWorkspaces(props) {
       return <MainWorkspaces {...props} NativeBrowser={source.component} catalog={catalog} request={request}
-        minicadT={ctx.locale.bind("minicad")}
+        minicadT={minicadT} contextMenus={ctx.contextMenus}
         renderSlot={(name, args, options) => props.renderSlot(alias(name), args, options)} />;
     }
     const sync = () => {
@@ -136,6 +181,6 @@ export function registerMainWorkspaces(ctx, catalog, request) {
     return () => { unsubscribe(); dispose?.(); };
   });
   for (const name of ["sidebar.workspaces.directoryFlow",
-    "sidebar.workspaces.session.row.action", "sidebar.session.row.leading", "sidebar.session.row.hover"])
+    "sidebar.workspaces.session.row.action", "sidebar.session.row.leading", "sidebar.session.row.trailing", "sidebar.session.row.hover"])
     mirrorNativeSlot(ctx, `minicad.main.${name}`, name);
 }

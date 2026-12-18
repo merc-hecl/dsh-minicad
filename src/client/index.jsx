@@ -23,7 +23,7 @@ function decodePreviewPayload(encoded) {
 }
 
 export const inject = [
-  "slots", "layout", "locale", "sessions", "conversation", "uiWorkspace", "workspaces", "shortcuts", "inputTriggers", "uiConversation", "contextMenus", "modelDirectories",
+  "slots", "layout", "locale", "sessions", "conversation", "uiWorkspace", "workspaces", "shortcuts", "inputTriggers", "uiConversation", "contextMenus", "modelDirectories", "uiSession", "uiSession.sessionStatus",
 ];
 export function apply(ctx) {
   ctx.effect(
@@ -39,6 +39,12 @@ export function apply(ctx) {
   }, "minicad: styles");
   const t = ctx.locale.bind("minicad");
   const chatT = ctx.locale.bind("chat");
+  const workspaceT = ctx.locale.bind("workspace");
+  const sessionStatus = ctx.uiSession.sessionStatus;
+  const markRead = sessionId => {
+    if (!sessionStatus.getSnapshot().get(sessionId)?.completionUnread) return;
+    sessionStatus.mark(sessionId, false).catch(() => ctx.contextMenus.notify(workspaceT("toast.readingFailed")));
+  };
   const locale = {
     subscribe: (fn) => ctx.locale.subscribe(fn),
     getSnapshot: () => ctx.locale.getSnapshot(),
@@ -149,12 +155,13 @@ export function apply(ctx) {
           } } },
           "minicad.contextMenu.icon": { kind: "keyed", scope: "root" },
           "minicad.session.rowActions": { kind: "list", scope: "root" },
-          "minicad.session.leading": { kind: "list", scope: "root" },
+          "minicad.session.leading": { kind: "list", scope: "root", inline: true },
+          "minicad.session.trailing": { kind: "list", scope: "root", inline: true },
           "minicad.session.hover": { kind: "list", scope: "root" },
           "minicad.session.renameDialog": { kind: "single", scope: "root" },
         },
       },
-      ({ SessionProvider, renderSlot }) => (
+      ({ SessionProvider, renderSlot, useSessionStatus }) => (
         <React.Suspense fallback={<div className="mc-workbench"><div className="mc-empty"><span role="status" className="mc-loading"><StateDot state="ongoing" />{t("loading")}</span></div></div>}>
         <Workbench
           t={t}
@@ -165,10 +172,12 @@ export function apply(ctx) {
           addGeometryReference={addGeometryReference}
           focusComposer={focusComposer}
           SessionProvider={SessionProvider}
+          useSessionStatus={useSessionStatus}
+          forkSession={id => ctx.uiWorkspace.forkSession(id, undefined, { allowMigration: false })}
           renderSlot={renderSlot}
           contextMenus={ctx.contextMenus}
           shortcutCatalog={ctx.shortcuts.catalog}
-          retainSession={(id) => ctx.sessions.retain(id, { source: "minicad" })}
+          retainSession={(id) => ctx.sessions.retain(id, { source: "minicad", facets: { conversation: true } })}
           sessionCatalog={{ subscribe: listener => ctx.sessions.list.subscribe(listener), getSnapshot: () => ctx.sessions.list.getSnapshot() }}
           workspaceCatalog={{ subscribe: listener => ctx.workspaces.list.subscribe(listener), getSnapshot: () => ctx.workspaces.list.getSnapshot() }}
           renameConversation={async (sessionId, title) => {
@@ -183,7 +192,9 @@ export function apply(ctx) {
   ctx.slots.inject("minicad.composer", () =>
     ctx.slots.register({ name: "minicad.composer",
       inject: sessionId => ({ modelDirectory: ctx.modelDirectories.directoryFor(sessionId).store,
+        readingReady: sessionStatus.readingReady, markRead,
         loadEarlier: () => ctx.sessions.binding(sessionId).session.loadOlder(),
+        loadThrough: seq => ctx.sessions.binding(sessionId).session.loadThrough(seq),
       }),
     }, props => <Composer {...props} minicadT={t} chatT={chatT} />),
   );
@@ -194,8 +205,9 @@ export function apply(ctx) {
   mirror("minicad.contextMenu.icon", "contextMenu.icon");
   mirror("minicad.session.rowActions", "sidebar.workspaces.session.row.action");
   mirror("minicad.session.leading", "sidebar.session.row.leading");
+  mirror("minicad.session.trailing", "sidebar.session.row.trailing");
   mirror("minicad.session.hover", "sidebar.session.row.hover");
-  mirror("minicad.session.renameDialog", "shell.overlay", entry => entry.component.name === "SessionRenameDialog", props => ({
+  mirror("minicad.session.renameDialog", "shell.overlay", entry => entry.options.id === "workspace.session-rename", props => ({
     useRenameRequest: select => select(props.renameTarget), settleSessionRename: props.onSettleRename,
     renameSession: props.onRenameSession,
   }));

@@ -1,5 +1,5 @@
-import React, { useCallback, useLayoutEffect, useRef, useState } from "react";
-import { Button, StateDot, IconCloseOutlineRegular, IconChevronLeftOutlineRegular,
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Button, IconCloseOutlineRegular, IconChevronLeftOutlineRegular,
   IconChevronRightOutlineRegular } from "@deepseek-ai/dsh-client-ui-primitives";
 
 const widthKey = "minicad.sessionRecord.width";
@@ -8,13 +8,22 @@ const savedWidth = () => {
   return Number.isFinite(value) && value > 0 ? value : undefined;
 };
 
-export function SessionRecord({ open, title, turns, session, empty, waiting, onClose, onReaderTarget, loadEarlier, t }) {
+export function SessionRecord({ open, title, loaded, outline, inheritedFolded, session, waiting, onClose, onReaderTarget, loadEarlier, loadThrough, t, chatT }) {
   const closeButton = useRef(null), reader = useRef(null), panel = useRef(null), drag = useRef(null);
+  const turns = useMemo(() => {
+    if (!open || inheritedFolded || !outline?.length) return loaded;
+    const byTurn = new Map(outline.map(({ turn, seq }) => [turn, { turn, seq }]));
+    for (const item of loaded) byTurn.set(item.turn, item);
+    return [...byTurn.values()].sort((a, b) => a.turn - b.turn);
+  }, [open, inheritedFolded, outline, loaded]);
   const [width, setWidth] = useState(savedWidth);
   const [selected, setSelected] = useState(null);
   const selectedIndex = selected === null ? turns.length - 1 : turns.findIndex(turn => turn.turn === selected);
   const index = selectedIndex < 0 ? turns.length - 1 : selectedIndex;
   const active = turns[index];
+  const targetSeq = active?.seq;
+  const canLoad = session.openState === "open" && session.hasMore && !inheritedFolded;
+  const loadFailed = session.historyLoadStatus === "error";
   const mountReader = useCallback(element => { reader.current = element; onReaderTarget(element); }, [onReaderTarget]);
   const bounds = () => {
     const max = panel.current.parentElement.clientWidth;
@@ -40,21 +49,27 @@ export function SessionRecord({ open, title, turns, session, empty, waiting, onC
     if (open) closeButton.current?.focus({ preventScroll: true });
     else { setSelected(null); finishResize(); }
   }, [open]);
+  useEffect(() => {
+    if (!open || !canLoad || targetSeq === undefined || session.loadingOlder || loadFailed) return;
+    loadThrough(targetSeq);
+  }, [open, canLoad, targetSeq, session.loadingOlder, loadFailed, loadThrough]);
   useLayoutEffect(() => {
-    if (!open || !active) return;
+    if (!open || !active || targetSeq !== undefined) return;
     const element = reader.current;
     const navigate = () => {
-      const row = [...element.querySelectorAll(`[data-chat-turn="${active.turn}"]`)]
-        .find(item => !item.closest("[hidden]"));
+      const rows = [...element.querySelectorAll(`[data-chat-turn="${active.turn}"]`)]
+        .filter(item => !item.closest("[hidden]"));
+      const row = rows.find(item => item.dataset.chatNodeKey === active.anchorKey) ?? rows[0];
       if (!row) return false;
       row.scrollIntoView({ block: "start", inline: "nearest", behavior: "instant" });
       return true;
     };
-    if (navigate()) return;
     const observer = new MutationObserver(() => { if (navigate()) observer.disconnect(); });
-    observer.observe(element, { childList: true, subtree: true });
-    return () => observer.disconnect();
-  }, [open, active?.turn, selected]);
+    const frame = requestAnimationFrame(() => {
+      if (!navigate()) observer.observe(element, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden"] });
+    });
+    return () => { cancelAnimationFrame(frame); observer.disconnect(); };
+  }, [open, active?.turn, active?.anchorKey, targetSeq, selected]);
   const choose = next => setSelected(next === turns.length - 1 ? null : turns[next].turn);
   return <section className="mc-session-record" hidden={!open} aria-label={t("sessionRecord")}>
     <article id="mc-session-reader" ref={panel} className="mc-session-reader mc-panel" data-waiting={waiting || undefined}
@@ -84,8 +99,9 @@ export function SessionRecord({ open, title, turns, session, empty, waiting, onC
       <header className="mc-session-reader-bar">
         <strong title={title}>{t("sessionRecord")}</strong>
         <div className="mc-session-reader-actions">
-          {session.hasMore && <Button variant="ghost" size="sm" disabled={session.loadingOlder} onClick={loadEarlier}>
-            {t(session.loadingOlder ? "loading" : "earlierConversation")}
+          {canLoad && <Button variant="ghost" size="sm" disabled={session.loadingOlder}
+            onClick={() => targetSeq === undefined ? loadEarlier() : loadThrough(targetSeq)}>
+            {loadFailed ? chatT("chat.retryOlder") : t(session.loadingOlder ? "loading" : "earlierConversation")}
           </Button>}
           <Button ref={closeButton} variant="ghost" size="sm" icon={<IconCloseOutlineRegular size={16} />}
             aria-label={t("closeSessionRecord")} onClick={onClose} />
@@ -93,8 +109,8 @@ export function SessionRecord({ open, title, turns, session, empty, waiting, onC
       </header>
       <div className="mc-session-reader-content">
         <div ref={mountReader} className="mc-session-reader-mount" />
-        {empty && <div className="mc-session-reader-empty" role="status">
-          {session.openState === "loading" ? <><StateDot state="ongoing" />{t("loading")}</> : t("noConversationHistory")}
+        {!turns.length && session.blank && session.openState === "open" && <div className="mc-session-reader-empty" role="status">
+          {t("noConversationHistory")}
         </div>}
       </div>
       <footer className="mc-session-timeline" aria-label={t("conversationTurns")}>

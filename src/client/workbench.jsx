@@ -73,7 +73,7 @@ const Btn = ({ children, icon: Icon, label, className = "", ...props }) => {
 
 export function Workbench({
   locale, t, enter, back, request, addGeometryReference, focusComposer, SessionProvider, renderSlot, retainSession, sessionCatalog, workspaceCatalog, renameConversation,
-  contextMenus, shortcutCatalog,
+  contextMenus, shortcutCatalog, useSessionStatus, forkSession,
 }) {
   const workbench = useRef(null);
   const dock = useRef(null);
@@ -109,6 +109,7 @@ export function Workbench({
   }, []);
   const [picker, setPicker] = useState(null);
   const sessionState = useSyncExternalStore(sessionCatalog.subscribe, sessionCatalog.getSnapshot);
+  const sessionStatuses = useSessionStatus(state => state);
   const workspaceState = useSyncExternalStore(workspaceCatalog.subscribe, workspaceCatalog.getSnapshot);
   const [renameTarget, setRenameTarget] = useState(null);
   const [renameDesignId, setRenameDesignId] = useState("");
@@ -260,22 +261,17 @@ export function Workbench({
       await refreshList();
     });
   }
-  async function openConversation(projectId, sessionId) {
+  async function openConversation(projectId, sessionId, operation) {
     await action(async () => {
+      if (operation === "fork") {
+        await api("prepare_session_fork", { projectId, sessionId });
+        sessionId = await forkSession(sessionId);
+      }
       await api("select_session", { projectId, sessionId });
       if (selection.current === projectId) {
         setActiveTool(null);
         setProject(await api("get", { projectId }));
       } else await load(projectId);
-      await refreshList();
-    });
-  }
-  async function forkConversation(sessionId) {
-    const task = projects.find(item => item.sessions.includes(sessionId));
-    await action(async () => {
-      await api("fork_session", { projectId: task.id, sessionId });
-      if (selection.current === task.id) { setActiveTool(null); setProject(await api("get", { projectId: task.id })); }
-      else await load(task.id);
       await refreshList();
     });
   }
@@ -342,7 +338,7 @@ export function Workbench({
   useEffect(() => {
     if (!project || !workspaceState.archivedSessionIds.includes(project.activeSessionId)) return;
     const next = project.sessions.find(id => !workspaceState.archivedSessionIds.includes(id));
-    if (next) openConversation(project.id, next);
+    if (next) openConversation(project.id, next, "select");
     else clearSelection();
   }, [workspaceState.archivedSessionIds, project?.id, project?.activeSessionId]);
   const activeSessionId = project?.activeSessionId;
@@ -1047,9 +1043,9 @@ export function Workbench({
       <aside id="mc-design-library" className="mc-sidebar mc-panel" aria-label={t("projects")}
         aria-hidden={sidebarCollapsed} inert={sidebarCollapsed ? "" : undefined} data-instant={!pointerModality() || undefined}>
           <DesignNavigator projects={projects} selected={selected} currentSessionId={project?.activeSessionId} language={language} t={t}
-            sessionState={sessionState} workspaceState={workspaceState} renderTaskSlot={renderSlot}
+            sessionState={sessionState} sessionStatuses={sessionStatuses} workspaceState={workspaceState} renderTaskSlot={renderSlot}
             contextMenus={contextMenus} shortcutCatalog={shortcutCatalog}
-            onRenameSession={(sessionId, currentTitle) => setRenameTarget({ sessionId, currentTitle })} onForkSession={forkConversation}
+            onRenameSession={(sessionId, currentTitle) => setRenameTarget({ sessionId, currentTitle })}
             pickerBusy={!!picker || busy}
             onCreate={() => { if (!busy) { setError(null); setPicker({ type: "open" }); } }}
             onRename={task => { setError(null); setRenameDesignId(task.id); setValue(task.title); setModal("rename"); }}

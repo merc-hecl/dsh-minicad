@@ -83,7 +83,9 @@ export function DirectoryOpenAction(props) {
         await request("open_model", { projectId, modelFile, application: app.modelApp.id });
         localStorage.setItem(choiceKey, app.modelApp.id); setModelChoice(app.modelApp.id);
       } else {
-        await props.launch(id, absolutePath);
+        const outcome = await props.launch(id, absolutePath);
+        props.report(outcome);
+        if (outcome.kind !== "opened") return;
         props.choose(id);
         localStorage.removeItem(choiceKey); setModelChoice(null);
       }

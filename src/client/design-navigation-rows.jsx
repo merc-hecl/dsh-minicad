@@ -74,7 +74,8 @@ export const workspaceLocale = {
     "status.compact.approval": "待审批",
     "status.compact.planReview": "计划待审",
     "status.compact.answer": "待回答",
-    "status.completed": "已完成",
+    "status.unread": "未读",
+    "status.failed": "运行出错",
     "hover.created": "创建于 {time}",
     "hover.copied": "已复制",
     "date.ymd": "{y}年{m}月{d}日",
@@ -110,7 +111,8 @@ export const workspaceLocale = {
     "status.compact.approval": "Approval",
     "status.compact.planReview": "Plan review",
     "status.compact.answer": "Answer",
-    "status.completed": "Completed",
+    "status.unread": "Unread",
+    "status.failed": "Run failed",
     "hover.created": "Created {time}",
     "hover.copied": "Copied",
     "date.ymd": "{y}-{m}-{d}",
@@ -352,23 +354,14 @@ function sessionStatuses(node, t) {
 		case void 0: break;
 		default: return assertNever(node.pendingInteraction);
 	}
-	if (pending !== void 0) return subagents === void 0 ? [pending] : [pending, subagents];
-	if (node.running) {
-		const primary = {
-			state: "ongoing",
-			label: t("status.running")
-		};
-		return subagents === void 0 ? [primary] : [primary, subagents];
-	}
-	if (subagents !== void 0) return [subagents];
-	if (node.completed) return [{
-		state: "done",
-		label: t("status.completed")
-	}];
-	return [{
-		state: "idle",
-		label: t("status.idle")
-	}];
+	const statuses = [];
+	if (pending) statuses.push(pending);
+	else if (node.running) statuses.push({ state: "ongoing", label: t("status.running") });
+	if (subagents) statuses.push(subagents);
+	if (node.unread) statuses.push(node.failed
+		? { state: "error", label: t("status.failed") }
+		: { state: "done", label: t("status.unread") });
+	return statuses.length ? statuses : [{ state: "idle", label: t("status.idle") }];
 }
 function SessionStatusDots({ statuses }) {
 	return (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [(0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.StateDot, { state: statuses[0].state }), statuses.map((status) => (0, react_jsx_runtime.jsx)("span", {
@@ -453,6 +446,7 @@ function SessionNodeItem({ node, currentId, now, onOpen, onRenameRequest, render
 					"aria-hidden": primaryStatus.trailingLabel === void 0 ? void 0 : true,
 					children: primaryStatus.trailingLabel ?? timeLabel(row.updatedAt, now, t)
 				}),
+				renderSlot("sidebar.session.row.trailing", { sessionId: node.id }),
 				row.pinned && !row.archived && (0, react_jsx_runtime.jsx)(PinnedIndicator, { t }),
 				!row.blank && (0, react_jsx_runtime.jsxs)("span", {
 					className: Rows_module_css_default.rowActions,
