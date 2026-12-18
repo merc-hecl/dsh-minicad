@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button, StateDot, Tag, IconCloseOutlineRegular,
   IconChevronLeftOutlineRegular, IconChevronRightOutlineRegular, IconPlayOutlineRegular } from "@deepseek-ai/dsh-client-ui-primitives";
+import { ModelPicker } from "./inspection-panel.jsx";
 import { ErrorDetails } from "./workbench-dialog.jsx";
 import { revisionPath } from "./revision-path.js";
 import { errorDetail } from "../shared/errors.js";
@@ -60,7 +61,7 @@ function FrameThumbnail({ entry, load, selected, onSelect }) {
   </li>;
 }
 
-export function RevisionRecord({ project, entry, runs, historyError, historyLoading, request, t, language, disabled, onSelect, onClose, onPreview, onCurrent, onTimelapse, renderVersions }) {
+export function RevisionRecord({ project, entry, runs, historyError, historyLoading, request, t, language, disabled, onSelect, onModel, onClose, onPreview, onCurrent, onTimelapse, renderVersions }) {
   const [scope, setScope] = useState(entry ? "version" : "process");
   const [selectedRun, setSelectedRun] = useState(null), [selectedStep, setSelectedStep] = useState(null);
   const [design, setDesign] = useState(null);
@@ -151,11 +152,20 @@ export function RevisionRecord({ project, entry, runs, historyError, historyLoad
   return <section className="mc-revision-detail" aria-label={t("recordModel")}>
     <header className="mc-record-toolbar mc-panel">
       <strong>{t("versionLibrary")}{entry ? ` · v${entry.revision}` : ""}</strong>
+      <ModelPicker project={project} busy={disabled} onModel={onModel} t={t} />
       {entry && <Tag tone="neutral">{t(entry.revision === project.head ? "current" : "revisionPreview")}</Tag>}
       {focus?.runId && <Tag tone="neutral">{focus.label}</Tag>}
       {entry && <Button variant="ghost" size="sm" onClick={() => changeScope(scope === "version" ? "process" : "version")}>
         {t(scope === "version" ? "viewProcess" : "viewVersion")}
       </Button>}
+      {entry && scope === "version" && <Button variant="ghost" size="sm" disabled={disabled}
+        onClick={() => onSelect(entry.revision, "fork")}>{t("forkWorkspace")}</Button>}
+      {project.workspace && scope === "version" && <>
+        {entry?.revision === project.head && <Button variant="outline" size="sm" disabled={disabled}
+          onClick={() => onSelect(undefined, "adopt")}>{t("adoptWorkspace")}</Button>}
+        <Button variant="ghost" size="sm" disabled={disabled}
+          onClick={() => onSelect(undefined, "archive")}>{t("archiveWorkspace")}</Button>
+      </>}
       {canTimelapse && <Button variant="ghost" size="sm" icon={<IconPlayOutlineRegular size={14} />}
         disabled={disabled} onClick={() => onTimelapse(versionFocus?.revision ?? project.head)}>{t("timelapse")}</Button>}
       {entry && entry.revision !== project.head && <Button variant="ghost" size="sm"

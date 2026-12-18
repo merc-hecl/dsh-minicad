@@ -1,0 +1,118 @@
+import React, { useState } from "react";
+import { Button, DisclosureRow, Input, Switch } from "@deepseek-ai/dsh-client-ui-primitives";
+
+function Section({ title, children }) {
+  const [open, setOpen] = useState(false);
+  return <DisclosureRow expandable expandOnRowClick title={title} open={open} onToggle={() => setOpen(!open)}>
+    <div className="mc-command-stack">{children}</div>
+  </DisclosureRow>;
+}
+
+export function ObjectMetadata({ model, object, run, tr }) {
+  const properties = model.properties?.[object.id] ?? {};
+  const [name, setName] = useState(object.name);
+  const [material, setMaterial] = useState(properties.material ?? "");
+  return <div className="mc-command-stack">
+    <Input aria-label={tr("对象名称", "Object name")} value={name} onChange={e => setName(e.target.value)} />
+    <Input placeholder={tr("材料", "Material")} value={material} onChange={e => setMaterial(e.target.value)} />
+    <Button size="sm" variant="outline" disabled={!name.trim()} onClick={() => run({ operations: [
+      { op: "properties", object: object.id, properties: { ...properties, name, material } },
+    ] }, tr("对象属性", "Object properties") + " · " + name)}>{tr("保存属性", "Save properties")}</Button>
+  </div>;
+}
+
+export function ParameterTools({ parameter, target, request, run, tr, language }) {
+  const { id, constraints = {}, definition } = parameter;
+  const [min, setMin] = useState(String(constraints.min ?? ""));
+  const [max, setMax] = useState(String(constraints.max ?? ""));
+  const [integer, setInteger] = useState(!!constraints.integer);
+  const [unit, setUnit] = useState(parameter.unit ?? "");
+  const [samples, setSamples] = useState("");
+  const [items, setItems] = useState([]);
+  const [impact, setImpact] = useState([]);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const numbers = samples.trim().split(/[,，\s]+/).map(Number);
+  const limits = { ...constraints, integer, min: min.trim() ? Number(min) : undefined, max: max.trim() ? Number(max) : undefined };
+  const invalid = [limits.min, limits.max].some(x => x != null && !Number.isFinite(x)) || limits.min > limits.max;
+  async function read(method) {
+    setError("");
+    setBusy(true);
+    try {
+      if (method === "graph") {
+        const graph = await request(method, { ...target, revision: target.expectedRevision, root: "parameter:" + id });
+        setImpact(graph.nodes.filter(node => graph.downstream.includes(node.key) && node.kind !== "object"));
+      } else {
+        const result = await request(method, { ...target, cases: numbers.map(value => ({ id: String(value), parameters: { [id]: value } })) });
+        setItems(result.items);
+      }
+    } catch (failure) { setError(failure.localized?.[language] ?? failure.message); }
+    finally { setBusy(false); }
+  }
+  return <Section title={tr("参数属性", "Parameter properties") + " · " + id}>
+    <div className="mc-command-field"><span>{tr("单位", "Unit")}</span><Input value={unit} onChange={e => setUnit(e.target.value)} /></div>
+    <div className="mc-command-field"><span>≥</span><Input value={min} onChange={e => setMin(e.target.value)} /></div>
+    <div className="mc-command-field"><span>≤</span><Input value={max} onChange={e => setMax(e.target.value)} /></div>
+    <Switch label={tr("整数", "Integer")} checked={integer} onChange={setInteger} />
+    <div className="mc-command-actions">
+      <Button size="sm" variant="outline" disabled={invalid || busy} onClick={() => run({ operations: [
+        { op: "set_parameter", id, value: definition, unit: unit.trim(), constraints: limits },
+      ] }, tr("参数属性", "Parameter properties") + " · " + id)}>{tr("保存属性", "Save properties")}</Button>
+      <Button size="sm" variant="ghost" disabled={busy} onClick={() => read("graph")}>{tr("影响范围", "Impact")}</Button>
+    </div>
+    {impact.map(item => <span key={item.key}>{item.name}</span>)}
+    {Number.isFinite(definition) && <>
+      <Input placeholder={tr("参数值序列", "Parameter values")} value={samples} onChange={e => { setSamples(e.target.value); setItems([]); }} />
+      <Button size="sm" variant="outline" disabled={busy || !samples.trim() || !numbers.every(Number.isFinite)}
+        onClick={() => read("evaluate")}>{tr("批量试算", "Evaluate batch")}</Button>
+      {items.map(item => <span key={item.index}>{item.id} · {item.error
+        ? item.error.message?.[language] ?? item.error.code
+        : Number(item.metrics.volume.toFixed(4)) + " mm³" + (item.requirements.length
+          ? " · " + item.requirements.filter(r => r.status === "passed").length + "/" + item.requirements.length : "")}</span>)}
+    </>}
+    {error && <div role="alert">{error}</div>}
+  </Section>;
+}
+
+export function Requirements({ model, run, tr, Picker }) {
+  const [metric, setMetric] = useState("x");
+  const [target, setTarget] = useState("");
+  const [limit, setLimit] = useState("");
+  const [lower, setLower] = useState(false);
+  const rules = model.requirements ?? [];
+  const statuses = { passed: tr("通过", "Passed"), failed: tr("不满足", "Failed"), unresolved: tr("未解析", "Unresolved") };
+  const metrics = [
+    ...["x", "y", "z"].map(axis => ({ id: axis, label: tr("外形尺寸", "Overall size") + " " + axis.toUpperCase(), unit: "mm", measurement: { kind: "size", axis } })),
+    { id: "volume", label: tr("体积", "Volume"), unit: "mm³", measurement: { kind: "volume" } },
+    { id: "area", label: tr("面积", "Area"), unit: "mm²", measurement: { kind: "area" } },
+    { id: "holes", label: tr("孔数", "Holes"), measurement: { kind: "count", entityKind: "holes" } },
+    { id: "solids", label: tr("实体数", "Solids"), measurement: { kind: "count", entityKind: "solids" } },
+  ];
+  const targets = [{ id: "", label: tr("模型输出", "Model output") }, ...model.features.filter(f => f.output === "Part").map(f => ({ id: f.id, label: f.name }))];
+  const { label: name, unit, measurement } = metrics.find(item => item.id === metric);
+  return <Section title={tr("工程要求", "Requirements") + " · " + rules.length}>
+    {rules.map(rule => {
+      const result = rule.evidence?.result;
+      return <div className="mc-command-stack" key={rule.uid}>
+        <strong>{rule.name ?? rule.id} · {statuses[rule.status]}</strong>
+        {rule.target && <span>{targets.find(item => item.id === rule.target)?.label ?? rule.target}</span>}
+        {rule.evidence?.error && <span>{rule.evidence.error.message?.zh ? tr(rule.evidence.error.message.zh, rule.evidence.error.message.en) : rule.evidence.error.code}</span>}
+        {rule.source && <span>{rule.source}</span>}
+        {result && <span>{result.min != null && result.min + " ≤ "}{Number(result.value.toPrecision(8))}{result.max != null && " ≤ " + result.max} {result.unit === "count" ? "" : result.unit}</span>}
+        <Button size="sm" variant="ghost" onClick={() => run({ operations: [{ op: "remove_requirement", id: rule.id }] },
+          tr("删除工程要求", "Remove requirement") + " · " + (rule.name ?? rule.id))}>{tr("删除", "Remove")}</Button>
+      </div>;
+    })}
+    <Picker items={targets} label={targets[0].label} value={target} onChange={setTarget} />
+    <Picker items={metrics.map(({ id, label }) => ({ id, label }))} value={metric} onChange={setMetric} />
+    <div className="mc-command-field">
+      <Button size="sm" variant="outline" onClick={() => setLower(!lower)}>{lower ? "≥" : "≤"}</Button>
+      <Input placeholder={unit ?? name} value={limit} onChange={e => setLimit(e.target.value)} />
+    </div>
+    <Button size="sm" variant="outline" disabled={!limit.trim() || !Number.isFinite(Number(limit))}
+      onClick={() => run({ operations: [{ op: "requirement", id: crypto.randomUUID(), name, target: target || undefined,
+        check: { measurement, [lower ? "min" : "max"]: Number(limit) } }] }, name)}>
+      {tr("添加要求", "Add requirement")}
+    </Button>
+  </Section>;
+}

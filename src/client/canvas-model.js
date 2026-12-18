@@ -15,6 +15,7 @@ export function outputTargets(design, context) {
 
 export function sourceFeature(item, features) {
   const output = features.get(item.ref);
+  if (item.source) return [...features.values()].find(feature => feature.outputs?.some(o => o.uid === item.source)) ?? output;
   if (output?.command !== "part.compound" || output.inputs.bodies.length !== output.output.length) return output;
   const ref = output.inputs.bodies[item.item];
   return features.get(typeof ref === "string" ? ref.slice(1) : ref?.ref) ?? output;
@@ -36,6 +37,10 @@ function inputsOf(model, source, parameters) {
   return found;
 }
 
+function itemName(object, source) {
+  return object.source || !source || source.id === object.ref ? object.name : source.name;
+}
+
 export function canvasModel(project, language) {
   const model = project.design.featureModel;
   const view = project.context;
@@ -45,7 +50,7 @@ export function canvasModel(project, language) {
   const inputs = new Map();
   const objects = view.objects.filter(o => !o.selection && (o.visible || view.shown.includes(o.id))).map(o => {
     const source = sourceFeature(o, features);
-    const name = source && source.id !== o.ref ? source.name : o.name;
+    const name = itemName(o, source);
     const visible = view.shown.includes(o.id);
     if (visible && !inputs.has(source)) inputs.set(source, inputsOf(model, source, parameters));
     return { ...o, name, source, visible, inputs: visible && inputs.get(source) };

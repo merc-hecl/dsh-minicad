@@ -124,6 +124,7 @@ export const zh = {
   model: "模型",
 
   references: "参考图纸",
+  forkWorkspace: "新建工作空间", adoptWorkspace: "采用此版本", archiveWorkspace: "归档工作空间", archivedWorkspace: "已归档",
   versionLibrary: "版本库", versionMap: "版本地图", fitVersions: "适应全部",
   zoomIn: "放大", zoomOut: "缩小", actualSize: "原始大小",
   versionCount: "{count} 个版本",
@@ -288,6 +289,7 @@ export const en = {
   model: "Model",
 
   references: "References",
+  forkWorkspace: "Fork workspace", adoptWorkspace: "Adopt revision", archiveWorkspace: "Archive workspace", archivedWorkspace: "Archived",
   versionLibrary: "Version history", versionMap: "Version map", fitVersions: "Fit all",
   zoomIn: "Zoom in", zoomOut: "Zoom out", actualSize: "Actual size",
   versionCount: "Versions: {count}",

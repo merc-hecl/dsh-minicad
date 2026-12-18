@@ -378,7 +378,7 @@ body[data-ds-dark-theme] .mc-instrument-anchor { box-shadow: 0 0 0 1.5px #15181d
 .mc-diff-version { min-width: 0; }
 .mc-diff-versions .mc-diff-picker { gap: 6px; font-size: inherit; line-height: inherit; }
 .mc-diff-picker-label { flex: none; color: var(--mc-muted); }
-.mc-diff-picker-value { flex: none; min-width: 3ch; text-align: left; font-weight: 500; font-variant-numeric: tabular-nums; }
+.mc-diff-picker-value { min-width: 3ch; max-width: 22ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; font-weight: 500; font-variant-numeric: tabular-nums; }
 .mc-diff-picker > svg, .mc-diff-direction { flex: none; color: var(--mc-muted); }
 .mc-diff-legend { flex-wrap: wrap; }
 @container mc-diff (max-width: 520px) {

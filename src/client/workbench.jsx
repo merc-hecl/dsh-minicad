@@ -453,13 +453,13 @@ export function Workbench({
       if (alive.current) setBusy(false);
     }
   }
-  function selectRevision(revision) {
-    if (running || nativeRunning || revision === project.head) return;
+  function selectRevision(revision, workspaceAction) {
+    if (running || nativeRunning || (!workspaceAction && revision === project.head)) return;
     const captured = project, controller = loadController.current;
     return action(async () => {
-      const data = await api("restore", {
+      const data = await api(workspaceAction ? "workspace" : "restore", {
         projectId: captured.id, modelFile: captured.modelFile,
-        revision, expectedRevision: captured.head,
+        action: workspaceAction, revision, expectedRevision: captured.head,
       });
       if (controller.signal.aborted || selection.current !== captured.id || projectRef.current?.modelFile !== captured.modelFile) return;
       controller.abort();
@@ -476,6 +476,9 @@ export function Workbench({
     if (busy || running || nativeRunning || modelFile === project.modelFile) return;
     const captured = project, controller = loadController.current;
     return action(async () => {
+      if (versionLibraryOpen) dismissVersionLibrary();
+      const model = captured.models.find(m => m.modelFile === modelFile);
+      if (model?.workspace?.archived) await api("workspace", { projectId: captured.id, modelFile, expectedRevision: model.head, action: "reopen" });
       const data = await api("select_model", { projectId: captured.id, modelFile });
       if (controller.signal.aborted || selection.current !== captured.id) return;
       controller.abort();
@@ -781,7 +784,7 @@ export function Workbench({
       disabled: designBlocked || design?.geometryType === "mesh" || explode > 0,
       run: () => openTask(() => { setSelectionInstant(false); setSelecting(!selecting); }) },
     { id: "compare", label: t("compareVersion"), icon: IconCompareSplitOutlineRegular, selected: diffOpen, overflow: narrow,
-      disabled: !project || project.revisions.length < 2, run: () => openTask(() => { closeVersionLibrary(); setDiffOpen(!diffOpen); }) },
+      disabled: !project?.head || project.revisions.length < 2 && !project.models.some(m => m.head && m.modelFile !== project.modelFile), run: () => openTask(() => { closeVersionLibrary(); setDiffOpen(!diffOpen); }) },
     { id: "record", label: t("sessionRecord"), icon: IconFlatListOutlineRegular, selected: recordOpen, panelId: "mc-session-record-host", overflow: !wide,
       disabled: busy || !project?.activeSessionId || sessionReference?.sessionId !== project.activeSessionId,
       run: () => recordOpen ? closeSessionRecord() : openTask(openSessionRecord) },
@@ -1108,7 +1111,7 @@ export function Workbench({
       {diffOpen && project && <VersionDiff key={`${project.id}:${project.modelFile}`} project={project} request={request}
         onResult={setDiff} onClose={() => setDiffOpen(false)} t={t} language={language} />}
       {versionLibraryOpen && project && <VersionLibrary key={`${project.id}:${project.modelFile}`} project={project} progress={progress}
-        request={request} language={language} disabled={busy || running || nativeRunning} initialRevision={libraryInitial}
+        request={request} language={language} disabled={busy || running || nativeRunning} initialRevision={libraryInitial} onModel={selectModelFile}
         onClose={dismissVersionLibrary} onSelect={selectRevision} onPreview={setLibraryDesign} onTimelapse={openTimelapse} t={t} />}
       <div id="mc-session-record-host" className="mc-session-record-host" ref={setRecordHost} />
       <ConversationDock key={project?.activeSessionId || "none"} ref={dock} t={t} hidden={versionLibraryOpen}

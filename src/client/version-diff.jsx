@@ -5,6 +5,9 @@ import { errorDetail } from "../shared/errors.js";
 
 export function VersionDiff({ project, request, onResult, onClose, t, language }) {
   const versions = [...project.revisions].sort((a, b) => b.revision - a.revision);
+  const others = project.models.filter(m => m.head && m.modelFile !== project.modelFile);
+  const [targetFile, setTargetFile] = useState(versions.length === 1 ? others[0]?.modelFile : undefined);
+  const target = others.find(m => m.modelFile === targetFile);
   const [baseRevision, setBaseRevision] = useState(project.head);
   const [targetRevision, setTargetRevision] = useState(versions.find(item => item.revision === project.head)?.parent
     ?? versions.find(item => item.revision !== project.head)?.revision ?? project.head);
@@ -13,24 +16,32 @@ export function VersionDiff({ project, request, onResult, onClose, t, language }
     const controller = new AbortController();
     let disposed = false;
     setResult(null); setError(null); onResult(null);
-    request("compare", { projectId: project.id, modelFile: project.modelFile, baseRevision, targetRevision }, controller.signal)
+    request("compare", { projectId: project.id, modelFile: project.modelFile, baseRevision, targetModelFile: target?.modelFile, targetRevision: target?.head ?? targetRevision }, controller.signal)
       .then(data => { if (!disposed) { setResult(data); onResult(data.mode === "metrics" ? null : data); } })
       .catch(error => { if (!disposed && error.name !== "AbortError") setError(errorDetail(error)); });
     return () => { disposed = true; controller.abort(); onResult(null); };
-  }, [project.id, project.modelFile, baseRevision, targetRevision, request, onResult]);
+  }, [project.id, project.modelFile, baseRevision, targetRevision, target?.modelFile, target?.head, request, onResult]);
   const number = new Intl.NumberFormat(language === "zh" ? "zh-CN" : "en-US", { maximumSignificantDigits: 6 });
   const picker = side => {
+    const external = side === "target" && target;
     const value = side === "base" ? baseRevision : targetRevision;
-    return <Menu className="mc-diff-version" portal open={menu === side} onClose={() => setMenu(null)} selectedIds={[String(value)]}
+    const label = external ? (target.workspace?.name ?? target.modelFile) + " · v" + target.head : "v" + value;
+    return <Menu className="mc-diff-version" portal open={menu === side} onClose={() => setMenu(null)} selectedIds={[external ? targetFile : String(value)]}
         anchor={<Button className="mc-diff-picker" variant="ghost" size="sm" aria-haspopup="menu" aria-expanded={menu === side}
-          aria-label={`${t(side === "base" ? "diffBase" : "diffTarget")} · v${value}`}
+          aria-label={`${t(side === "base" ? "diffBase" : "diffTarget")} · ${label}`}
           onClick={() => setMenu(menu === side ? null : side)}>
           <span className="mc-diff-picker-label">{t(side === "base" ? "diffBase" : "diffTarget")}</span>
-          <span className="mc-diff-picker-value">v{value}</span>
+          <span className="mc-diff-picker-value">{label}</span>
           <IconChevronDownOutlineRegular size={12} />
         </Button>}
-        items={versions.map(item => ({ id: String(item.revision), label: `v${item.revision}${item.revision === project.head ? ` · ${t("current")}` : ""} · ${item.summary || t("savedVersion")}` }))}
-        onSelect={id => { (side === "base" ? setBaseRevision : setTargetRevision)(Number(id)); setMenu(null); }} />;
+        items={[...versions.map(item => ({ id: String(item.revision), label: `v${item.revision}${item.revision === project.head ? ` · ${t("current")}` : ""} · ${item.summary || t("savedVersion")}` })),
+          ...(side === "target" ? others.map(m => ({ id: m.modelFile, label: (m.workspace?.name ?? m.modelFile) + " · v" + m.head })) : [])]}
+        onSelect={id => {
+          if (side === "base") setBaseRevision(Number(id));
+          else if (others.some(m => m.modelFile === id)) setTargetFile(id);
+          else { setTargetFile(undefined); setTargetRevision(Number(id)); }
+          setMenu(null);
+        }} />;
   };
   return <section className="mc-version-diff mc-panel" aria-label={t("compareVersion")}>
     <div className="mc-diff-heading"><strong>{t("compareVersion")}</strong>

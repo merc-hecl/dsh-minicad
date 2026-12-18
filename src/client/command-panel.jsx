@@ -1,5 +1,6 @@
 import { accepts, commandContext, dependenciesOf, issuesFor, objectRef, selectionRef, supportsTopology } from "../shared/design.js";
 import { validDimension } from "../shared/dimensions.js";
+import { ObjectMetadata, ParameterTools, Requirements } from "./engineering-controls.jsx";
 import { DesignTree, ObjectProperties, Timeline } from "./design-controls.jsx";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Button, Input, Menu, Switch, SegmentedControl, DisclosureRow, IconPinOutlineRegular, IconCloseOutlineRegular, IconChevronDownOutlineRegular } from "@deepseek-ai/dsh-client-ui-primitives";
@@ -66,7 +67,7 @@ function ReferenceInput({ field, value, change, objects, picks, tr }) {
     {values.map((ref, i) => <Button key={i} type="button" variant="ghost" size="sm"
       onClick={() => change(multi && values.length > 1 ? values.filter((_, index) => index !== i) : undefined)}>
       <span>{items.find(item => item.id === JSON.stringify(ref))?.label ||
-        [ref.ref, ref.kind, ref.index, ref.selector && JSON.stringify(ref.selector)].filter(v => v != null).join(" · ")}</span> ×
+        [ref.ref, ref.kind, ref.index, ref.selector && JSON.stringify(ref.selector), ref.derivedFrom && JSON.stringify(ref.derivedFrom), ref.newSince && JSON.stringify(ref.newSince)].filter(v => v != null).join(" · ")}</span> ×
     </Button>)}
     <Picker label={tr("选择对象", "Select object")} items={items} onChange={id => append([JSON.parse(id)])} />
     {!!selected.length && <Button type="button" variant="outline" size="sm"
@@ -350,6 +351,8 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
     ? [item.id, item.label.zh, item.label.en].some(text => text.toLowerCase().includes(search.trim().toLowerCase()))
     : item.id.startsWith(group + ".") && !recommendations.some(c => c.id === item.id));
   const write = spec?.mode === "feature" || editing;
+  const selectedParameter = model?.parameters.find(item => item.id === parameter.trim());
+  const activeObject = view.objects.find(item => item.id === view.active);
   const parameterField = project.dimensionFields?.find(field => field.id === parameter.trim());
   const invalidValue = parameterField && expression.trim() && Number.isFinite(Number(expression)) &&
     !validDimension(parameterField, Number(expression));
@@ -472,6 +475,7 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
           {!separateTree && tree}
           {view.active && <DisclosureRow expandable expandOnRowClick title={tr("对象属性","Object properties")} open={propertiesOpen}
             onToggle={() => setPropertiesOpen(!propertiesOpen)}>
+            {model && activeObject && <ObjectMetadata key={activeObject.id} model={model} object={activeObject} run={run} tr={tr} />}
             <ObjectProperties view={view} scene={scene} features={features} openFeature={openFeature} update={update} tr={tr} />
           </DisclosureRow>}
           {!!suggested.length && <div className="mc-command-actions">
@@ -502,9 +506,11 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
             {parameters.some(p => p.id === parameter) && <Button size="sm" variant="ghost"
               onClick={() => !project.head ? setInitial(initial.filter(p => p.id !== parameter)) : run({ operations: [{ op: "remove_parameter", id: parameter }] }, tr("删除参数", "Delete parameter") + " · " + parameter)}>{tr("删除", "Delete")}</Button>}
           </div>
+          {selectedParameter && <ParameterTools key={selectedParameter.id} parameter={selectedParameter} request={request} run={run} target={target} tr={tr} language={language} />}
+          {model && <Requirements model={model} run={run} tr={tr} Picker={Picker} />}
           {parameters.map(p => <Button key={p.id} variant="ghost" size="sm"
             onClick={() => { reset(); setParameter(p.id); setExpression(String(p.definition.expression ?? p.definition)); }}>
-            {p.id} = {p.value}
+            {p.id} = {p.value} {p.unit}
           </Button>)}
         </>}
       </fieldset>

@@ -7,6 +7,7 @@
   position: absolute; top: 0; left: 0; max-width: 100%; display: flex; flex-wrap: wrap;
   align-items: center; gap: 8px; padding: 8px 10px; pointer-events: auto;
 }
+.mc-record-toolbar .mc-inspection-model-picker { width: auto; max-width: 220px; }
 .mc-record-toolbar > strong { font-size: 14px; font-weight: 500; white-space: nowrap; }
 .mc-library-preview-status { position: absolute; inset: 64px 0 260px; pointer-events: none; }
 .mc-record-placeholder { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 8px; color: var(--mc-muted); font-size: 12px; }
