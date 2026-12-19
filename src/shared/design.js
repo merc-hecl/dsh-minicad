@@ -34,11 +34,43 @@ export function accepts(field, type) {
     kind.startsWith("curve") && ["Edge", "Wire"].includes(type);
 }
 
+export function resolveObjects(model) {
+  const features = new Map(model.features.map(f => [f.id, f]));
+  const components = new Map(model.components.map(c => [c.id, c]));
+  const parameters = new Map(model.parameters.map(p => [p.id, p]));
+  const resolved = new Map();
+  const fields = uid => uid && model.properties?.[uid];
+  for (const item of model.objects) {
+    const source = resolved.get(item.source);
+    const feature = features.get(item.ref);
+    const featureIds = new Set([item.ref, ...(source?.featureIds ?? [])]);
+    const parameterIds = new Set(source?.parameterIds);
+    for (const id of featureIds) {
+      const inputs = features.get(id)?.dependencies;
+      for (const ref of source ? [] : inputs?.features ?? []) featureIds.add(ref);
+      for (const key of inputs?.parameters ?? []) parameterIds.add(key);
+    }
+    for (const id of parameterIds)
+      for (const key of parameters.get(id)?.dependencies ?? []) parameterIds.add(key);
+    const properties = { ...fields(components.get(item.component)?.uid), ...fields(feature?.uid ?? model.baseUid),
+      ...source?.properties, ...(item.ref === "base" ? item.properties : {}), ...fields(item.id) };
+    const name = fields(item.id)?.name ?? source?.name ?? properties.name ?? item.name;
+    if (properties.name) properties.name = name;
+    resolved.set(item.id, { ...item, name, properties, ...(source ? { sourceRef: source.ref } : {}), featureIds: [...featureIds], parameterIds: [...parameterIds],
+      ...(item.ref === model.output && item.item != null && item.type === "Part" ? { partId: item.partId ?? item.id } : {}) });
+  }
+  return [...resolved.values()];
+}
+
 export function designObjects(state) {
-  if (state?.featureModel) return state.featureModel.objects;
+  if (state?.featureModel) {
+    const { objects } = state.featureModel;
+    return objects.every(item => item.parameterIds && item.featureIds && item.properties) ? objects : resolveObjects(state.featureModel);
+  }
   if (!state) return [];
   return (state.parts || [{ name: state.entities?.[0]?.name || "Base" }]).map((part, i) => ({
-    id: "base:" + (part.id ?? i), partId: part.id, ref: "base", name: part.name, type: "Part", component: "root",
+    id: "base:" + (part.id ?? i), partId: part.id, ref: "base", name: part.properties?.name ?? state.properties?.name ?? part.name, type: "Part", component: "root",
+    properties: part.properties ?? state.properties ?? {}, featureIds: ["base"], parameterIds: [],
     visible: true, ...(state.parts ? { item: i } : {}),
   }));
 }

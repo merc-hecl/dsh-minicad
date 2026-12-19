@@ -1,5 +1,4 @@
 import { sourceFeature } from "./canvas-model.js";
-import { dependenciesOf } from "../shared/design.js";
 import React, { useLayoutEffect, useRef, useState } from "react";
 import { Button, DisclosureRow, IconFolderOpenRegular, IconFolderCloseRegular, Input, Switch } from "@deepseek-ai/dsh-client-ui-primitives";
 
@@ -15,11 +14,14 @@ export function DesignTree({ components, features, view, openFeature, update, ru
   const term = query.trim().toLowerCase();
   const object = view.objects.find(o => o.id === (view.focused ?? view.selection[0]?.object));
   const source = object && sourceFeature(object, new Map(features.map(f => [f.id,f])));
-  const history = source && !showAll && !term ? new Set([source.id, ...dependenciesOf({ features },source.id).upstream]) : null;
+  const history = source && !showAll && !term ? new Set(object.featureIds) : null;
+  const matchesObject = obj => !term || [obj.name, obj.properties.code, obj.properties.material, ...obj.parameterIds]
+    .join(" ").toLowerCase().includes(term);
   const matches = feature => {
     if (history) return history.has(feature.id);
     return !term || [feature.name, feature.id, feature.command, commandName(feature.command),
-      ...feature.dependencies.parameters].join(" ").toLowerCase().includes(term);
+      ...feature.dependencies.parameters].join(" ").toLowerCase().includes(term) ||
+      view.objects.some(obj => obj.ref === feature.id && matchesObject(obj));
   };
   const [expanded, setExpanded] = useState([]);
   const [creating, setCreating] = useState(false);
@@ -35,7 +37,7 @@ export function DesignTree({ components, features, view, openFeature, update, ru
     return <div key={obj.id} className="mc-object-row">
       <Button size="sm" variant="ghost" aria-pressed={obj.id === view.active} disabled={locked}
         onClick={() => update({ focused: obj.id, component: obj.component, selection: [], isolate: null, visibility: { [obj.id]: true } })}>
-        <span>{obj.name} · {tr(types[obj.type], obj.type)}</span>
+        <span>{obj.properties.code && obj.properties.code + " · "}{obj.name} · {tr(types[obj.type], obj.type)}</span>
       </Button>
       <Button size="sm" variant="ghost" disabled={locked} aria-pressed={isolated}
         onClick={() => update({ isolate: isolated ? null : obj.id })}>{isolated ? tr("退出隔离", "Show all") : tr("隔离", "Isolate")}</Button>
@@ -45,7 +47,7 @@ export function DesignTree({ components, features, view, openFeature, update, ru
   }
   return <div className="mc-design-tree">
     <div className="mc-tree-search">
-      <Input placeholder={tr("搜索特征或参数","Search features or parameters")} value={query} onChange={e => setQuery(e.target.value)} />
+      <Input placeholder={tr("搜索对象、材料、特征或参数","Search objects, materials, features or parameters")} value={query} onChange={e => setQuery(e.target.value)} />
       <div className="mc-command-actions">
         {source && !term && <Button size="sm" variant="ghost" aria-pressed={!showAll} onClick={() => setShowAll(!showAll)}>
           {tr("所选零件","Selected part")}</Button>}
@@ -56,8 +58,9 @@ export function DesignTree({ components, features, view, openFeature, update, ru
     {components.map(c => {
       const open = !!term || expanded.includes(c.id);
       const contents = features.filter(f => f.component === c.id && matches(f));
-      if (!contents.length && (term || history)) return null;
-      return <DisclosureRow key={c.id} open={open} expandable expandOnRowClick title={c.name + " · " + contents.length}
+      const base = c.id === "root" ? view.objects.filter(obj => obj.ref === "base" && matchesObject(obj)) : [];
+      if (!contents.length && !base.length && (term || history)) return null;
+      return <DisclosureRow key={c.id} open={open} expandable expandOnRowClick title={c.name + " · " + (contents.length + base.length)}
         icon={open ? <IconFolderOpenRegular /> : <IconFolderCloseRegular />}
         onToggle={() => setExpanded(open ? expanded.filter(id => id !== c.id) : [...expanded, c.id])}>
         <div className="mc-tree-group">
@@ -67,7 +70,7 @@ export function DesignTree({ components, features, view, openFeature, update, ru
             {!contents.length && c.id !== "root" && <Button size="sm" variant="ghost" disabled={locked}
               onClick={() => run({ operations: [{ op: "remove_component", id: c.id }] }, tr("删除组件", "Delete component"))}>{tr("删除", "Delete")}</Button>}
           </div>
-          {c.id === "root" && view.objects.filter(o => o.ref === "base").map(renderObject)}
+          {base.map(renderObject)}
           {contents.map(item => <div key={item.id} className="mc-tree-feature">
             <Button className="mc-command-row" size="sm" variant="ghost" disabled={locked} aria-pressed={view.editing === item.id}
               onClick={() => openFeature(item)}>
@@ -75,7 +78,7 @@ export function DesignTree({ components, features, view, openFeature, update, ru
                 item.blockedBy.length ? tr(" · 已阻塞", " · Blocked") : ""}</span>
               <small>{commandName(item.command)}</small>
             </Button>
-            {view.objects.filter(obj => !obj.selection && obj.ref === item.id && (obj.visible || intermediate || view.shown.includes(obj.id))).map(renderObject)}
+            {view.objects.filter(obj => !obj.selection && obj.ref === item.id && (term ? matchesObject(obj) : obj.visible || intermediate || view.shown.includes(obj.id))).map(renderObject)}
           </div>)}
         </div>
       </DisclosureRow>;

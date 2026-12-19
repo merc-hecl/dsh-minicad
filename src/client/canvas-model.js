@@ -1,4 +1,3 @@
-import { dependenciesOf } from "../shared/design.js";
 import { geometryReference, geometryLabel, defaultIdFormats } from "../shared/geometry-ids.js";
 
 export function outputTargets(design, context) {
@@ -14,46 +13,18 @@ export function outputTargets(design, context) {
 }
 
 export function sourceFeature(item, features) {
-  const output = features.get(item.ref);
-  if (item.source) return [...features.values()].find(feature => feature.outputs?.some(o => o.uid === item.source)) ?? output;
-  if (output?.command !== "part.compound" || output.inputs.bodies.length !== output.output.length) return output;
-  const ref = output.inputs.bodies[item.item];
-  return features.get(typeof ref === "string" ? ref.slice(1) : ref?.ref) ?? output;
-}
-
-function inputsOf(model, source, parameters) {
-  const found = new Set();
-  if (!source) return found;
-  const history = new Set([source.id, ...dependenciesOf(model, source.id).upstream]);
-  function visit(id) {
-    if (found.has(id)) return;
-    found.add(id);
-    parameters.get(id)?.dependencies.forEach(visit);
-  }
-  for (let i = model.features.length - 1; i >= 0; i--) {
-    const feature = model.features[i];
-    if (history.has(feature.id)) feature.dependencies.parameters.forEach(visit);
-  }
-  return found;
-}
-
-function itemName(object, source) {
-  return object.source || !source || source.id === object.ref ? object.name : source.name;
+  return features.get(item.sourceRef ?? item.ref);
 }
 
 export function canvasModel(project, language) {
   const model = project.design.featureModel;
   const view = project.context;
   const features = new Map(model.features.map(f => [f.id, f]));
-  const parameters = new Map(model.parameters.map(p => [p.id, p]));
   const metadata = new Map(project.dimensionFields?.map(item => [item.id, item]));
-  const inputs = new Map();
   const objects = view.objects.filter(o => !o.selection && (o.visible || view.shown.includes(o.id))).map(o => {
     const source = sourceFeature(o, features);
-    const name = itemName(o, source);
     const visible = view.shown.includes(o.id);
-    if (visible && !inputs.has(source)) inputs.set(source, inputsOf(model, source, parameters));
-    return { ...o, name, source, visible, inputs: visible && inputs.get(source) };
+    return { ...o, source, visible, inputs: visible && new Set(o.parameterIds) };
   });
   const selected = objects.find(o => o.id === (view.focused ?? view.selection[0]?.object));
   const related = selected?.inputs ?? new Set();

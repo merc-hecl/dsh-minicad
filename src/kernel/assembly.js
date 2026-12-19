@@ -3,18 +3,35 @@ import * as cad from "@classcad/smlibwasm";
 import { namedShape, solidNames, setSolidNames } from "./naming.js";
 import { colorHex } from "./colors.js";
 
+export function patchProperties(current, patch) {
+  if (!patch || typeof patch !== "object" || Array.isArray(patch))
+    throw localizedError("对象属性必须为键值对", "Expected a property map");
+  const result = { ...current, ...patch };
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === null) delete result[key];
+    else if (["name", "material", "code"].includes(key)) {
+      if (typeof value !== "string" || !value.trim())
+        throw localizedError("属性值必须为非空文本", "Expected non-empty text for property", ": " + key);
+      result[key] = value.trim();
+    }
+  }
+  return result;
+}
+
 export class Assembly {
   constructor(parts) {
     if (!Array.isArray(parts) || !parts.length || parts.length > 100)
       throw localizedError("请提供 1 至 100 个零件", "provide 1–100 parts");
     const ids = new Set();
-    this.parts = parts.map(({ id, shape, name = shape?.name || "" }) => {
+    this.parts = parts.map(({ id, shape, name = shape?.name || "", properties }) => {
       if (typeof id !== "string" || !id.trim() || ids.has(id))
         throw localizedError("零件 ID 必须非空且唯一", "part IDs must be nonempty and unique");
       if (typeof name !== "string" || !(shape instanceof cad.Part) || !shape.isValid() || !(shape.volume > 0))
         throw localizedError("零件无效", "invalid part", `: ${id}`);
       ids.add(id);
-      return { id, name, shape: namedShape(shape, name, id) };
+      const fields = properties === undefined ? {} : patchProperties({}, properties);
+      if (fields.name) fields.name = name;
+      return { id, name, shape: namedShape(shape, name, id), ...(Object.keys(fields).length ? { properties: fields } : {}) };
     });
   }
   part(id) {
@@ -45,10 +62,10 @@ export function assembly(parts) { return new Assembly(parts); }
 export function partInfo(shape) {
   if (!(shape instanceof Assembly)) return undefined;
   let face = 0, edge = 0;
-  return shape.parts.map(({ id, name, shape }) => {
+  return shape.parts.map(({ id, name, shape, properties }) => {
     const faceCount = shape.faces().length;
     const edgeCount = shape.edges().union(shape.edges({ seams: true })).length;
-    const item = { id, name, color: colorHex(shape.color), faceStart: face, faceCount, edgeStart: edge, edgeCount,
+    const item = { id, name, ...(properties ? { properties } : {}), color: colorHex(shape.color), faceStart: face, faceCount, edgeStart: edge, edgeCount,
       volume: shape.volume, size: [...shape.bbox().size], center: [...shape.bbox().center] };
     face += faceCount; edge += edgeCount;
     return item;

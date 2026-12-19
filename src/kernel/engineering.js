@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { localizedError } from "../shared/errors.js";
-import { designObjects } from "../shared/design.js";
+import { designObjects, resolveObjects } from "../shared/design.js";
+import { assembly, patchProperties } from "./assembly.js";
+import { setSolidNames } from "./naming.js";
 import { values, checkShape } from "./model.js";
 
 export function outputIdentity(feature, features, resolved) {
@@ -38,9 +40,13 @@ function parametersIn(value, result) {
   for (const field of Object.values(value)) parametersIn(field, result);
 }
 
+export function directModel(state) {
+  return { baseRevision: state.revision, baseUid: "base", output: "base", parameters: [], components: [], features: [],
+    requirements: state.requirements ?? [], properties: {}, values: {}, objects: designObjects(state) };
+}
+
 export function stateGraph(state, root) {
-  const model = state.featureModel ?? { baseRevision: state.revision, baseUid: "base", parameters: [], components: [], features: [], objects: designObjects(state) };
-  return designGraph(model, root, state);
+  return designGraph(state.featureModel ?? directModel(state), root, state);
 }
 
 export function designGraph(model, root, state) {
@@ -58,7 +64,8 @@ export function designGraph(model, root, state) {
     for (const ref of p.dependencies) link("parameter:" + ref, key, "expression");
   }
   for (const item of model.components) add("component", item.id, item.uid, item.name);
-  const outputs = Map.groupBy(model.objects ?? [], item => item.ref);
+  const objects = model.objects ? resolveObjects(model) : [];
+  const outputs = Map.groupBy(objects, item => item.ref);
   for (const f of model.features) {
     const key = add("feature", f.id, f.uid, f.name, f.suppressed ? "suppressed" : f.deferred ? "deferred" : f.blockedBy?.length ? "blocked" : "active");
     Object.assign(nodes.at(-1), { command: f.command, fingerprint: f.fingerprint });
@@ -81,8 +88,9 @@ export function designGraph(model, root, state) {
     }
     for (const p of f.dependencies?.parameters ?? []) link("parameter:" + p, key, "dimension");
   }
-  for (const item of model.objects ?? []) {
+  for (const item of objects) {
     const key = add("object", item.id, item.id, item.name);
+    Object.assign(nodes.at(-1), { properties: item.properties, parameterIds: item.parameterIds, featureIds: item.featureIds });
     link("feature:" + item.ref, key, "output");
     if (item.source) link("object:" + item.source, key, "instance");
   }
@@ -92,11 +100,14 @@ export function designGraph(model, root, state) {
     parametersIn(rule.check, params);
     for (const id of params) link("parameter:" + id, key, "limit");
     const target = rule.target ?? model.output;
-    if (target) link("feature:" + target, key, "measures");
+    const object = findObject(objects, target);
+    if (target) link(object ? "object:" + object.id : "feature:" + target, key, "measures");
   }
   for (const part of state?.parts ?? []) {
     const key = add("part", part.id, "part:" + part.id, part.name);
-    const output = model.objects.find(o => o.id === part.id || o.partId === part.id);
+    const output = objects.find(o => o.ref === model.output && (o.id === part.id || o.partId === part.id));
+    Object.assign(nodes.at(-1), { objectId: output?.id, properties: output?.properties ?? part.properties,
+      featureIds: output?.featureIds, parameterIds: output?.parameterIds });
     if (output) link("object:" + output.id, key, "member");
   }
   for (const relation of state?.relationships ?? []) {
@@ -126,21 +137,47 @@ export function designGraph(model, root, state) {
     edges: edges.filter(e => selected.has(e.from) && selected.has(e.to)) };
 }
 
+function findObject(objects, target) {
+  return objects.find(item => item.id === target || "object:" + item.id === target ||
+    item.partId != null && "part:" + item.partId === target);
+}
+
 export function applyProperties(model, operations) {
-  const nodes = designGraph(model).nodes;
-  for (const change of operations) {
-    if (change.op !== "properties") continue;
-    const node = nodes.find(n => n.key === change.object || n.uid === change.object);
-    if (!node) throw localizedError("工程对象不存在", "Engineering object not found", ": " + change.object);
-    model.properties[node.uid] = change.properties;
+  const changes = operations.filter(change => change.op === "properties");
+  if (!changes.length) return resolveObjects(model);
+  const targets = new Map();
+  for (const [kind, items] of [["feature", model.features], ["component", model.components], ["parameter", model.parameters]]) {
+    for (const item of items) {
+      targets.set(kind + ":" + item.id, item.uid);
+      targets.set(item.uid, item.uid);
+    }
   }
-  const names = new Map();
   for (const item of model.objects) {
-    const name = model.properties[item.id]?.name;
-    if (typeof name === "string" && name.trim()) item.name = name;
-    else if (names.has(item.source)) item.name = names.get(item.source);
-    names.set(item.id, item.name);
+    targets.set(item.id, item.id);
+    targets.set("object:" + item.id, item.id);
+    if (item.ref === model.output && item.item != null && item.type === "Part")
+      targets.set("part:" + (item.partId ?? item.id), item.id);
   }
+  for (const change of changes) {
+    const uid = targets.get(change.object);
+    if (!uid) throw localizedError("工程对象不存在", "Engineering object not found", ": " + change.object);
+    model.properties[uid] = patchProperties(model.properties[uid], change.properties);
+  }
+  return resolveObjects(model);
+}
+
+export function directProperties(shape, objects, restore) {
+  if (shape.parts) {
+    const byPart = new Map(objects.map(item => [item.partId, item]));
+    return assembly(shape.parts.map(part => {
+      const object = byPart.get(part.id);
+      if (!object) return part;
+      if (restore) return { ...part, name: object.name, properties: object.properties };
+      return { ...part, properties: { ...object.properties, ...part.properties } };
+    }));
+  }
+  if (restore && objects[0]?.properties.name && shape.solids().length === 1) setSolidNames(shape, [objects[0].name]);
+  return shape;
 }
 
 export function lifecycle(before, after) {
@@ -171,13 +208,17 @@ export function diagnostic(error) {
 
 export function evaluateRequirements(model, shape, objects) {
   for (const rule of model.requirements) {
-    const feature = model.features.find(f => f.id === (rule.target ?? model.output));
-    rule.evidence = { feature: rule.target ?? model.output, uid: rule.targetUid ?? feature?.uid, fingerprint: feature?.fingerprint };
+    const item = findObject(model.objects, rule.target);
+    const ref = item?.ref ?? rule.target ?? model.output;
+    const feature = model.features.find(f => f.id === ref);
+    const uid = item?.id ?? feature?.uid ?? (ref === "base" ? model.baseUid : undefined);
+    rule.evidence = { feature: ref, uid: rule.targetUid ?? uid, fingerprint: feature?.fingerprint };
     try {
-      if (rule.target && (!objects.has(rule.target) || rule.targetUid && feature?.uid !== rule.targetUid))
+      if (rule.target && (!objects.has(ref) || rule.targetUid && uid !== rule.targetUid))
         throw Object.assign(localizedError("测量对象已失效", "Measurement target unavailable"), { code: "TARGET_UNAVAILABLE" });
-      if (rule.target) rule.targetUid = feature?.uid;
-      const body = rule.target ? objects.get(rule.target) : shape;
+      if (rule.target) rule.targetUid = uid;
+      const output = rule.target ? objects.get(ref) : shape;
+      const body = item?.item != null ? output[item.item] : output;
       const [check] = values([rule.check], model.values);
       const { results: [result] } = checkShape(body, [check], "requirement:" + rule.uid, 0);
       rule.evidence.result = result;

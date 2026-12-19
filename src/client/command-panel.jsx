@@ -475,7 +475,8 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
           {!separateTree && tree}
           {view.active && <DisclosureRow expandable expandOnRowClick title={tr("对象属性","Object properties")} open={propertiesOpen}
             onToggle={() => setPropertiesOpen(!propertiesOpen)}>
-            {model && activeObject && <ObjectMetadata key={activeObject.id} model={model} object={activeObject} run={run} tr={tr} />}
+            {activeObject && <ObjectMetadata key={project.head + ":" + activeObject.id} model={model} object={activeObject}
+              run={run} tr={tr} openFeature={openFeature} locked={locked} />}
             <ObjectProperties view={view} scene={scene} features={features} openFeature={openFeature} update={update} tr={tr} />
           </DisclosureRow>}
           {!!suggested.length && <div className="mc-command-actions">

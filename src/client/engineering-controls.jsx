@@ -8,16 +8,29 @@ function Section({ title, children }) {
   </DisclosureRow>;
 }
 
-export function ObjectMetadata({ model, object, run, tr }) {
-  const properties = model.properties?.[object.id] ?? {};
-  const [name, setName] = useState(object.name);
-  const [material, setMaterial] = useState(properties.material ?? "");
+export function ObjectMetadata({ model, object, run, tr, openFeature, locked }) {
+  const fields = [
+    ["name", tr("名称", "Name"), object.name],
+    ["code", tr("代号", "Code"), object.properties.code ?? ""],
+    ["material", tr("材料", "Material"), object.properties.material ?? ""],
+  ];
+  const [values, setValues] = useState(() => Object.fromEntries(fields.map(([key, , value]) => [key, value])));
+  const changes = fields.filter(([key, , value]) => value !== values[key].trim());
+  const features = model?.features.filter(f => object.featureIds.includes(f.id)) ?? [];
+  const parameters = model?.parameters.filter(p => object.parameterIds.includes(p.id)) ?? [];
   return <div className="mc-command-stack">
-    <Input aria-label={tr("对象名称", "Object name")} value={name} onChange={e => setName(e.target.value)} />
-    <Input placeholder={tr("材料", "Material")} value={material} onChange={e => setMaterial(e.target.value)} />
-    <Button size="sm" variant="outline" disabled={!name.trim()} onClick={() => run({ operations: [
-      { op: "properties", object: object.id, properties: { ...properties, name, material } },
-    ] }, tr("对象属性", "Object properties") + " · " + name)}>{tr("保存属性", "Save properties")}</Button>
+    {fields.map(([key, label]) => <label className="mc-command-field" key={key}>
+      <span>{label}</span>
+      <Input aria-label={label} value={values[key]} onChange={e => setValues({ ...values, [key]: e.target.value })} />
+    </label>)}
+    <Button size="sm" variant="outline" disabled={locked || !values.name.trim() || !changes.length}
+      onClick={() => run({ operations: [{ op: "properties", object: object.id,
+        properties: Object.fromEntries(changes.map(([key]) => [key, values[key].trim() || null])) }] },
+      tr("对象属性", "Object properties") + " · " + values.name)}>{tr("保存属性", "Save properties")}</Button>
+    {!!(features.length || parameters.length) && <Section title={tr("关联特征和参数", "Related features and parameters")}>
+      {features.map(f => <Button key={f.id} size="sm" variant="ghost" disabled={locked} onClick={() => openFeature(f)}>{f.name}</Button>)}
+      {parameters.map(p => <span key={p.id}>{typeof model.properties?.[p.uid]?.label === "string" ? model.properties[p.uid].label : p.id} = {p.value} {p.unit}</span>)}
+    </Section>}
   </div>;
 }
 

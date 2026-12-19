@@ -120,10 +120,19 @@ test("component identity and property names follow members across reorder", asyn
   const original = (await call("get")).design.parts;
   assert.deepEqual(original.map(part => part.name), ["block", "other"]);
   const uid = original[0].id;
-  await first.edit([{ op: "properties", object: uid, properties: { name: "左侧" } }, group(["@other", "@block"])], "换序");
+  const second = await first.edit([
+    { op: "properties", object: "feature:block", properties: { material: "40Cr" } },
+    { op: "properties", object: "part:" + uid, properties: { name: "左侧", code: "GR-01" } },
+    group(["@other", "@block"]),
+  ], "换序");
   const result = await call("get");
   assert.equal(result.design.parts[1].id, uid);
   assert.equal(result.design.parts[1].name, "左侧");
+  const [other, left] = (await second.geometry("parts")).items;
+  assert.equal(other.properties.code, undefined);
+  assert.deepEqual(left.properties, { name: "左侧", code: "GR-01", material: "40Cr" });
+  assert.deepEqual(left.parameterIds, ["length", "width"]);
+  assert.deepEqual(left.featureIds, ["pair", "block"]);
 });
 
 test("a saved topology reference follows both halves of a divided top face", async t => {

@@ -1,6 +1,6 @@
 import type { Part } from "@classcad/smlibwasm";
 
-export type AssemblyMember = { id: string; name: string; shape: Part };
+export type AssemblyMember = { id: string; name: string; shape: Part; properties?: { name?: string; material?: string; code?: string; [key: string]: unknown } };
 
 export declare const current: Part | Assembly | null;
 

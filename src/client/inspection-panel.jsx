@@ -43,7 +43,8 @@ export function InspectionPanel({ project, parts, hidden, setHidden, onModel, on
             icon={<VisibilityIcon hidden={invisible} />} onClick={() => {
               setHidden(invisible ? hidden.filter(id => id !== part.id) : [...hidden, part.id]);
             }} /></Tooltip>
-          <span className="mc-part-name" title={part.name + " · " + part.id}>{part.name}</span>
+          <span className="mc-part-name" title={[part.name, part.properties?.material, part.id].filter(Boolean).join(" · ")}>
+            {part.properties?.code && part.properties.code + " · "}{part.name}</span>
         </div>;
       })}</div>
       </>}

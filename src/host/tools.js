@@ -139,7 +139,7 @@ export function createCadTools(dispatch, projectForSession, ctx) {
   );
   register(
     "cad_build",
-    "Evaluate an explicit plain JavaScript function build(parameters,cad) {...}, without import/export. Use cad.Location, cad.Box, etc.; SMLib names are not globals. cad.current is the saved exact model (null for a new model), or the selected assembly part when part is provided. Return the complete valid Part or assembly for that scope. Name a standalone solid with .named('Base plate'); create independent parts with cad.assembly([{id:'base',name:'Base',shape:base},...]) and use unique, nonempty, stable IDs. Assembly members use world coordinates and remain separate when touching. Apply Booleans to member shapes and reassemble with cad.assembly. Assembly.part(id) throws for unknown IDs; Assembly.translate moves every member and Assembly.rotate takes an angle in degrees. cad.edit applies structured operations to an exact model using only the parameters passed to that call. cad.checkpoint(part,label) records intermediate solids. Source, parameters and inputs are archived with this execution and are not replayed by later edits. Declare additional filesystem inputs in inputs; cad.readModel reads and archives exact resources. commit:false evaluates without publishing.",
+    "Evaluate an explicit plain JavaScript function build(parameters,cad) {...}, without import/export. Use cad.Location, cad.Box, etc.; SMLib names are not globals. cad.current is the saved exact model (null for a new model), or the selected assembly part when part is provided. Return the complete valid Part or assembly for that scope. Name a standalone solid with .named('Base plate'); create independent parts with cad.assembly([{id:'base',name:'Base',properties:{material:'40Cr',code:'BP-01'},shape:base},...]) and use unique, nonempty, stable IDs. Assembly members use world coordinates and remain separate when touching. Apply Booleans to member shapes and reassemble with cad.assembly. Assembly.part(id) throws for unknown IDs; Assembly.translate moves every member and Assembly.rotate takes an angle in degrees. cad.edit applies structured operations to an exact model using only the parameters passed to that call. cad.checkpoint(part,label) records intermediate solids. Source, parameters and inputs are archived with this execution and are not replayed by later edits. Declare additional filesystem inputs in inputs; cad.readModel reads and archives exact resources. commit:false evaluates without publishing.",
     schema({ ...target, ...buildOptions, source: string, parameters, part: string, inputs: { type: "array", items: string }, summary }, [
       "modelFile",
       "expectedRevision",
@@ -150,7 +150,7 @@ export function createCadTools(dispatch, projectForSession, ctx) {
   );
   register(
     "cad_query",
-    "Query parts, faces, edges, solids, bores or vertex coordinates without mutation. Parts/solids include color; faces include explicit color and inherited effectiveColor (#RRGGBB or null). Parts is empty for a standalone Part; copy_part can convert it to an assembly. Circular edges, spherical faces and cylindrical faces include geometricCenter; edges include endpoints and optional arc-length samples. Supports candidate runId.",
+    "Query parts, faces, edges, solids, bores or vertex coordinates without mutation. Parts include stable id, objectId, properties (material, code and custom fields), featureIds and parameterIds. Parts/solids include color; faces include explicit color and inherited effectiveColor (#RRGGBB or null). Parts is empty for a standalone Part; copy_part can convert it to an assembly. Circular edges, spherical faces and cylindrical faces include geometricCenter; edges include endpoints and optional arc-length samples. Supports candidate runId.",
     schema(
       {
         ...readTarget,
@@ -219,11 +219,11 @@ export function createCadTools(dispatch, projectForSession, ctx) {
   );
   register(
     "cad_document",
-    "Read persistent parameters, active output, features, inputs, dependencies, suppression and geometry bindings. Specify a revision or candidate runId, otherwise reads the current model.",
+    "Read objects for both direct and parametric models: stable id, name, partId when applicable, properties (material, code and custom fields), source, featureIds and parameterIds. featureModel holds parameter definitions, features and geometry bindings. Specify a revision or candidate runId, otherwise reads the current model.",
     schema({ modelFile, revision: savedRevision, runId: string }, ["modelFile"]), call("document"),
   );
   register("cad_graph",
-    "Query engineering nodes and dependency edges. Optional root is a UID or parameter:id, component:id, feature:id, object:id or requirement:id. Returns upstream and downstream closure.",
+    "Query engineering nodes and dependency edges. Optional root is a UID or parameter:id, component:id, feature:id, object:id, part:id or requirement:id. Returns upstream and downstream closure.",
     schema({ modelFile, revision: savedRevision, runId: string, root: string }, ["modelFile"]), call("graph"));
   register("cad_workspace",
     "Fork an editable independent model from the head, revision or pending runId. Use its modelFile for all CAD commands. Adopt copies its head into its unchanged origin as a new revision. Archive and reopen retain history.",

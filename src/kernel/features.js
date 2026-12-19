@@ -1,4 +1,4 @@
-import { applyProperties, designGraph, evaluateRequirements, lifecycle, outputIdentity, topologyChanges } from "./engineering.js";
+import { directModel, directProperties, applyProperties, designGraph, evaluateRequirements, lifecycle, outputIdentity, topologyChanges } from "./engineering.js";
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { extname, join } from "node:path";
@@ -13,7 +13,7 @@ import { datumShape, documentObjects, scenePreview } from "./design-scene.js";
 import { lookup } from "./commands.js";
 import { resolveParameters } from "./parameters.js";
 import { readShape, saveShape, values } from "./model.js";
-import { assembly } from "./assembly.js";
+import { assembly, patchProperties } from "./assembly.js";
 import { setSolidNames } from "./naming.js";
 import { fileBytes, inside } from "./files.js";
 
@@ -24,11 +24,11 @@ function missing(kind, id) {
     { code: "FEATURE_REFERENCE_MISSING", details: { kind, id } });
 }
 
-function updateDefinitions(previous, operations) {
+function updateDefinitions(previous, operations, savedMeasurements) {
   const parameters = new Map(previous?.parameters.map(item => [item.id, item.definition]));
   const metadata = new Map(previous?.parameters.map(({ id, uid, unit }) => [id, { uid, unit }]));
   const properties = { ...previous?.properties };
-  const requirements = new Map(previous?.requirements?.map(rule => [rule.id, structuredClone(rule)]));
+  const requirements = new Map((previous?.requirements ?? savedMeasurements)?.map(rule => [rule.id, structuredClone(rule)]));
   const constraints = new Map(previous?.parameters.map(item => [item.id, item.constraints]));
   const features = previous?.features.map(({ id, name, command, inputs, bindings, suppressed, asset, uid, component, outputs, evolution }) =>
     ({ id, name, command, inputs, bindings: structuredClone(bindings), suppressed, asset, uid, component, outputs, evolution })) ?? [];
@@ -41,7 +41,7 @@ function updateDefinitions(previous, operations) {
       const meta = metadata.get(id) ?? {};
       const uid = meta.uid ?? randomUUID();
       metadata.set(id, { uid, unit: change.unit ?? meta.unit });
-      if (change.properties) properties[uid] = change.properties;
+      if (change.properties) properties[uid] = patchProperties(properties[uid], change.properties);
       if (change.constraints) constraints.set(id, change.constraints);
       continue;
     }
@@ -153,7 +153,7 @@ function importAsset(feature, options) {
 function presentation(output, name, members) {
   if (output.datum) return datumShape(output);
   if (Array.isArray(output) && output.every(item => item instanceof cad.Part))
-    return assembly(output.map((shape, i) => ({ shape, id: members[i].id, name: members[i].name })));
+    return assembly(output.map((shape, i) => ({ shape, id: members[i].partId ?? members[i].id, name: members[i].name, properties: members[i].properties })));
   if (output instanceof cad.Part)
     return setSolidNames(output, output.solids().map((_, i, list) => list.length === 1 ? name : name + " " + (i + 1)));
   return output;
@@ -180,7 +180,7 @@ function historyInputs(features, requests) {
 function evaluate(options) {
   const { base, current, operations, materials, checkpoint, snapshot, requests } = options;
   const previous = base?.state.featureModel;
-  const model = updateDefinitions(previous, operations);
+  const model = updateDefinitions(previous, operations, base?.state.requirements);
   if (operations.length) requireDimensions(dimensionFields(model.parameters, []), model.values);
   model.version = 4;
   model.baseRevision = previous ? previous.baseRevision : base?.state.revision ?? 0;
@@ -266,8 +266,23 @@ function evaluate(options) {
   const selected = model.rollback ?? model.active;
   model.output = available.some(item => item.id === selected) ? selected : available.at(-1)?.id ?? (model.baseRevision ? "base" : undefined);
   model.objects = documentObjects(model, original?.state, previous, objects);
-  applyProperties(model, operations);
+  model.objects = applyProperties(model, operations);
   return { model, objects, featureChanges: { rebuiltFeatureIds, reusedFeatureIds } };
+}
+
+export function editDirectMetadata(state, shape, operations) {
+  validate(operations, featureOperationsSchema, "operations");
+  const model = directModel(state);
+  model.requirements = updateDefinitions(model, operations).requirements;
+  model.objects = model.objects.map(item => {
+    model.properties[item.id] = item.properties;
+    return { ...item, properties: {} };
+  });
+  model.objects = applyProperties(model, operations);
+  const result = directProperties(shape, model.objects, true);
+  evaluateRequirements(model, result, new Map([["base", result.parts?.map(p => p.shape) ?? result]]));
+  return { shape: result, properties: state.parts ? undefined : model.objects[0].properties,
+    requirements: model.requirements };
 }
 
 export function editFeatures(options) {

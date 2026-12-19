@@ -156,7 +156,7 @@ export function CanvasPanel({ canvas: c, commands }) {
         {c.objects.map(o => <div className="mc-canvas-line" key={o.id}>
           <Button variant="ghost" size="sm" aria-pressed={c.view.active === o.id} disabled={c.locked}
             onClick={() => c.update({ focused: o.id, isolate: c.view.isolate ? o.id : null, visibility: { [o.id]: true } })}>
-            <span className="mc-object-name">{o.name}</span></Button>
+            <span className="mc-object-name" title={o.properties.material}>{o.properties.code && o.properties.code + " · "}{o.name}</span></Button>
           {o.source && <Action icon={IconEditOutlineRegular} label={tr("编辑特征","Edit feature")} onClick={() => commands("features", o.source.id)} />}
           <ObjectTools canvas={c} object={o} />
         </div>)}

@@ -8,6 +8,11 @@ export type PanelDefinition = { title: { zh: string; en: string }; fields: objec
 export type Panel = { id: string; revision: number; fields: { key: string; value: string | number | boolean; [field: string]: unknown }[] };
 export type PanelResult = { modelFile: string; head: number; parameterPanel: Panel | null };
 export type Metrics = { sizeX: number; sizeY: number; sizeZ: number; volume: number | null; solidCount: number; faceCount: number; valid: boolean; closed?: boolean; area?: number; triangleCount?: number };
+export type DesignObject = {
+    id: string; name: string; partId?: string; ref: string; source?: string; sourceRef?: string; type: string;
+    properties: { material?: string; code?: string; name?: string; [key: string]: unknown };
+    featureIds: string[]; parameterIds: string[];
+};
 export type Trial = { modelFile: string; head: number; runId: string; committed: false; metrics: Metrics; validation: { passed: boolean | null; results: object[] }; requirements?: object[] };
 export type BuildOptions = { parameters?: Record<string, unknown>; inputs?: string[]; part?: string; checks?: Check[] };
 export interface Workspace {
@@ -15,7 +20,7 @@ export interface Workspace {
     readonly revision: number;
     project(): Promise<{ id: string; modelFile: string; head: number; selectedModelFile: string; workspace: object | null; models: { modelFile: string; head: number; workspace: object | null }[]; revisions: object[]; parameterPanel: Panel | null; parameterPanelRecipes: string[]; design: { metrics: Metrics; [field: string]: unknown } | null }>;
     open(modelFile: string): Promise<Workspace>;
-    document(runId?: string): Promise<{ featureModel: object | null; revision: number }>;
+    document(runId?: string): Promise<{ objects: DesignObject[]; featureModel: object | null; requirements?: object[]; revision: number }>;
     graph(root?: string, runId?: string): Promise<{ nodes: object[]; edges: object[]; upstream?: string[]; downstream?: string[] }>;
     relationships(runId?: string): Promise<{ relationships: object[] }>;
     building(runId?: string): Promise<{ building: object | null }>;
