@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { createWorker } from "../src/host/worker.js";
+import { createCadTools } from "../src/host/tools.js";
 
 const source = `async function build(p, cad) {
   const plate = cad.Box(p.length, 10, 4).named("Plate");
@@ -125,4 +126,50 @@ test("cancelling a running or queued job leaves a concurrent build on the same m
   assert.equal(history.length, 2);
   assert.equal(history.find(run => run.id === a.id).phase, "stopped");
   assert.equal(history.find(run => run.id === b.id).phase, "done");
+});
+
+test("agent sessions and the workbench keep separate models, selections and edit contexts", async t => {
+  const { worker, base } = await design(t);
+  const { projectId, modelFile } = base;
+  const work = { projectId, modelFile, expectedRevision: 1 };
+  const project = await worker.call("execute", { ...base, fromWorkbench: true, operations: [
+    { op: "component", id: "user", name: "用户" }, { op: "component", id: "assistant", name: "助手" },
+    { op: "upsert", command: "part.box", id: "plate", name: "板", inputs: { length: 10, width: 10, height: 4 } },
+  ] });
+  const object = project.context.active;
+  const view = await worker.call("set_context", { ...work, patch: { component: "user", selection: [{ object, kind: "faces", index: 0 }] } });
+  const savedSelection = (await worker.call("get", work)).context.selection;
+  const branch = await worker.call("workspace", { ...work, action: "fork", preserveSelection: true });
+  for (const sessionId of ["a", "b"]) {
+    await worker.call("bind", { projectId, sessionId });
+    await worker.call("message", { projectId, role: "user", sessionId });
+  }
+  const tools = createCadTools(worker.call, sessionId => worker.call("by_session", { sessionId }));
+  const invoke = (id, name, args) => tools.find(t => t.name === name).execute(args, { agent: { id } });
+  const target = { modelFile, expectedRevision: 1 };
+  assert.deepEqual((await invoke("a", "cad_relationships", { modelFile })).relationships, []);
+  await invoke("a", "cad_set_context", { ...target, patch: { component: "assistant", isolate: object, editing: "plate" } });
+  const agent = await invoke("a", "cad_read_project", {});
+  assert.equal(agent.context.component, "assistant");
+  assert.equal(agent.context.editing, "plate");
+  assert.equal(agent.context.selection.length, 0);
+  assert.equal((await invoke("b", "cad_read_project", {})).context.component, "root");
+  assert.equal((await invoke("a", "cad_context", { ...target, workbench: true })).component, "user");
+  assert.equal((await worker.call("get", work)).viewVersion, view.viewVersion);
+  await invoke("a", "cad_select_model", { ...target, modelFile: branch.modelFile });
+  assert.equal((await worker.call("get", { projectId })).modelFile, modelFile);
+  await worker.call("select_model", { projectId, modelFile: branch.modelFile });
+  assert.equal((await invoke("b", "cad_read_project", {})).modelFile, modelFile);
+  const trial = await invoke("a", "cad_program", { ...target, source: `
+    const trial = await workspace.trial([{ op: "upsert", id: "move", name: "移动", command: "part.translate", inputs: { body: "@plate", by: [3, 0, 0] } }]);
+    return (await workspace.document(trial.runId)).featureModel.features.at(-1).component;
+  ` });
+  assert.equal(trial.result, "assistant");
+  const original = await worker.call("get", work);
+  assert.deepEqual(original.context.selection, savedSelection);
+  assert.equal(original.context.component, "user");
+  assert.equal(original.head, 1);
+  assert.equal((await invoke("a", "cad_read_project", {})).modelFile, branch.modelFile);
+  await worker.call("message", { projectId, role: "user", sessionId: "b" });
+  assert.equal((await invoke("b", "cad_read_project", {})).modelFile, branch.modelFile);
 });

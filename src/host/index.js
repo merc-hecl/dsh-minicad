@@ -16,6 +16,7 @@ export const inject = [
 ];
 export const Config = z.object({
   dataDir: z.string().default(""),
+  concurrency: z.number().min(1).max(16).default(2),
   timeout: z.number().min(10000).max(600000).default(120000),
   freecadExecutable: z.string().default(""),
   cadAssistantExecutable: z.string().default(""),
@@ -55,30 +56,25 @@ export async function apply(ctx, config = {}) {
   const bySession = new Map(),
     forkBindings = new Map(),
     lastError = new Map(),
-    active = new Map(),
-    building = new Map(),
+    relocating = new Set(),
+    jobs = new Set(),
     measurements = new Map();
   let disposed = false;
   const renderRequests = new Map();
   const renderLifetime = new AbortController();
+  const tasks = new Set(["build", "import", "edit", "edit_building", "edit_relationships", "execute", "undo", "redo",
+    "restore", "commit", "program", "workspace", "variants", "set_geometry_id_format", "publish_panel", "apply_panel", "trial_panel"]);
   const call = async (method, args, signal) => {
-    if (method === "execute" && args.fromWorkbench && args.commit === false) return worker.call(method, args, signal);
-    if (!["build", "import", "edit", "edit_building", "edit_relationships", "execute", "undo", "redo", "restore", "commit", "program", "workspace", "variants", "set_geometry_id_format", "publish_panel", "apply_panel", "trial_panel"].includes(method)) return worker.call(method, args, signal);
-    if (active.has(args.projectId))
-      throw localizedError("当前设计正在构建，请稍后重试", "This design is being built. Try again when it finishes.");
-    const controller = new AbortController();
-    const abort = () => controller.abort();
-    if (signal?.aborted) controller.abort();
-    signal?.addEventListener("abort", abort, { once: true });
-    active.set(args.projectId, controller);
+    if (!tasks.has(method) || (method === "execute" && (args.requests || args.fromWorkbench && args.commit === false)))
+      return worker.call(method, args, signal);
+    if (relocating.has(args.projectId)) throw localizedError("正在移动设计目录", "The design directory is being moved");
+    const job = { projectId: args.projectId, modelFile: args.modelFile, contextId: args.contextId,
+      actor: args.fromWorkbench ? "user" : "agent", controller: new AbortController() };
+    jobs.add(job);
     try {
-      building.set(args.projectId, { ...await worker.call("get", { projectId: args.projectId }, controller.signal),
-        operationActor: args.fromWorkbench ? "user" : "agent" });
-      return await worker.call(method, args, controller.signal);
+      return await worker.call(method, args, signal ? AbortSignal.any([signal, job.controller.signal]) : job.controller.signal);
     } finally {
-      active.delete(args.projectId);
-      building.delete(args.projectId);
-      signal?.removeEventListener("abort", abort);
+      jobs.delete(job);
     }
   };
   const modelOpener = createModelOpener(ctx, config, call);
@@ -97,7 +93,8 @@ export async function apply(ctx, config = {}) {
     }
   }
   const sessionRunning = project => project.sessions.some(id => ctx.agents.get(id)?.status === "running");
-  const designBusy = project => active.has(project.id) || sessionRunning(project);
+  const designBusy = project => relocating.has(project.id) || sessionRunning(project) ||
+    [...jobs].some(job => job.projectId === project.id);
   async function render(projectId, { views, ...target }, limits, signal) {
     const preview = await call("preview_file", { ...target, projectId }, signal);
     const timeoutMs = 12000;
@@ -164,7 +161,7 @@ export async function apply(ctx, config = {}) {
       await forkBindings.get(session.id);
       const projectId = bySession.get(session.id);
       if (!projectId || disposed) return;
-      await call("message", { projectId, role: "user" });
+      await call("message", { projectId, role: "user", sessionId: session.id });
     }).catch(error => ctx.logger.warn(`MiniCAD message: ${error.message}`));
   });
   ctx.on("agent/error", ({ agent, error }) => {
@@ -188,7 +185,7 @@ export async function apply(ctx, config = {}) {
   async function relocateDesign(method, args, signal) {
     const before = await call("get", { projectId: args.projectId });
     if (designBusy(before)) throw localizedError("当前设计正在构建，请稍后重试", "This design is being built. Try again when it finishes.");
-    active.set(before.id, new AbortController());
+    relocating.add(before.id);
     try {
       for (const sessionId of before.sessions) {
         const found = await ctx.sessionController.resolveAgent(sessionId);
@@ -205,7 +202,7 @@ export async function apply(ctx, config = {}) {
         throw error;
       }
       return result;
-    } finally { active.delete(before.id); }
+    } finally { relocating.delete(before.id); }
   }
   async function rpc(method, args, signal) {
     await startup;
@@ -228,7 +225,7 @@ export async function apply(ctx, config = {}) {
         const controller = existing ?? new AbortController();
         measurements.set(measurementId, controller);
         try {
-          return await call(method, args, AbortSignal.any([signal, controller.signal]));
+          return await call(method, { ...args, fromWorkbench: true }, AbortSignal.any([signal, controller.signal]));
         } finally {
           measurements.delete(measurementId);
         }
@@ -239,7 +236,6 @@ export async function apply(ctx, config = {}) {
     if (method === "create" || method === "open_design") return ensureSession(await call(method, args));
     if (method === "new_session") {
       const project = await call("get", { projectId: args.projectId });
-      if (active.has(project.id)) throw localizedError("当前设计正在构建，请稍后重试", "This design is being built. Try again when it finishes.");
       return createSession(project);
     }
     if (method === "select_session") {
@@ -251,7 +247,6 @@ export async function apply(ctx, config = {}) {
     if (method === "prepare_session_fork") {
       const project = await call("get", { projectId: args.projectId });
       if (!project.sessions.includes(args.sessionId)) throw localizedError("会话不属于当前设计", "session does not belong to this design");
-      if (active.has(project.id)) throw localizedError("当前设计正在构建，请稍后重试", "This design is being built. Try again when it finishes.");
       return { sessionId: args.sessionId };
     }
     if (method === "rename") return relocateDesign(method, args, signal);
@@ -269,11 +264,12 @@ export async function apply(ctx, config = {}) {
       return result;
     }
     if (method === "status") {
-      const inFlight = building.get(args.projectId);
-      const p = inFlight || await call("get", {
-        projectId: args.projectId,
-      });
-      if (!inFlight) await alignDirectory(p, signal);
+      const p = await call("get", { projectId: args.projectId });
+      await alignDirectory(p, signal);
+      const current = [...jobs].filter(job => job.projectId === p.id);
+      const userJob = current.some(job => job.actor === "user" && job.modelFile === p.modelFile);
+      const agentRunning = !!p.activeSessionId && (ctx.agents.get(p.activeSessionId)?.status === "running" ||
+        current.some(job => job.contextId === "agent:" + p.activeSessionId));
       const error = lastError.get(p.activeSessionId);
       const render = renderRequests.entries().find(([, job]) => job.projectId === p.id);
       return {
@@ -281,38 +277,37 @@ export async function apply(ctx, config = {}) {
         models: p.models,
         modelVersion: p.modelVersion, viewVersion: p.viewVersion,
         parameterPanelId: p.parameterPanel?.id || null,
-        operationActor: inFlight?.operationActor || (sessionRunning(p) ? "agent" : null),
+        operationActor: userJob ? "user" : agentRunning ? "agent" : null,
         workspaceDirectory: p.workspaceDirectory,
         modelFile: p.modelFile,
         title: p.title,
         activeSessionId: p.activeSessionId,
         renderRequest: render && { id: render[0], views: render[1].views, timeoutMs: Math.max(0, render[1].deadline - Date.now()) },
-        progress: inFlight ? worker.processState({ projectId: p.id, modelFile: p.modelFile })
-          : await call("process_state", { projectId: p.id, modelFile: p.modelFile }),
-        projects: inFlight ? undefined : (await call("list")).map((project) => ({
-          ...project,
-          running: designBusy(project),
-        })),
-        running:
-          designBusy(p),
+        progress: await call("process_state", { projectId: p.id, modelFile: p.modelFile }),
+        projects: (await call("list")).map(project => ({ ...project, running: designBusy(project) })),
+        running: agentRunning,
+        working: designBusy(p),
         error: error?.message || null,
         errorDetail: error?.localized,
       };
     }
     if (method === "cancel") {
-      active.get(args.projectId)?.abort();
       const project = await call("get", { projectId: args.projectId });
-      for (const sessionId of project.sessions)
-        if (ctx.agents.get(sessionId)?.status === "running") await ctx.sessionController.cancel({ sessionId });
+      if (args.actor !== "user" && !project.sessions.includes(args.sessionId))
+        throw localizedError("会话不属于当前设计", "Session does not belong to this design");
+      for (const job of jobs) {
+        if (job.projectId !== project.id) continue;
+        if (args.actor === "user" ? job.actor === "user" && job.modelFile === args.modelFile :
+            job.contextId === "agent:" + args.sessionId) job.controller.abort();
+      }
+      if (args.actor !== "user" && ctx.agents.get(args.sessionId)?.status === "running")
+        await ctx.sessionController.cancel({ sessionId: args.sessionId });
       return { cancelled: true };
     }
     if (!clientMethods.has(method))
       throw Object.assign(localizedError("不支持的操作", "Unsupported operation"), { status: 404 });
-    if (["execute", "workspace", "undo", "redo", "restore", "select_model", "apply_panel", "preview_panel"].includes(method)) {
-      const project = building.get(args.projectId) || await call("get", { projectId: args.projectId }, signal);
-      if (designBusy(project)) throw localizedError("当前设计正在构建，请稍后重试", "This design is being built. Try again when it finishes.");
-    }
-    const result = await call(method, ["execute", "workspace", "apply_panel"].includes(method) ? { ...args, fromWorkbench: true } : args, signal);
+    const result = await call(method, { ...args, contextId: undefined, fromWorkbench: true,
+      preserveSelection: method !== "workspace" }, signal);
     if (method === "get") { const project = await ensureSession(result); await alignDirectory(project, signal); return project; }
     return result;
   }
@@ -356,7 +351,7 @@ export async function apply(ctx, config = {}) {
   ));
   route("/api/minicad/preview", ["GET"], async (request) => {
     const { projectId, modelFile, revision } = Object.fromEntries(new URL(request.url).searchParams);
-    const preview = await call("preview_file", { projectId, modelFile, revision: Number(revision) }, request.signal);
+    const preview = await call("preview_file", { projectId, modelFile, revision: Number(revision), fromWorkbench: true }, request.signal);
     return new Response(Readable.toWeb(createReadStream(preview.path, { signal: request.signal })), { headers: {
       "content-type": "application/octet-stream", "content-length": String(preview.byteLength), "cache-control": "no-store",
     } });
@@ -398,7 +393,7 @@ export async function apply(ctx, config = {}) {
     const params = Object.fromEntries(new URL(request.url).searchParams);
     const result = await call(
       "export",
-      { ...params, revision: Number(params.revision) },
+      { ...params, revision: Number(params.revision), fromWorkbench: true },
       request.signal,
     );
     return new Response(Buffer.from(result.data, "base64"), {

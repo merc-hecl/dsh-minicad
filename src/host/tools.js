@@ -78,9 +78,9 @@ export function createCadTools(dispatch, projectForSession, ctx) {
   };
   register(
     "cad_read_project",
-    "Read the selected or specified model without changing selection. Use modelFile and head as the write target and expectedRevision. models includes workspaces and their origins. parameterPanel lists current fields and id for cad_read_panel, cad_preview_panel and cad_apply_panel. cad_document and cad_graph expose editable features, properties and dependencies.",
+    "Read the session model or a specified model. selectedModelFile is the independent workbench selection. cad_select_model changes only the session target. Use modelFile and head as the write target and expectedRevision. models includes workspaces and their origins. parameterPanel lists current fields and id for cad_read_panel, cad_preview_panel and cad_apply_panel. cad_document and cad_graph expose editable features, properties and dependencies.",
     schema({ modelFile }, []),
-    async (project, args, signal) => {
+    async (project, args, signal, exec) => {
       const selected =
         args.modelFile === undefined
           ? project
@@ -88,6 +88,7 @@ export function createCadTools(dispatch, projectForSession, ctx) {
               "get",
               {
                 projectId: project.id,
+                contextId: "agent:" + exec.agent.id,
                 modelFile: args.modelFile,
               },
               signal,
@@ -95,12 +96,13 @@ export function createCadTools(dispatch, projectForSession, ctx) {
       return selected;
     },
   );
-  const call = (method) => async (project, args, signal) => {
+  const call = (method) => async (project, args, signal, exec) => {
     const result = await dispatch(
       method,
       {
         ...args,
         projectId: project.id,
+        contextId: "agent:" + exec.agent.id,
         preserveSelection: true,
       },
       signal,
@@ -192,7 +194,7 @@ export function createCadTools(dispatch, projectForSession, ctx) {
     "cad_relationships",
     "Read the model's typed relationships and available kind contracts. Omit revision and runId for the saved head. Use revision for history or runId for a pending candidate. An issue identifies a relationship requiring rebind. For assembly joints use the part IDs returned by cad_query with kind:parts.",
     schema({ modelFile, revision: savedRevision, runId: string }, ["modelFile"]),
-    async (project, args, signal) => ({ ...await readRelationships(project, args, signal), kinds: relationshipKinds }),
+    async (...args) => ({ ...await readRelationships(...args), kinds: relationshipKinds }),
   );
   register(
     "cad_edit_relationships",
@@ -233,11 +235,14 @@ export function createCadTools(dispatch, projectForSession, ctx) {
   register("cad_program",
     "Run trusted JavaScript in the modeling worker with the same local privileges as cad_build. Supply an async function body without imports or exports. The provided workspace supports model queries, edits, saved panels and branches. Use parameters for input. Each saved edit returns a new workspace handle. Return JSON. cad_api topic workspace lists signatures.",
     schema({ ...target, source: string, parameters }, ["modelFile", "expectedRevision", "source"]), call("program"));
+  register("cad_select_model",
+    "Select the default model for this session without moving the user’s canvas. A new user request starts from the model selected in the workbench.",
+    schema(target), call("select_model"));
   register("cad_context",
-    "Read the shared scene, active object, component, selections, editing feature, rollback position and suggested commands. Supply featureId for upstream and downstream impact, command or group for applicable inputs and unmet prerequisites.",
-    schema({ ...target, featureId: string, command: string, group: string }, ["modelFile", "expectedRevision"]), call("context"));
+    "Read this session’s active object, component, selections, editing feature, rollback position and suggested commands. Set workbench:true to inspect the user’s context on the specified model. Supply featureId for upstream and downstream impact, command or group for applicable inputs and unmet prerequisites.",
+    schema({ ...target, workbench: { type: "boolean" }, featureId: string, command: string, group: string }, ["modelFile", "expectedRevision"]), call("context"));
   register("cad_set_context",
-    "Update workbench state without a revision. patch accepts active and isolate (object IDs or null), visibility (object ID to boolean), component, editing (feature ID or null), selection (array of {object,kind:'edges'|'faces',index} with object-local indices).",
+    "Update the session’s private scene without changing the user’s view or the revision. patch accepts active and isolate (object IDs or null), visibility (object ID to boolean), component, editing (feature ID or null), selection (array of {object,kind:'edges'|'faces',index} with object-local indices).",
     schema({ ...target, patch: parameters }), call("set_context"));
   register("cad_validate",
     "Evaluate feature operations and checks without writing history. Returns actual rebuild impact, output, metrics and validation. On failure inspect details.featureId, issues or reference candidates.",

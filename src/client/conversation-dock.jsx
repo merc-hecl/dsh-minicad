@@ -8,7 +8,7 @@ import { useFloatingInput } from "./use-floating-input.js";
 
 const EMPTY = { running: false, waiting: false, pending: false, todos: [], activities: [] };
 export const ConversationDock = forwardRef(function ConversationDock({ children, toolbar, running, operationActor, userOperation,
-  hidden, embedded, t, statusTarget, revision, latestRevision, onCancel, onRunning, onStart, onSessionRecord, onReveal, onFocusComposer }, ref) {
+  hidden, embedded, t, statusTarget, revision, latestRevision, onCancel, onStart, onSessionRecord, onReveal, onFocusComposer }, ref) {
   const [open, setOpen] = useState(true), [expanded, setExpanded] = useState(false);
   const [pinned, setPinned] = useState(true);
   const [native, setNative] = useState(EMPTY), [pending, setPending] = useState(false);
@@ -18,7 +18,8 @@ export const ConversationDock = forwardRef(function ConversationDock({ children,
   const lastActor = useRef("agent");
   const closeExpanded = useCallback(() => setExpanded(false), []);
   useDismissOnOutsidePointer(statusPanel, expanded, closeExpanded);
-  const direct = userOperation || (operationActor === "user" ? { phase: "working" } : null);
+  const direct = userOperation?.phase === "working" ? userOperation : operationActor === "user" ? { phase: "working" }
+    : running || native.running || pending ? null : userOperation;
   const userAction = !!direct || (lastActor.current === "user" && !native.running && !pending && operationActor !== "agent");
   const alive = direct ? direct.phase === "working" : running || native.running || pending;
   const terminalPhase = userAction ? null : ["error", "interrupted", "max-tokens"].includes(native.terminal) ? "error"
@@ -52,8 +53,7 @@ export const ConversationDock = forwardRef(function ConversationDock({ children,
   } }));
   useEffect(() => {
     if (native.running || running || !native.pending) setPending(false);
-    onRunning(native.running);
-  }, [native.running, native.pending, running, onRunning]);
+  }, [native.running, native.pending, running]);
   useEffect(() => {
     if (!wasRunning.current && alive) {
       baseline.current = latestRevision; stopped.current = false;
@@ -95,7 +95,7 @@ export const ConversationDock = forwardRef(function ConversationDock({ children,
         {phase && <IconChevronDownOutlineRegular className="mc-status-chevron" size={14} />}
       </Button>
       {alive && !native.waiting && <Button variant="ghost" className="mc-status-stop" aria-label={t("stop")} title={t("stop")}
-        icon={<IconStopFillRegular size={14} />} onClick={() => { stopped.current = true; onCancel(); }} />}
+        icon={<IconStopFillRegular size={14} />} onClick={() => { stopped.current = true; onCancel(userAction ? "user" : "agent"); }} />}
     </div>
     {expanded && phase && !native.waiting && <section className="mc-task-status-details mc-panel" aria-label={label}>
       <div className="mc-task-status-content mc-panel-scroll">

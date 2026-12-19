@@ -39,7 +39,7 @@ export async function runProgram(store, projectId, args) {
   let queue = Promise.resolve();
   const call = (method, input) => {
     const request = structuredClone(input);
-    const result = queue.then(() => store.dispatch(method, { ...request, projectId, preserveSelection: true }));
+    const result = queue.then(() => store.dispatch(method, { ...request, projectId, contextId: args.contextId ?? "script", preserveSelection: true }));
     queue = result.then(() => {}, () => {});
     return result;
   };

@@ -146,7 +146,7 @@ export function Workbench({
   const instrumentStart = useRef(0);
   const [modelMenu, setModelMenu] = useState(false), [appMenu, setAppMenu] = useState(false);
   const wire = displayMode === "wire", transparent = displayMode === "transparent";
-  useEffect(() => { setHiddenParts([]); setDisplayMode(mode => mode === "transparent" ? "solid" : mode); }, [measurementKey]);
+  useEffect(() => { setHiddenParts([]); setDisplayMode(mode => mode === "transparent" ? "solid" : mode); }, [project?.id, project?.modelFile]);
   useEffect(() => { setViewOpen(false); setSection({ axis: null, position: 0.5, flip: false }); setExplode(0); setExplodeAxis("radial"); setInstrumentOpen(false); setInstrumentRecording(false); setInstrumentEvents([]); setInstrumentNote(null); setRestrikeIndex(null); }, [project?.id, project?.modelFile]);
   useEffect(() => { closeTimelapse(); }, [project?.id, project?.modelFile, project?.head]);
   useEffect(() => { setSelectionTargets([]); setMeasurementResult(null); }, [hiddenParts]);
@@ -170,9 +170,12 @@ export function Workbench({
   };
   const closeVersionLibrary = useCallback(() => { setVersionLibraryOpen(false); setLibraryDesign(null); setLibraryInitial(null); }, []);
   const [diffOpen, setDiffOpen] = useState(false), [diff, setDiff] = useState(null);
-  const [progress, setProgress] = useState(null), [processDesign, setProcessDesign] = useState(null);
+  const [progress, setProgress] = useState(null);
   const [operationActor, setOperationActor] = useState(null), [userOperation, setUserOperation] = useState(null);
   useEffect(() => { setUserOperation(null); setOperationActor(null); }, [project?.id, project?.modelFile, project?.activeSessionId]);
+  useEffect(() => {
+    if (running && userOperation && userOperation.phase !== "working") setUserOperation(null);
+  }, [running, userOperation]);
   const commandKeys = useRef(null);
   const [commandTab, setCommandTab] = useState("catalog");
   const [commandsOpen, setCommandsOpen] = useState(false), [commandPreview, setCommandPreview] = useState(null);
@@ -180,12 +183,10 @@ export function Workbench({
   const [parameterPanelOpen, setParameterPanelOpen] = useState(false);
   const [parameterPreview, setParameterPreview] = useState(null);
   useEffect(() => { setParameterPanelOpen(false); }, [project?.id, project?.modelFile, project?.parameterPanel?.id]);
-  const [nativeRunning, setNativeRunning] = useState(false);
-  useEffect(() => { if (operationActor === "agent" || nativeRunning) setUserOperation(null); }, [operationActor, nativeRunning]);
   useEffect(() => {
     if (narrow && (versionLibraryOpen || diffOpen)) setPanelCollapsed(true);
   }, [narrow, versionLibraryOpen, diffOpen]);
-  useLayoutEffect(() => { setSelectionTargets([]); setMeasurementResult(null); setActiveTool(null); }, [measurementKey, !!processDesign, versionLibraryOpen, diffOpen]);
+  useLayoutEffect(() => { setSelectionTargets([]); setMeasurementResult(null); setActiveTool(null); }, [measurementKey, versionLibraryOpen, diffOpen]);
   useEffect(() => { setDiffOpen(false); setDiff(null); }, [project?.id, project?.modelFile]);
   useLayoutEffect(closeVersionLibrary, [closeVersionLibrary, project?.id, project?.modelFile]);
   useLayoutEffect(() => { setRecordOpen(false); }, [project?.id, project?.activeSessionId, project?.modelFile]);
@@ -194,8 +195,9 @@ export function Workbench({
     setMeasurementResult(null);
   }, [selectionTargets, activeTool]);
 
-  const processKey = useRef("");
-  useEffect(() => { setProcessDesign(null); processKey.current = ""; }, [project?.id, project?.modelFile]);
+  const editing = useRef(false);
+  const [incoming, setIncoming] = useState(null);
+  useEffect(() => { setIncoming(null); setProgress(null); }, [project?.id, project?.modelFile, project?.head]);
   const selection = useRef(""),
     projectRef = useRef(null),
     alive = useRef(true);
@@ -276,7 +278,7 @@ export function Workbench({
     });
   }
   async function load(id) {
-    setProgress(null); setProcessDesign(null); processKey.current = "";
+    setProgress(null);
     setActiveTool(null);
     loadController.current.abort();
     loadController.current = new AbortController();
@@ -303,7 +305,7 @@ export function Workbench({
     }
   }
   function clearSelection() {
-    setProgress(null); setProcessDesign(null); processKey.current = "";
+    setProgress(null);
     setActiveTool(null);
     loadController.current.abort();
     loadController.current = new AbortController();
@@ -395,30 +397,23 @@ export function Workbench({
         if (state.title && state.title !== projectRef.current?.title) {
           setProject((current) => current ? { ...current, title: state.title } : current);
         }
-        if (projectRef.current && (state.parameterPanelId !== (projectRef.current.parameterPanel?.id || null) || JSON.stringify(state.models) !== JSON.stringify(projectRef.current.models) || state.activeSessionId !== projectRef.current.activeSessionId || state.head !== projectRef.current.head || state.viewVersion !== projectRef.current.viewVersion || state.modelVersion !== projectRef.current.modelVersion || state.workspaceDirectory !== projectRef.current.workspaceDirectory || state.modelFile !== projectRef.current.modelFile)) {
+        const current = projectRef.current;
+        const changed = current && (state.parameterPanelId !== (current.parameterPanel?.id ?? null) ||
+          state.head !== current.head || state.modelVersion !== current.modelVersion);
+        const sameModel = current && state.modelFile === current.modelFile;
+        const defer = changed && sameModel && editing.current;
+        setIncoming(defer ? { head: state.head } : null);
+        if (current && !defer && (changed || !sameModel || state.activeSessionId !== current.activeSessionId ||
+            state.viewVersion !== current.viewVersion || state.workspaceDirectory !== current.workspaceDirectory)) {
           const p = await api("get", { projectId: selected });
-          if (!disposed && selection.current === selected) {
+          if (!disposed && selection.current === selected && current === projectRef.current && !(changed && sameModel && editing.current))
             setProject(p);
-            refreshList().catch(showError);
-          }
-        }
-        const step = state.progress?.steps.at(-1), current = projectRef.current;
-        if (state.running && step && current && state.progress.purpose !== "panel_validation" && state.progress.modelFile === current.modelFile && ["working", "validating"].includes(state.progress.phase)) {
-          const key = `${state.progress.id}:${step.sequence}`;
-          if (processKey.current !== key) {
-            const previewData = await request("checkpoint", { projectId: selected, modelFile: current.modelFile, runId: state.progress.id, sequence: step.sequence }, loadController.current.signal);
-            if (!disposed && selection.current === selected && projectRef.current?.modelFile === current.modelFile) {
-              processKey.current = key;
-              setProcessDesign({ previewData, metrics: step.metrics, parts: step.parts, entities: step.entities, geometryIds: state.progress.geometryIds,
-                modelFile: current.modelFile, checkpoint: { runId: state.progress.id, sequence: step.sequence } });
-            }
-          }
-        } else if (!state.running || state.progress?.phase === "done") {
-          processKey.current = ""; setProcessDesign(null);
+        } else if (current && JSON.stringify(state.models) !== JSON.stringify(current.models)) {
+          setProject(previous => previous === current ? { ...previous, models: state.models } : previous);
         }
         if (state.renderRequest) await render(state.renderRequest).catch(() => {});
         if (disposed) return;
-        timer = setTimeout(poll, state.running ? 500 : 3500);
+        timer = setTimeout(poll, state.working || defer ? 500 : 3500);
       } catch (e) {
         if (!disposed) {
           showError(e);
@@ -454,7 +449,7 @@ export function Workbench({
     }
   }
   function selectRevision(revision, workspaceAction) {
-    if (running || nativeRunning || (!workspaceAction && revision === project.head)) return;
+    if (!workspaceAction && revision === project.head) return;
     const captured = project, controller = loadController.current;
     return action(async () => {
       const data = await api(workspaceAction ? "workspace" : "restore", {
@@ -467,13 +462,13 @@ export function Workbench({
       loadController.current = next;
       dismissVersionLibrary();
       setDiffOpen(false);
-      setProgress(null); setProcessDesign(null); processKey.current = "";
+      setProgress(null);
       setProject(await withPreview(data, next));
       await refreshList();
     });
   }
   function selectModelFile(modelFile) {
-    if (busy || running || nativeRunning || modelFile === project.modelFile) return;
+    if (busy || modelFile === project.modelFile) return;
     const captured = project, controller = loadController.current;
     return action(async () => {
       if (versionLibraryOpen) dismissVersionLibrary();
@@ -484,7 +479,7 @@ export function Workbench({
       controller.abort();
       const next = new AbortController();
       loadController.current = next;
-      setProgress(null); setProcessDesign(null); processKey.current = "";
+      setProgress(null);
       setProject(await withPreview(data, next));
     });
   }
@@ -667,8 +662,8 @@ export function Workbench({
     await refreshList();
   }
   const design = project?.design;
-  const modelSwitchDisabled = busy || running || nativeRunning || diffOpen || versionLibraryOpen || !!processDesign;
-  const selectionActive = selecting && !!project && design?.geometryType !== "mesh" && !modal && !processDesign && !versionLibraryOpen && !diffOpen && !appMenu;
+  const modelSwitchDisabled = busy || diffOpen || versionLibraryOpen;
+  const selectionActive = selecting && !!project && design?.geometryType !== "mesh" && !modal && !versionLibraryOpen && !diffOpen && !appMenu;
   const pickingActive = selectionActive && !modelMenu;
   const hasAssemblyParts = design?.parts?.length > 1;
   const hasModelChoices = project?.models.length > 1;
@@ -698,8 +693,8 @@ export function Workbench({
       visibility: Object.fromEntries(selection.map(item => [item.object, true])) });
   }, [selectionTargets]);
   const canvas = useCanvasEdit({ project, workspace, language, request,
-    enabled: sceneVisible && !commandsVisible && !processDesign && !recordOpen,
-    disabled: busy || running || nativeRunning || project?.workingTreeChanged, onApplied: refreshAppliedModel,
+    enabled: sceneVisible && !commandsVisible && !recordOpen,
+    disabled: busy || project?.workingTreeChanged, onApplied: refreshAppliedModel,
     onOperation: setUserOperation, showError });
   const activeTab = commandTab === "history" && !design?.featureModel?.features.length ? "features" : commandTab;
   const toolbar = useToolbarShortcut(project?.id, commandsVisible ? activeTab : canvas?.panel);
@@ -738,8 +733,10 @@ export function Workbench({
   } : null, [timelapseFrame, project?.modelFile]);
   const parameterPanelVisible = parameterPanelOpen && !!project?.parameterPanel && !viewOpen && !instrumentOpen && !timelapseOpen && !diffOpen && !versionLibraryOpen && !selecting && !recordOpen;
   const tr = (zh, en) => language === "zh" ? zh : en;
-  const designBlocked = !project || busy || diffOpen || versionLibraryOpen || !!processDesign;
-  const travelBlocked = designBlocked || !!canvas?.locked || running || nativeRunning || project?.workingTreeChanged;
+  editing.current = !!(commandsVisible || parameterPanelVisible || canvas?.hasChanges || canvas?.locked || canvas?.panel ||
+    selectionTargets.length || project?.context.selection.length || versionLibraryOpen || diffOpen || timelapseOpen || busy);
+  const designBlocked = !project || busy || diffOpen || versionLibraryOpen;
+  const travelBlocked = designBlocked || !!canvas?.locked || project?.workingTreeChanged;
   function travel(method) {
     if (travelBlocked || !(method === "undo" ? project.canUndo : project.canRedo)) return;
     if (commandsVisible) commandKeys.current?.(null, method);
@@ -819,9 +816,9 @@ export function Workbench({
   const parameterPreviewDesign = parameterPanelVisible && !project.workingTreeChanged && parameterPreview?.key === parameterPanelKey
     ? parameterPreview.design : null;
   const commandPreviewDesign = commandsVisible && commandPreview?.head === project.head && commandPreview.modelFile === project.modelFile ? commandPreview : null;
-  const originalDesign = timelapseOpen ? timelapseDesign || design : versionLibraryOpen ? libraryDesign : diffOpen ? design : processDesign || commandPreviewDesign || canvas?.preview || workspace.scene || parameterPreviewDesign || design;
+  const originalDesign = timelapseOpen ? timelapseDesign || design : versionLibraryOpen ? libraryDesign : diffOpen ? design : commandPreviewDesign || canvas?.preview || workspace.scene || parameterPreviewDesign || design;
   const revision = versionLibraryOpen ? libraryDesign?.revision ?? project?.head : project?.head;
-  const frameKey = project && JSON.stringify([project.id, project.modelFile, revision, originalDesign?.checkpoint]);
+  const frameKey = project && JSON.stringify([project.id, project.modelFile, versionLibraryOpen ? revision : null, originalDesign?.checkpoint]);
   const displayedDesign = useMemo(() => originalDesign && ({ ...originalDesign,
     previewData: visiblePreview(originalDesign.previewData, originalDesign.parts, diffOpen || versionLibraryOpen ? [] : hiddenParts) }), [originalDesign, hiddenParts, diffOpen, versionLibraryOpen]);
   const viewExtent = useMemo(() => {
@@ -979,8 +976,8 @@ export function Workbench({
         marks={instrumentMarks}
         onMarkDelete={deleteInstrumentEvent}
         onMarkRestrike={restrikeInstrumentEvent}
-        selecting={scenePicking ? !!workspace.scene && !canvas?.preview && !commandPreviewDesign && !processDesign && !modal && !appMenu : pickingActive}
-        manipulator={commandsVisible && !processDesign ? workspace.manipulator : null}
+        selecting={scenePicking ? !!workspace.scene && !canvas?.preview && !commandPreviewDesign && !modal && !appMenu : pickingActive}
+        manipulator={commandsVisible ? workspace.manipulator : null}
         snapRanges={commandsVisible && workspace.snapping ? workspace.scene?.ranges : null}
         targets={scenePicking ? workspace.targets : selectionTargets}
         selectionInstant={selectionInstant}
@@ -1020,6 +1017,10 @@ export function Workbench({
             <span className="mc-crumb" title={project?.title || t("app")}>
               {project?.title || t("app")}
             </span>
+            {project && incoming && <Button variant="outline" size="sm" disabled={busy}
+              onClick={() => action(() => refreshAppliedModel(project))}>
+              {incoming.head === project.head ? tr("刷新", "Refresh") : tr("加载", "Load") + " v" + incoming.head}
+            </Button>}
             {project && <Btn className="mc-header-version" icon={narrow ? null : IconBranchOutlineRegular}
               label={project.head > 0 ? `${t("versionLibrary")} · ${t("current")} v${project.head}` : t("versionLibrary")}
               aria-expanded={versionLibraryOpen} aria-controls={versionLibraryOpen ? "mc-version-library" : undefined}
@@ -1087,14 +1088,14 @@ export function Workbench({
         onClose={() => { clearGeometrySelection(); setSelecting(false); }} t={t} />}
       {canvas?.panel && <CanvasPanel key={measurementKey + canvas.panel + (canvas.focus ?? "")} canvas={canvas} commands={openCommands} />}
       {commandsVisible && <CommandPanel tab={activeTab} setTab={setCommandTab} key={measurementKey} project={project} language={language} request={request} t={t}
-        disabled={busy || running || nativeRunning || project.workingTreeChanged}
+        disabled={busy || project.workingTreeChanged}
         workspace={workspace} commandKeys={commandKeys} splitTree={wide}
         onClose={closeCommands} onOperation={setUserOperation} onPreview={setCommandPreview}
         onApplied={refreshAppliedModel} />}
       {parameterPanelVisible && <ParameterPanel
         key={parameterPanelKey} project={project} language={language}
-        previewKey={parameterPanelKey} previewActive={!!parameterPreviewDesign && !processDesign} onPreview={setParameterPreview}
-        disabled={busy || running || nativeRunning || project.workingTreeChanged} request={request} t={t} onClose={() => setParameterPanelOpen(false)}
+        previewKey={parameterPanelKey} previewActive={!!parameterPreviewDesign} onPreview={setParameterPreview}
+        disabled={busy || project.workingTreeChanged} request={request} t={t} onClose={() => setParameterPanelOpen(false)}
         onOperation={setUserOperation}
         onApplied={refreshAppliedModel} />}
       {viewOpen && project?.head > 0 && <ViewPanel section={section} explode={explode} explodeAxis={explodeAxis}
@@ -1111,7 +1112,7 @@ export function Workbench({
       {diffOpen && project && <VersionDiff key={`${project.id}:${project.modelFile}`} project={project} request={request}
         onResult={setDiff} onClose={() => setDiffOpen(false)} t={t} language={language} />}
       {versionLibraryOpen && project && <VersionLibrary key={`${project.id}:${project.modelFile}`} project={project} progress={progress}
-        request={request} language={language} disabled={busy || running || nativeRunning} initialRevision={libraryInitial} onModel={selectModelFile}
+        request={request} language={language} disabled={busy} initialRevision={libraryInitial} onModel={selectModelFile}
         onClose={dismissVersionLibrary} onSelect={selectRevision} onPreview={setLibraryDesign} onTimelapse={openTimelapse} t={t} />}
       <div id="mc-session-record-host" className="mc-session-record-host" ref={setRecordHost} />
       <ConversationDock key={project?.activeSessionId || "none"} ref={dock} t={t} hidden={versionLibraryOpen}
@@ -1121,8 +1122,9 @@ export function Workbench({
         running={running} operationActor={operationActor} userOperation={userOperation} statusTarget={statusTarget} revision={project?.head || 0} latestRevision={project?.revisions[0]?.revision || 0}
         onSessionRecord={openSessionRecord} onReveal={closeSessionRecord}
         onFocusComposer={() => { const sessionId = project?.activeSessionId; if (sessionId) focusComposer(sessionId); }}
-        onStart={() => { setError(null); setUserOperation(null); }}
-        onCancel={() => action(() => api("cancel", { projectId: selected }))} onRunning={setNativeRunning}>
+        onStart={() => { setError(null); setUserOperation(current => current?.phase === "working" ? current : null); }}
+        onCancel={actor => api("cancel", { projectId: selected, actor, modelFile: project?.modelFile,
+          sessionId: project?.activeSessionId }).catch(showError)}>
         {callbacks => <>
         {sessionReference && project && sessionReference.sessionId === project.activeSessionId ? (
           <SessionProvider session={sessionReference}>
