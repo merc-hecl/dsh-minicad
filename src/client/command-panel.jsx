@@ -1,6 +1,6 @@
 import { accepts, commandContext, dependenciesOf, issuesFor, objectRef, selectionRef, supportsTopology } from "../shared/design.js";
 import { validDimension } from "../shared/dimensions.js";
-import { ObjectMetadata, ParameterTools, Requirements } from "./engineering-controls.jsx";
+import { ObjectMetadata, ParameterTools, ObjectMeasurements } from "./engineering-controls.jsx";
 import { DesignTree, ObjectProperties, Timeline } from "./design-controls.jsx";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Button, Input, Menu, Switch, SegmentedControl, DisclosureRow, IconPinOutlineRegular, IconCloseOutlineRegular, IconChevronDownOutlineRegular } from "@deepseek-ai/dsh-client-ui-primitives";
@@ -478,6 +478,8 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
             {activeObject && <ObjectMetadata key={project.head + ":" + activeObject.id} model={model} object={activeObject}
               run={run} tr={tr} openFeature={openFeature} locked={locked} />}
             <ObjectProperties view={view} scene={scene} features={features} openFeature={openFeature} update={update} tr={tr} />
+            {activeObject?.type === "Part" && <ObjectMeasurements key={activeObject.id} design={project.design}
+              object={activeObject} run={run} tr={tr} Picker={Picker} locked={locked} />}
           </DisclosureRow>}
           {!!suggested.length && <div className="mc-command-actions">
             {suggested.map(c => <Button size="sm" variant="outline" key={c.id} onClick={() => choose(commandById(c.id))}>{label(commandById(c.id))}</Button>)}
@@ -508,7 +510,6 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
               onClick={() => !project.head ? setInitial(initial.filter(p => p.id !== parameter)) : run({ operations: [{ op: "remove_parameter", id: parameter }] }, tr("删除参数", "Delete parameter") + " · " + parameter)}>{tr("删除", "Delete")}</Button>}
           </div>
           {selectedParameter && <ParameterTools key={selectedParameter.id} parameter={selectedParameter} request={request} run={run} target={target} tr={tr} language={language} />}
-          {model && <Requirements model={model} run={run} tr={tr} Picker={Picker} />}
           {parameters.map(p => <Button key={p.id} variant="ghost" size="sm"
             onClick={() => { reset(); setParameter(p.id); setExpression(String(p.definition.expression ?? p.definition)); }}>
             {p.id} = {p.value} {p.unit}

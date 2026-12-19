@@ -116,8 +116,9 @@ export function createCadTools(dispatch, projectForSession, ctx) {
       ...(result.design.relationships !== undefined || method === "edit_relationships" ? { relationships: result.design.relationships ?? [] } : {}),
       ...(result.design.building ? { building: result.design.building } : {}),
       ...(result.design.featureModel ? { featureModel: result.design.featureModel } : {}),
-      diagnostics: result.diagnostics,
-      note: "Only the listed checks are verified; valid geometry does not establish full drawing compliance." };
+      ...(result.design.properties ? { properties: result.design.properties } : {}),
+      ...(result.design.requirements ? { requirements: result.design.requirements } : {}),
+      diagnostics: result.diagnostics };
   };
   const readRelationships = call("relationships");
   const adjustment = schema({ ...target, panelId: string, values: parameters, summary,
@@ -126,14 +127,14 @@ export function createCadTools(dispatch, projectForSession, ctx) {
     "Read a saved parameter panel at the current head. parameterPanel is null or includes id, fields, values keyed by field key, recipe, bindings and checks. Use its id as panelId and supply the complete values object when adjusting.",
     schema(target), call("read_panel"));
   register("cad_preview_panel",
-    "Evaluate all saved panel fields with replacement values keyed by field key. Returns a candidate runId, metrics, checks and requirements without changing the model. The candidate supports measurement, comparison, fork and cad_commit.",
+    "Evaluate all saved panel fields with replacement values keyed by field key. Returns a candidate runId, metrics and any requested measurements and checks without changing the model. The candidate supports measurement, comparison, fork and cad_commit.",
     adjustment, call("trial_panel"));
   register("cad_apply_panel",
     "Apply the saved panel with a complete values object from cad_read_panel, including unchanged fields. Validates the panel ID, revision, ranges and checks. Returns the new head and parameterPanel, or committed:false if unchanged.",
     adjustment, call("apply_panel"));
   register(
     "cad_publish_panel",
-    "Publish a panel for modelFile at expectedRevision. Put title, fields, checks and exactly one recipe inside panel. Use a key listed in cad_read_project.parameterPanelRecipes. An empty fields array clears or omits the panel. Give each field a unique key, type, label and saved initial value. Use zh/en titles and labels, including groups and options, and preserve user-provided names. Field types are number, integer, choice (with options) and toggle. Supply defensible min/max for a slider with the same bounds as numeric entry. Integer sliders use whole numbers and need two valid values. The optional step sets the numeric input increment. Bind supported structured values with {parameter:'key'}. For buildingOperations, query cad_read_building and copy the current level or element, replacing adjustable numbers with parameter bindings, for example {op:'set_level',level:{elevation:0,height:{parameter:'wallHeight'}}} for a level at zero. An inherited wall height is adjusted through the level. For relationshipOperations, use an update with the saved relationship ID and limits from cad_relationships. Joint angles are absolute degrees. For source, define build(parameters,cad); part scopes to one member and cad.current is the pinned baseline. Defaults must preserve current geometry and model parameters. Include checks that apply across the adjustment range.",
+    "Publish a panel for modelFile at expectedRevision. Put title, fields and exactly one recipe inside panel. Use a key listed in cad_read_project.parameterPanelRecipes. An empty fields array clears or omits the panel. Give each field a unique key, type, label and saved initial value. Use zh/en titles and labels, including groups and options, and preserve user-provided names. Field types are number, integer, choice (with options) and toggle. Supply defensible min/max for a slider with the same bounds as numeric entry. Integer sliders use whole numbers and need two valid values. The optional step sets the numeric input increment. Bind supported structured values with {parameter:'key'}. For buildingOperations, query cad_read_building and copy the current level or element, replacing adjustable numbers with parameter bindings, for example {op:'set_level',level:{elevation:0,height:{parameter:'wallHeight'}}} for a level at zero. An inherited wall height is adjusted through the level. For relationshipOperations, use an update with the saved relationship ID and limits from cad_relationships. Joint angles are absolute degrees. For source, define build(parameters,cad); part scopes to one member and cad.current is the pinned baseline. Defaults must preserve current geometry and model parameters. Optional checks block saves outside the specified limits.",
     schema({ ...target, panel: parameterPanelSchema }, ["modelFile", "expectedRevision", "panel"]),
     call("publish_panel"),
   );
@@ -204,7 +205,7 @@ export function createCadTools(dispatch, projectForSession, ctx) {
   );
   register(
     "cad_feature_operations",
-    "List persistent cad_execute operation names or get the exact input schema for op. Includes set_parameter, properties (name, material and custom keys on a graph UID), upsert and requirement. Use cad_command_schema for command-specific upsert inputs.",
+    "List persistent cad_execute operation names or get the exact input schema for op. Includes set_parameter, properties (name, material, code and custom fields), upsert and requirement (saved measurement with optional limits). Use cad_command_schema for command-specific upsert inputs.",
     schema({ op: string }, []), (_project, args) => readFeatureOperations(args.op),
   );
   register(
@@ -230,7 +231,7 @@ export function createCadTools(dispatch, projectForSession, ctx) {
     schema({ ...target, action: { type: "string", enum: ["fork", "adopt", "archive", "reopen"] }, revision: savedRevision, runId: string, name: string, summary },
       ["modelFile", "expectedRevision", "action"]), call("workspace"));
   register("cad_evaluate",
-    "Read-only batch of independent solid experiments based on the same revision. Each case supplies parameters (id to number) and/or operations. Optional shared command queries, measurements and checks. Returns per-case metrics, requirement evidence, rebuild impact and errors.",
+    "Read-only batch of independent solid experiments based on the same revision. Each case supplies parameters (id to number) and/or operations. Optional shared command queries, measurements and checks. Returns per-case metrics, requested results, rebuild impact and errors.",
     schema({ ...target, ...batchSchema.properties }, ["modelFile", "expectedRevision", "cases"]), call("evaluate"));
   register("cad_program",
     "Run trusted JavaScript in the modeling worker with the same local privileges as cad_build. Supply an async function body without imports or exports. The provided workspace supports model queries, edits, saved panels and branches. Use parameters for input. Each saved edit returns a new workspace handle. Return JSON. cad_api topic workspace lists signatures.",
@@ -252,7 +253,7 @@ export function createCadTools(dispatch, projectForSession, ctx) {
   register("cad_redo", "Reapply the last undone revision.", schema(target), call("redo"));
   register(
     "cad_execute",
-    "Execute shared commands atomically. Supply operations for modeling OR requests for queries and exports (optional candidate runId). Use set_parameter with a number or {expression:'width / 2'}. Optional constraints (min, max, exclusiveMin, exclusiveMax, integer, nonzero) persist across edits. Omit to retain, supply {} to clear declared limits. Command bounds still apply. set_parameter accepts unit and properties. properties sets metadata by object graph key or UID. requirement persists a named check (optional target feature ID and source) across rebuilds without blocking a revision. remove_requirement removes it. Topology inputs support {ref,kind,derivedFrom:source} or newSince:source; source is a feature or topology reference. An array instance may be addressed by object UID instead of item index. Example operations: [{op:'upsert',id:'rim',name:'Rim',command:'sketch.circle',inputs:{radius:8}},{op:'upsert',id:'boss',name:'Boss',command:'part.extrude',inputs:{profile:'@rim',height:4}}]. Features reference earlier objects, @base references the pinned input model. New features become active unless inserted before another. Use activate to change output. Suppress blocks dependents. Use repair with id, field and value to replace a failed reference. Use component to create or rename a group, assign to move a feature, roll with id to pause after a feature and insert there, roll without id to resume. Include summary for writes. Use commit:false for a candidate, cad_commit to publish. Example requests: [{command:'measure.volume',inputs:{body:'@boss'}}].",
+    "Execute shared commands atomically. Supply operations for modeling OR requests for queries and exports (optional candidate runId). Use set_parameter with a number or {expression:'width / 2'}. Optional constraints (min, max, exclusiveMin, exclusiveMax, integer, nonzero) persist across edits. Omit to retain, supply {} to clear declared limits. Command bounds still apply. set_parameter accepts unit and properties. Patch direct or parametric objects with {op:'properties',object:'part:rail',properties:{material:'40Cr',code:'GR-01'}}. Use an id from cad_document.objects or a graph key. Null clears a field. Save a nonblocking measurement with {op:'requirement',id:'length',target:'part:rail',check:{measurement:{kind:'size',axis:'x'}}}. Optional limits: min/max or expected and tolerance. Omit target for the whole output. remove_requirement deletes it. Topology inputs support {ref,kind,derivedFrom:source} or newSince:source; source is a feature or topology reference. An array instance may be addressed by object UID instead of item index. Example operations: [{op:'upsert',id:'rim',name:'Rim',command:'sketch.circle',inputs:{radius:8}},{op:'upsert',id:'boss',name:'Boss',command:'part.extrude',inputs:{profile:'@rim',height:4}}]. Features reference earlier objects, @base references the pinned input model. New features become active unless inserted before another. Use activate to change output. Suppress blocks dependents. Use repair with id, field and value to replace a failed reference. Use component to create or rename a group, assign to move a feature, roll with id to pause after a feature and insert there, roll without id to resume. Include summary for writes. Use commit:false for a candidate, cad_commit to publish. Example requests: [{command:'measure.volume',inputs:{body:'@boss'}}].",
     schema({ ...readTarget, ...buildOptions, operations: featureOperationsSchema, requests: requestsSchema, summary }, ["modelFile", "expectedRevision"]),
     call("execute"),
   );
@@ -288,7 +289,7 @@ export function createCadTools(dispatch, projectForSession, ctx) {
   );
   register(
     "cad_compare",
-    "Compare a saved base revision to a saved targetRevision (optionally in targetModelFile) or a pending runId in the same model. Supply exactly one of targetRevision and runId. Read-only. Reports the volume (mm3) and world-space bounds (mm) of material added to and removed from the base to reach the target, or null for an empty region. For two assemblies it also reports geometrically changed members by stable ID, including changes masked by overlapping parts. Use cad_check for dimensions and requirements.",
+    "Compare a saved base revision to a saved targetRevision (optionally in targetModelFile) or a pending runId in the same model. Supply exactly one of targetRevision and runId. Read-only. Reports the volume (mm3) and world-space bounds (mm) of material added to and removed from the base to reach the target, or null for an empty region. For two assemblies it also reports geometrically changed members by stable ID, including changes masked by overlapping parts.",
     schema({ modelFile, baseRevision: savedRevision, targetRevision: savedRevision, targetModelFile: modelFile, runId: string }, ["modelFile", "baseRevision"]),
     call("compare_geometry"),
   );

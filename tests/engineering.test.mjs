@@ -123,6 +123,7 @@ test("component identity and property names follow members across reorder", asyn
   const second = await first.edit([
     { op: "properties", object: "feature:block", properties: { material: "40Cr" } },
     { op: "properties", object: "part:" + uid, properties: { name: "左侧", code: "GR-01" } },
+    { op: "requirement", id: "width", target: "part:" + uid, check: { measurement } },
     group(["@other", "@block"]),
   ], "换序");
   const result = await call("get");
@@ -133,6 +134,71 @@ test("component identity and property names follow members across reorder", asyn
   assert.deepEqual(left.properties, { name: "左侧", code: "GR-01", material: "40Cr" });
   assert.deepEqual(left.parameterIds, ["length", "width"]);
   assert.deepEqual(left.featureIds, ["pair", "block"]);
+  const title = { zh: "宽度", en: "Width" };
+  const { parameterPanel } = await second.publishPanel({ title,
+    fields: [{ key: "w", label: title, type: "number", value: 10 }],
+    featureOperations: [set("width", { parameter: "w" })] });
+  const trial = await second.trial([{ op: "properties", object: uid, properties: { code: "GR-02" } }]);
+  assert.equal((await second.document(trial.runId)).objects.find(o => o.id === uid).properties.code, "GR-02");
+  const third = await second.commit(trial.runId, "修改代号");
+  const fourth = await third.applyPanel(parameterPanel.id, { w: 15 }, "调整宽度");
+  const doc = await fourth.document();
+  const member = doc.objects.find(o => o.id === uid);
+  assert.deepEqual(member.properties, { ...left.properties, code: "GR-02" });
+  const graph = await fourth.graph("part:" + uid);
+  assert.deepEqual(graph.nodes.find(n => n.key === graph.focus).properties, member.properties);
+  assert.equal(doc.featureModel.requirements[0].status, "failed");
+  assert.equal(doc.featureModel.requirements[1].status, "measured");
+  assert.equal(doc.featureModel.requirements[1].evidence.result.value, 30);
+  await assert.rejects(fourth.edit([{ op: "properties", object: uid, properties: { code: 12 } }], "无效代号"));
+});
+
+test("direct properties and live measurements survive panel and direct edits without creating a feature document", async t => {
+  const { base } = await fixture(t);
+  const first = await base.build(`function build(p,cad) {
+    return cad.assembly([{id:"rail",name:"导轨",properties:{code:"GR-01"},shape:cad.Box(10,8,4)}]);
+  }`, "导轨");
+  const title = { zh: "长度", en: "Length" };
+  const { parameterPanel } = await first.publishPanel({ title, part: "rail",
+    fields: [{ key: "length", label: title, type: "number", value: 10 }],
+    source: "function build(p,cad) { return cad.Box(p.length,8,4).named('导轨') }" });
+  const second = await first.edit([
+    { op: "properties", object: "part:rail", properties: { name: "左导轨", material: "40Cr" } },
+    { op: "requirement", id: "length", target: "base:rail", check: { measurement } },
+  ], "设置材料");
+  const third = await second.applyPanel(parameterPanel.id, { length: 20 }, "改长");
+  const fourth = await third.editDirect([{ op: "translate", part: "rail", by: [1, 0, 0] }], "移动");
+  const doc = await fourth.document();
+  assert.equal(doc.featureModel, null);
+  assert.equal(doc.requirements[0].evidence.result.value, 20);
+  assert.deepEqual(doc.objects[0].properties, { name: "左导轨", material: "40Cr", code: "GR-01" });
+  assert.deepEqual((await fourth.geometry("parts")).items[0].properties, doc.objects[0].properties);
+  const fifth = await fourth.edit([{ op: "properties", object: "base:rail", properties: { material: null } },
+    { op: "remove_requirement", id: "length" }], "清除材料和测量");
+  const cleared = await fifth.document();
+  assert.equal(cleared.requirements, undefined);
+  assert.deepEqual(cleared.objects[0].properties, { name: "左导轨", code: "GR-01" });
+});
+
+test("a standalone direct solid retains object fields and measurements across edits and rejects explicit check failures", async t => {
+  const { base } = await fixture(t);
+  const first = await base.build("function build(p,cad) { return cad.Box(10,8,4).named('板') }", "板");
+  const [{ id }] = (await first.document()).objects;
+  const edits = [
+    { op: "properties", object: id, properties: { name: "底板", material: "45 钢", code: "BP-01" } },
+    { op: "requirement", id: "length", target: id, check: { measurement, max: 9 } },
+  ];
+  const preview = await first.validate(edits);
+  assert.equal(preview.requirements[0].status, "failed");
+  const second = await first.edit(edits, "标注底板");
+  const move = [{ op: "translate", by: [1, 0, 0] }];
+  await assert.rejects(second.editDirect(move, "限制长度", [{ measurement, max: 9 }]), error => !error.validation.passed);
+  const next = await second.editDirect(move, "移动");
+  const doc = await next.document();
+  assert.equal(doc.objects[0].name, "底板");
+  assert.equal(doc.objects[0].properties.code, "BP-01");
+  assert.equal(doc.requirements[0].status, "failed");
+  assert.equal((await next.graph(id)).nodes.find(node => node.uid === id).properties.material, "45 钢");
 });
 
 test("a saved topology reference follows both halves of a divided top face", async t => {

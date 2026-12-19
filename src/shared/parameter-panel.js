@@ -54,8 +54,8 @@ export function definePanel(panel) {
   if (!panel.fields.length) return null;
   if (new Set(panel.fields.map(field => field.key)).size !== panel.fields.length)
     throw localizedError("调整项名称重复", "Duplicate adjustment keys");
-  if (recipes.filter(key => panel[key] !== undefined).length !== 1 || !panel.checks?.length)
-    throw localizedError("参数面板需要一种执行方式和尺寸检查", "A parameter panel needs exactly one execution recipe and dimensional checks");
+  if (recipes.filter(key => panel[key] !== undefined).length !== 1)
+    throw localizedError("参数面板需要一种执行方式", "A parameter panel needs exactly one execution recipe");
   for (const field of panel.fields) {
     if (field.type === "choice" && new Set(field.options.map(option => option.value)).size !== field.options.length)
       throw localizedError("调整选项重复", "Duplicate adjustment options");

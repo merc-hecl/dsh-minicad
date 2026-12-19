@@ -4,7 +4,7 @@ import { localizedError } from "../shared/errors.js";
 import { designObjects, resolveObjects } from "../shared/design.js";
 import { assembly, patchProperties } from "./assembly.js";
 import { setSolidNames } from "./naming.js";
-import { values, checkShape } from "./model.js";
+import { values, checkShape, measureShape } from "./model.js";
 
 export function outputIdentity(feature, features, resolved) {
   const inputs = feature.inputs;
@@ -220,7 +220,13 @@ export function evaluateRequirements(model, shape, objects) {
       const output = rule.target ? objects.get(ref) : shape;
       const body = item?.item != null ? output[item.item] : output;
       const [check] = values([rule.check], model.values);
-      const { results: [result] } = checkShape(body, [check], "requirement:" + rule.uid, 0);
+      const scope = "measurement:" + rule.uid;
+      if (check.expected == null && check.min == null && check.max == null) {
+        [rule.evidence.result] = measureShape(body, [check.measurement], scope, 0);
+        rule.status = "measured";
+        continue;
+      }
+      const { results: [result] } = checkShape(body, [check], scope, 0);
       rule.evidence.result = result;
       rule.status = result.passed ? "passed" : "failed";
     } catch (error) {
