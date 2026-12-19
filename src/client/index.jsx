@@ -86,8 +86,7 @@ export function apply(ctx) {
         uiKey: data.code, details: data.details,
         localized: data.localized,
       });
-    if (["execute", "scene"].includes(method) && data.preview) return { ...data, previewData: decodePreviewPayload(data.preview) };
-    if (method === "preview_panel") return { parts: data.parts, previewData: decodePreviewPayload(data.preview) };
+    if (["execute", "scene", "preview_panel"].includes(method) && data.preview) return { ...data, previewData: decodePreviewPayload(data.preview) };
     if (method === "compare") {
       for (const name of ["added", "removed", "unchanged"]) {
         if (data[name]) {

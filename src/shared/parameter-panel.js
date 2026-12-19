@@ -3,7 +3,7 @@ import { localizedError } from "./errors.js";
 import { relationshipKinds, relationshipUpdatesSchema } from "./relationships.js";
 import { buildingPanelOperationsSchema } from "./building.js";
 import { featurePanelSchema } from "./features.js";
-import { intersectLimits } from "./dimensions.js";
+import { intersectLimits, validDimension } from "./dimensions.js";
 
 const label = object({ zh: text, en: text });
 const recipes = ["operations", "relationshipOperations", "buildingOperations", "featureOperations", "source"];
@@ -68,11 +68,64 @@ export function panelView(panel, revision, dimensions) {
   for (const operation of panel.featureOperations ?? []) {
     const limits = dimensions.find(item => item.id === operation.id);
     const field = fields.find(item => item.key === operation.value.parameter);
-    if (!limits || !["number", "integer"].includes(field?.type)) continue;
+    if (!field) continue;
+    (field.parameterIds ??= []).push(operation.id);
+    if (!limits || !["number", "integer"].includes(field.type)) continue;
+    if (limits.unit) field.unit = limits.unit;
     intersectLimits(field, limits);
     if (field.integer) field.type = "integer";
   }
   return { id: panel.id, revision, title: panel.title, fields };
+}
+
+function localized(value, fallback) {
+  if (typeof value === "string") return { zh: value, en: value };
+  return { zh: typeof value?.zh === "string" ? value.zh : fallback, en: typeof value?.en === "string" ? value.en : fallback };
+}
+
+export function adjustmentFields(project) {
+  const model = project.design?.featureModel;
+  const fields = (project.parameterPanel?.fields ?? []).map(field => ({
+    ...field, id: "panel:" + field.key, parameterIds: field.parameterIds ?? [], published: true,
+  }));
+  if (!model) return fields;
+  const bound = new Set(fields.flatMap(field => field.parameterIds));
+  const limits = new Map(project.dimensionFields.map(field => [field.id, field]));
+  for (const p of model.parameters) {
+    const meta = model.properties?.[p.uid];
+    if (bound.has(p.id) || !Number.isFinite(p.definition) || meta?.editable === false || meta?.derived === true) continue;
+    const rules = limits.get(p.id);
+    fields.push({ ...rules, id: "native:" + p.id, key: p.id, parameterIds: [p.id], value: p.value,
+      type: rules?.integer ? "integer" : "number", unit: p.unit, label: localized(meta?.label, p.id),
+      ...(meta?.group ? { group: localized(meta.group, "") } : {}), published: false });
+  }
+  return fields;
+}
+
+export function adjustmentRequest(project, fields, draft, language, commit, interactive) {
+  const target = { projectId: project.id, modelFile: project.modelFile, expectedRevision: project.head };
+  const values = Object.fromEntries(fields.filter(f => f.published).map(f => [f.key, draft[f.id]]));
+  const changes = fields.filter(f => !f.published && draft[f.id] !== f.value);
+  if (project.parameterPanel) {
+    const nativeValues = Object.fromEntries(changes.map(f => [f.key, draft[f.id]]));
+    return { method: commit ? "apply_panel" : "preview_panel",
+      args: { ...target, panelId: project.parameterPanel.id, values, language, ...(changes.length ? { nativeValues } : {}),
+        ...(!commit ? { interactive, scene: !!project.design.featureModel } : {}) } };
+  }
+  const operations = changes.map(f => ({ op: "set_parameter", id: f.key, value: draft[f.id] }));
+  const summary = panelChangeSummary(changes.map(f => ({ ...f, from: f.value, to: draft[f.id] })), language);
+  return { method: "execute", args: { ...target, operations, summary, commit, scene: !commit } };
+}
+
+export function nativePanelChanges(project, values) {
+  if (values === undefined) return [];
+  const fields = new Map(adjustmentFields(project).filter(f => !f.published).map(f => [f.key, f]));
+  return Object.entries(values).map(([key, to]) => {
+    const field = fields.get(key);
+    if (!field || !validDimension(field, to))
+      throw localizedError("参数不可调整或超出范围", "Parameter unavailable or outside its limits", ": " + key);
+    return { key, label: field.label, unit: field.unit, from: field.value, to };
+  }).filter(change => change.from !== change.to);
 }
 
 export function panelChanges(panel, before, after) {

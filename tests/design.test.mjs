@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createWorker } from "../src/host/worker.js";
 import { decodePreview } from "../src/shared/preview.js";
+import { adjustmentFields, adjustmentRequest } from "../src/shared/parameter-panel.js";
 import { Store } from "../src/kernel/store.js";
 
 const feature = (id, command, inputs) => ({ op: "upsert", id, name: id, command, inputs });
@@ -214,4 +215,56 @@ test("transform hides the consumed original in preview and after saving an expli
   const scene = await call("scene", 2);
   assert.deepEqual(scene.ranges.map(r => r.ref), ["moved"]);
   assert.deepEqual(scene.ranges[0].center, trial.ranges[0].center);
+});
+
+test("dimension edits share bindings, scene previews, checks and revision guards with published panels", async t => {
+  const call = await workspace(t);
+  const set = (id, value) => ({ op: "set_parameter", id, value });
+  const label = { zh: "边长", en: "Side" };
+  const bind = parameter => ({ parameter });
+  const first = await call("execute", 0, { operations: [
+    { ...set("x", 12), unit: "mm", constraints: { max: 20 }, properties: { label } },
+    set("y", 12), set("h", 5), set("double", { expression: "h * 2" }),
+    feature("part", "part.box", { length: bind("x"), width: bind("y"), height: bind("double") }),
+  ] });
+  const fields = adjustmentFields(first);
+  assert.deepEqual(fields.map(f => f.key), ["x", "y", "h"]);
+  assert.deepEqual(fields[0].label, label);
+  const send = (project, values, save) => {
+    const fields = adjustmentFields(project);
+    const draft = Object.fromEntries(fields.map(f => [f.id, values[f.key] ?? f.value]));
+    const { method, args } = adjustmentRequest(project, fields, draft, "en", save, false);
+    return call(method, project.head, { ...args, fromWorkbench: true });
+  };
+  assert.equal((await send(first, { h: 6 }, false)).values.double, 12);
+  await call("publish_panel", 1, { panel: { title: label,
+    fields: [{ key: "side", label, type: "number", value: 12, min: 5, max: 25, step: 0.5 }],
+    featureOperations: [set("x", bind("side")), set("y", bind("side"))],
+    checks: [{ measurement: { kind: "size", axis: "z" }, max: 15 }] } });
+  const current = await call("get", 1);
+  const [side, height] = adjustmentFields(current);
+  assert.deepEqual(side.parameterIds, ["x", "y"]);
+  assert.equal(side.max, 20);
+  assert.equal(side.unit, "mm");
+  assert.equal(height.key, "h");
+  const preview = await send(current, { side: 14, h: 6 }, false);
+  assert.equal(preview.values.double, 12);
+  assert.equal(preview.ranges.length, 1);
+  assert.equal((await call("get", 1)).head, 1);
+  await assert.rejects(send(current, { h: 10 }, true), error => !error.validation.passed);
+  await assert.rejects(call("apply_panel", 1, { panelId: current.parameterPanel.id, values: { side: 12 }, nativeValues: { x: 13 } }));
+  const changed = await send(current, { side: 14, h: 6 }, true);
+  assert.equal(changed.head, 2);
+  assert.deepEqual(changed.design.featureModel.values, { x: 14, y: 14, h: 6, double: 12 });
+  await assert.rejects(send(current, { h: 4 }, true));
+  const next = await send(changed, { side: 16 }, true);
+  assert.deepEqual(next.design.featureModel.values, { x: 16, y: 16, h: 6, double: 12 });
+  assert.equal(next.parameterPanel.id, current.parameterPanel.id);
+  const constrained = await call("execute", 3, { operations: [{ ...set("x", 16), constraints: { max: 18 } }] });
+  assert.equal(constrained.parameterPanel.id, current.parameterPanel.id);
+  assert.equal(adjustmentFields(constrained)[0].max, 18);
+  await assert.rejects(send(constrained, { side: 19 }, true));
+  const final = await send(constrained, { side: 17 }, true);
+  assert.equal(final.design.featureModel.values.x, 17);
+  assert.equal(final.design.featureModel.values.h, 6);
 });

@@ -30,7 +30,7 @@ import { encodePreview, decodePreview, previewInfo, PREVIEW_VERSION } from "../s
 import { ProcessJournal } from "./process.js";
 import { readApi } from "./api.js";
 import { format, isDeepStrictEqual } from "node:util";
-import { definePanel, panelRecipeKind, supportedPanelRecipes, panelValues, panelView, panelChanges, panelChangeSummary } from "../shared/parameter-panel.js";
+import { definePanel, nativePanelChanges, panelRecipeKind, supportedPanelRecipes, panelValues, panelView, panelChanges, panelChangeSummary } from "../shared/parameter-panel.js";
 const kernel = () => import("./model.js");
 const relationshipKernel = () => import("./relationships.js");
 const now = () => Date.now() / 1000;
@@ -55,6 +55,12 @@ function savedMeasurements(state) {
 function metadataOnly(operations) {
   return Array.isArray(operations) && operations.length > 0 &&
     operations.every(item => ["properties", "requirement", "remove_requirement"].includes(item?.op));
+}
+
+function preservesPanel(operations, model) {
+  if (metadataOnly(operations)) return true;
+  return model && Array.isArray(operations) && operations.length > 0 && operations.every(item =>
+    item?.op === "set_parameter" && model.parameters.some(p => p.id === item.id && isDeepStrictEqual(p.definition, item.value)));
 }
 
 async function evaluateRecipe(api, args, { directory, shape, relationships, building, edit, revision, scope, resourceRead = () => {}, checkpoint, log, featureContext }) {
@@ -465,8 +471,8 @@ export class Store {
     rebuildViews(model, previous, state);
     if (materials.has("panel.json")) {
       const panel = JSON.parse(materials.get("panel.json"));
-      const metadataEdit = materials.has("operations.json") && metadataOnly(JSON.parse(materials.get("operations.json")).operations);
-      if (panel.featureOperations && (source || metadataEdit))
+      const metadataEdit = materials.has("operations.json") && JSON.parse(materials.get("operations.json")).tool === "cad_execute";
+      if (panel.featureOperations && (source || metadataEdit || panel.baseRevision === null))
         materials.set("panel.json", jsonBytes({ ...panel, baseRevision: revision }));
     }
     if (workspace) model.workspace = workspace;
@@ -610,16 +616,20 @@ export class Store {
     this.expectPanel(panel, args.panelId);
     const values = panelValues(panel, args.values);
     if (project.workingTreeChanged) throw new Conflict();
-    if (method === "apply_panel" && isDeepStrictEqual(values, panel.values)) return { ...project, committed: false };
+    const native = nativePanelChanges(project, args.nativeValues);
+    if (method === "apply_panel" && !native.length && isDeepStrictEqual(values, panel.values)) return { ...project, committed: false };
     const base = panel.featureOperations ? this.snapshot(key, panel.baseRevision, project.modelFile)
       : { folder: join(saved.folder, "panel"), state: readJson(join(saved.folder, "panel/state.json")) };
     const recipe = { ...this.panelRecipe(panel), parameters: values };
+    if (native.length) recipe.featureOperations = [...panel.featureOperations,
+      ...native.map(change => ({ op: "set_parameter", id: change.key, value: change.to }))];
     const edit = Boolean(panel.operations);
     if (method === "preview_panel") {
       const api = await this.kernel(), scope = api.modelScope(key, project.modelFile);
-      let { shape } = await evaluateRecipe(api, recipe, { directory: project.directory, shape: await this.shape(base),
+      let { shape, scene, featureModel } = await evaluateRecipe(api, recipe, { directory: project.directory, shape: await this.shape(base),
         relationships: base.state.relationships ?? [], building: base.state.building,
-        featureContext: this.featureContext(key, project.modelFile, base, undefined),
+        featureContext: { ...this.featureContext(key, project.modelFile, base, undefined),
+          scene: args.scene && panel.featureOperations ? project.context : undefined },
         edit, revision: base.state.revision, scope: panel.baseScope || scope });
       if (!panel.featureOperations) {
         api.requireSolidShape(shape);
@@ -627,15 +637,16 @@ export class Store {
         shape = directProperties(shape, designObjects(saved.state), true);
       }
       const parts = api.partInfo(shape);
+      if (scene) return { parts, preview: scene.preview, ranges: scene.ranges, values: featureModel.values };
       const mesh = api.previewShape(shape, { interactive: args.interactive === true });
       return { parts, preview: Buffer.from(encodePreview(mesh)).toString("base64") };
     }
     const materials = new Map([
-      ["panel.json", jsonBytes({ ...panel, values })],
+      ["panel.json", jsonBytes({ ...panel, values, ...(native.length ? { baseRevision: null } : {}) })],
       ...[geometryFile(base.state), "state.json"].map(name => [`panel/${name}`, fs.readFileSync(join(base.folder, name))]),
     ]);
     const language = args.language === "en" ? "en" : "zh";
-    const changes = panelChanges(panel, panel.values, values);
+    const changes = [...panelChanges(panel, panel.values, values), ...native];
     return this.build(key, { modelFile: project.modelFile, expectedRevision: project.head,
       ...recipe, contextId: args.contextId, summary: args.summary || panelChangeSummary(changes, language) || panel.title[language],
       preserveSelection: true, fromWorkbench: args.fromWorkbench, commit: method === "apply_panel" },
@@ -690,7 +701,7 @@ export class Store {
     if (base?.state.building && !buildingEdit && !args.file && !metadataOnly(args.featureOperations))
       throw localizedError("请通过 cad_edit_building 修改建筑构件", "Use cad_edit_building to edit building elements");
     const materials = new Map(panelExecution?.materials);
-    if (saved && !panelExecution && metadataOnly(args.featureOperations) && fs.existsSync(join(saved.folder, "panel.json"))) {
+    if (saved && !panelExecution && preservesPanel(args.featureOperations, saved.state.featureModel) && fs.existsSync(join(saved.folder, "panel.json"))) {
       for (const name of ["panel.json", "panel/state.json", "panel/" + geometryFile(saved.state)])
         materials.set(name, fs.readFileSync(join(saved.folder, name)));
     }
