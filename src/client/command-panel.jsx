@@ -1,4 +1,5 @@
 import { accepts, commandContext, dependenciesOf, issuesFor, objectRef, selectionRef, supportsTopology } from "../shared/design.js";
+import { adjustmentFields } from "../shared/parameter-panel.js";
 import { validDimension } from "../shared/dimensions.js";
 import { ObjectMetadata, ParameterTools, ObjectMeasurements } from "./engineering-controls.jsx";
 import { DesignTree, ObjectProperties, Timeline } from "./design-controls.jsx";
@@ -125,7 +126,7 @@ function convertFields(spec, values, editing) {
   return Object.fromEntries(spec.fields.map(field => [field.key, convert(field, values[field.key], editing)]).filter(([, v]) => v !== undefined));
 }
 
-export function CommandPanel({ tab, setTab, project, language, request, disabled, onApplied, onOperation, onClose, onPreview, workspace, commandKeys, splitTree, t }) {
+export function CommandPanel({ tab, setTab, project, language, request, disabled, onApplied, onOperation, onClose, onPreview, workspace, commandKeys, splitTree, adjustDimensions, t }) {
   const tr = (zh, en) => language === "zh" ? zh : en;
   const [commands, setCommands] = useState(() => catalogs.get(request) ?? []);
   const active = useRef(false);
@@ -133,7 +134,11 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
   const [selectedStep, setSelectedStep] = useState(project.design?.featureModel?.rollback);
   const [pinned, setPinned] = useState(false);
   const [advanced, setAdvanced] = useState(false);
-  const [propertiesOpen, setPropertiesOpen] = useState(false);
+  const [propertiesOpen, setPropertiesOpen] = useState(!!(project.context.focused || project.context.selection.length));
+  const [showMissing, setShowMissing] = useState(false);
+  const [parameterPage, setParameterPage] = useState("list");
+  const [parameterSearch, setParameterSearch] = useState("");
+  const [derivedOpen, setDerivedOpen] = useState(false);
   const [operationsOpen, setOperationsOpen] = useState(false);
   const [group, setGroup] = useState("part"), [search, setSearch] = useState("");
   const [spec, setSpec] = useState(null), [editing, setEditing] = useState(null);
@@ -143,6 +148,8 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
   const model = project.design?.featureModel;
   const [initial, setInitial] = useState([]);
   const features = model?.features ?? [], parameters = model?.parameters ?? initial;
+  const controls = useMemo(() => adjustmentFields(project), [project]);
+  const binding = id => controls.find(f => f.parameterIds.includes(id));
   const view = project.context;
   const { update, scene, setManipulator } = workspace;
   const picks = view.selection;
@@ -196,7 +203,15 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
     if (view.editing) update({ editing: null });
     setSpec(null);
     setEditing(null);
+    if (value === "parameters") setParameterPage("list");
     setTab(value);
+  }
+  function openParameter(p) {
+    navigate("parameters");
+    setAdvanced(!p || !binding(p.id));
+    setParameterPage(p ? "detail" : "create");
+    setParameter(p?.id ?? "");
+    setExpression(p && !binding(p.id) ? String(p.definition.expression ?? p.definition) : "");
   }
   function choose(item, feature, external = false) {
     if (!item) return;
@@ -342,6 +357,7 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
       setInitial([...initial.filter(p => p.id !== parameter.trim()), { id: parameter.trim(), definition: value, value: value.expression ?? value }]);
       setExpression("");
       setParameter("");
+      setParameterPage("list");
       return;
     }
     run({ operations: [{ op: "set_parameter", id: parameter.trim(), value }], commit }, parameter + " = " + expression);
@@ -351,13 +367,31 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
     ? [item.id, item.label.zh, item.label.en].some(text => text.toLowerCase().includes(search.trim().toLowerCase()))
     : item.id.startsWith(group + ".") && !recommendations.some(c => c.id === item.id));
   const write = spec?.mode === "feature" || editing;
-  const selectedParameter = model?.parameters.find(item => item.id === parameter.trim());
+  const selectedParameter = parameterPage === "detail" && parameters.find(item => item.id === parameter);
+  const control = selectedParameter && binding(parameter);
+  const searchTerm = parameterSearch.trim().toLowerCase();
+  const matching = parameters.filter(p => [p.id, binding(p.id)?.label[language], p.definition.expression]
+    .join(" ").toLowerCase().includes(searchTerm));
+  const derived = matching.filter(p => !Number.isFinite(p.definition));
+  const parameterRow = p => {
+    const field = binding(p.id);
+    return <Button key={p.id} variant="ghost" size="sm" className="mc-command-row" onClick={() => openParameter(p)}>
+      <span title={p.id}>{field?.label[language] && field.parameterIds.length === 1 ? field.label[language] : p.id}</span>
+      <small>{p.value} {field?.unit ?? p.unit}</small>
+    </Button>;
+  };
   const activeObject = view.objects.find(item => item.id === view.active);
   const parameterField = project.dimensionFields?.find(field => field.id === parameter.trim());
   const invalidValue = parameterField && expression.trim() && Number.isFinite(Number(expression)) &&
     !validDimension(parameterField, Number(expression));
-  const canSet = parameter.trim() && expression.trim() && !invalidValue;
-  const tree = <DesignTree commandName={id => commandById(id) ? label(commandById(id)) : id} components={components} features={features} view={view} openFeature={openFeature}
+  const canSet = parameter.trim() && expression.trim() && !invalidValue &&
+    !(parameterPage === "create" && parameters.some(p => p.id === parameter.trim())) &&
+    !(control && Number.isFinite(Number(expression)));
+  const limits = control || parameterField;
+  const limitText = limits && [[">", limits.exclusiveMin], ["≥", limits.min], ["<", limits.exclusiveMax], ["≤", limits.max],
+    ["≠", limits.nonzero ? 0 : null]].filter(([, value]) => value != null).map(([symbol, value]) => symbol + " " + value)
+    .concat(limits.integer || limits.type === "integer" ? [tr("整数", "Integer")] : []).join(" · ");
+  const tree = <DesignTree output={model?.output ?? "base"} commandName={id => commandById(id) ? label(commandById(id)) : id} components={components} features={features} view={view} openFeature={openFeature}
     update={update} run={run} tr={tr} locked={locked} />;
   const downstream = editing && dependenciesOf(model, editing.id).downstream;
   React.useImperativeHandle(commandKeys, () => (event, action) => {
@@ -377,6 +411,7 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
       if (spec && operationsOpen) setOperationsOpen(false);
       else if (spec && advanced) setAdvanced(false);
       else if (spec) navigate(tab);
+      else if (tab === "parameters" && parameterPage !== "list") { reset(); setParameterPage("list"); }
       else onClose();
       return;
     }
@@ -476,20 +511,22 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
           {view.active && <DisclosureRow expandable expandOnRowClick title={tr("对象属性","Object properties")} open={propertiesOpen}
             onToggle={() => setPropertiesOpen(!propertiesOpen)}>
             {activeObject && <ObjectMetadata key={project.head + ":" + activeObject.id} model={model} object={activeObject}
-              run={run} tr={tr} openFeature={openFeature} locked={locked} />}
+              run={run} tr={tr} openFeature={openFeature} locked={locked} language={language}
+              controls={controls} adjustDimensions={adjustDimensions} openParameter={openParameter} />}
             <ObjectProperties view={view} scene={scene} features={features} openFeature={openFeature} update={update} tr={tr} />
             {activeObject?.type === "Part" && <ObjectMeasurements key={activeObject.id} design={project.design}
               object={activeObject} run={run} tr={tr} Picker={Picker} locked={locked} />}
           </DisclosureRow>}
-          {!!suggested.length && <div className="mc-command-actions">
-            {suggested.map(c => <Button size="sm" variant="outline" key={c.id} onClick={() => choose(commandById(c.id))}>{label(commandById(c.id))}</Button>)}
-          </div>}
         </> : tab === "catalog" ?
           <div className="mc-command-list">
             {!search.trim() && !!suggested.length && <div className="mc-command-actions">
               {recommendations.map(c => <Button size="sm" variant="outline" key={c.id} onClick={() => choose(commandById(c.id))}>{label(commandById(c.id))}</Button>)}
             </div>}
-            {filtered.map(item => {
+            {!search.trim() && filtered.some(item => !states.get(item.id).available) &&
+              <Button variant="ghost" size="sm" aria-pressed={showMissing} onClick={() => setShowMissing(!showMissing)}>
+                {showMissing ? tr("仅可用命令","Available commands") : tr("显示全部命令","Show all commands")}
+              </Button>}
+            {filtered.filter(item => search.trim() || showMissing || states.get(item.id).available).map(item => {
               const state = states.get(item.id);
               return <Button key={item.id} variant="ghost" size="sm" disabled={!state.available} onClick={() => choose(item)}>
                 {label(item)}
@@ -499,25 +536,55 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
               </Button>;
             })}
           </div>
-        : <>
-          <Input placeholder={tr("参数名", "Parameter")} value={parameter} onChange={e => { reset(); setParameter(e.target.value); }} />
-          <Input placeholder={tr("数值或公式", "Value or expression")} value={expression} aria-invalid={invalidValue || undefined}
-            onChange={e => { reset(); setExpression(e.target.value); }} />
+        : parameterPage === "list" ? <>
           <div className="mc-command-actions">
-            <Button size="sm" variant="outline" disabled={!canSet || !project.head} onClick={() => setValue(false)}>{tr("预览", "Preview")}</Button>
-            <Button size="sm" variant="primary" disabled={!canSet} onClick={() => setValue(true)}>{tr("应用", "Apply")}</Button>
-            {parameters.some(p => p.id === parameter) && <Button size="sm" variant="ghost"
-              onClick={() => !project.head ? setInitial(initial.filter(p => p.id !== parameter)) : run({ operations: [{ op: "remove_parameter", id: parameter }] }, tr("删除参数", "Delete parameter") + " · " + parameter)}>{tr("删除", "Delete")}</Button>}
+            {!!controls.length && <Button size="sm" variant="primary" onClick={() => adjustDimensions()}>{tr("调整尺寸","Adjust dimensions")}</Button>}
+            <Button size="sm" variant="outline" onClick={() => openParameter(null)}>{tr("新建参数","New parameter")}</Button>
           </div>
-          {selectedParameter && <ParameterTools key={selectedParameter.id} parameter={selectedParameter} request={request} run={run} target={target} tr={tr} language={language} />}
-          {parameters.map(p => <Button key={p.id} variant="ghost" size="sm"
-            onClick={() => { reset(); setParameter(p.id); setExpression(String(p.definition.expression ?? p.definition)); }}>
-            {p.id} = {p.value} {p.unit}
-          </Button>)}
+          {!!parameters.length && <Input placeholder={tr("搜索参数或公式","Search parameters or expressions")}
+            value={parameterSearch} onChange={e => setParameterSearch(e.target.value)} />}
+          {matching.filter(p => Number.isFinite(p.definition)).map(parameterRow)}
+          {!!derived.length && <DisclosureRow expandable expandOnRowClick open={derivedOpen || !!searchTerm}
+            title={tr("派生参数","Derived parameters") + " · " + derived.length} onToggle={() => setDerivedOpen(!derivedOpen)}>
+            <div className="mc-command-stack">{derived.map(parameterRow)}</div>
+          </DisclosureRow>}
+        </> : <>
+          <Button variant="ghost" size="sm" onClick={() => { reset(); setParameterPage("list"); }}>
+            ‹ {tr("全部参数","All parameters")}
+          </Button>
+          {selectedParameter ? <>
+            <div className="mc-canvas-pair"><strong>{parameter}</strong><span>{selectedParameter.value} {control?.unit ?? selectedParameter.unit}</span></div>
+            {limitText && <span>{limitText}</span>}
+            {control && <Button size="sm" variant="primary" onClick={() => adjustDimensions(control.id)}>
+              {tr("调整尺寸","Adjust dimensions")} · {control.label[language]}</Button>}
+            {view.objects.filter(o => o.ref === model?.output && o.parameterIds.includes(parameter)).map(o =>
+              <Button key={o.id} size="sm" variant="ghost" onClick={() => {
+                update({ focused: o.id, isolate: null, visibility: { [o.id]: true }, editing: null });
+                setPropertiesOpen(true); setTab("features");
+              }}>{o.name}</Button>)}
+          </> : <Input placeholder={tr("参数名", "Parameter")} value={parameter} onChange={e => { reset(); setParameter(e.target.value); }} />}
+          <DisclosureRow expandable expandOnRowClick open={advanced} onToggle={() => setAdvanced(!advanced)}
+            title={control ? tr("改用公式","Use expression") : tr("参数定义","Parameter definition")}>
+            <div className="mc-command-stack">
+              <Input placeholder={control ? tr("公式","Expression") : tr("数值或公式", "Value or expression")}
+                value={expression} aria-invalid={invalidValue || undefined} onChange={e => { reset(); setExpression(e.target.value); }} />
+              <div className="mc-command-actions">
+                <Button size="sm" variant="outline" disabled={!canSet || !project.head} onClick={() => setValue(false)}>{tr("预览", "Preview")}</Button>
+                <Button size="sm" variant="primary" disabled={!canSet} onClick={() => setValue(true)}>{tr("应用", "Apply")}</Button>
+              </div>
+            </div>
+          </DisclosureRow>
+          {selectedParameter && model && <ParameterTools key={selectedParameter.id} parameter={selectedParameter} request={request} run={run} target={target} tr={tr} language={language} />}
+          {selectedParameter && <Button size="sm" variant="ghost" onClick={() => {
+            if (project.head) run({ operations: [{ op: "remove_parameter", id: parameter }] }, tr("删除参数","Delete parameter") + " · " + parameter);
+            else { setInitial(initial.filter(p => p.id !== parameter)); setParameterPage("list"); }
+          }}>{tr("删除参数", "Delete parameter")}</Button>}
         </>}
       </fieldset>
     </div>
     {error && <div role="alert">{error}</div>}
+    {details?.featureId && featureById(details.featureId) && <Button size="sm" variant="outline"
+      onClick={() => openFeature(featureById(details.featureId))}>{tr("编辑特征","Edit feature")} · {featureById(details.featureId).name}</Button>}
     {!!details?.operations && !!details.candidates?.length && <div className="mc-command-actions mc-panel-scroll">
       {details.candidates.map(candidate => <Button key={candidate.index} variant="outline" size="sm" disabled={locked}
         onClick={() => {

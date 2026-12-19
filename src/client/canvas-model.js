@@ -1,3 +1,4 @@
+import { adjustmentFields } from "../shared/parameter-panel.js";
 import { geometryReference, geometryLabel, defaultIdFormats } from "../shared/geometry-ids.js";
 
 export function outputTargets(design, context) {
@@ -12,6 +13,10 @@ export function outputTargets(design, context) {
   });
 }
 
+export function defaultVisibility(view) {
+  return { isolate: null, visibility: Object.fromEntries(view.objects.filter(o => !o.selection).map(o => [o.id, o.visible])) };
+}
+
 export function sourceFeature(item, features) {
   return features.get(item.sourceRef ?? item.ref);
 }
@@ -20,21 +25,22 @@ export function canvasModel(project, language) {
   const model = project.design.featureModel;
   const view = project.context;
   const features = new Map(model.features.map(f => [f.id, f]));
-  const metadata = new Map(project.dimensionFields?.map(item => [item.id, item]));
-  const objects = view.objects.filter(o => !o.selection && (o.visible || view.shown.includes(o.id))).map(o => {
+  const objects = view.objects.filter(o => !o.selection && (o.ref === model.output || view.shown.includes(o.id))).map(o => {
     const source = sourceFeature(o, features);
     const visible = view.shown.includes(o.id);
     return { ...o, source, visible, inputs: visible && new Set(o.parameterIds) };
   });
   const selected = objects.find(o => o.id === (view.focused ?? view.selection[0]?.object));
-  const related = selected?.inputs ?? new Set();
-  const fields = model.parameters.filter(p => Number.isFinite(p.definition)).map(p => {
-    const info = metadata.get(p.id);
-    const owner = related.has(p.id) ? selected : objects.find(o => o.inputs && o.inputs.has(p.id));
-    const score = (related.has(p.id) ? 4 : 0) + (info?.label ? 2 : 0) + (owner ? 1 : 0);
-    const step = info?.integer ? Math.max(1, Math.round(info.step ?? 1)) : info?.step ?? (Math.abs(p.value) < 2 ? 0.1 : 1);
-    return { ...p, ...info, published: !!info?.label, object: owner?.id, label: info?.label?.[language] ?? p.id, unit: info?.unit ?? "",
-      step, score };
-  }).sort((a,b) => b.score - a.score);
-  return { fields, objects, selected, related, targets: outputTargets(project.design, view) };
+  const fields = adjustmentFields(project).map(field => {
+    const usedBy = object => field.parameterIds.some(id => object.inputs?.has(id));
+    const owner = selected && usedBy(selected) ? selected : objects.find(usedBy);
+    const integer = field.type === "integer";
+    const step = integer ? Math.max(1, Math.round(field.step ?? 1)) : field.step ?? (Math.abs(field.value) < 2 ? 0.1 : 1);
+    return { ...field, step, object: owner?.id, title: field.label[language] ?? field.label.en };
+  });
+  const related = new Set(fields.filter(f => selected && f.object === selected.id).map(f => f.id));
+  const targets = outputTargets(project.design, view);
+  const pair = view.selection.length === 2 && targets.length === 2 && targets[0].object !== targets[1].object &&
+    targets.map(t => objects.find(o => o.id === t.object)?.partId);
+  return { fields, objects, selected, related, targets, pair: pair && pair.every(Boolean) ? pair : null };
 }

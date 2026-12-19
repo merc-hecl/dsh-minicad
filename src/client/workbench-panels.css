@@ -184,7 +184,11 @@ html[data-input-modality="keyboard"] :is(.mc-native-input, .mc-version-library, 
 .mc-parameter-number > span:last-child:not(:first-child) { flex: none; color: var(--mc-muted); font-size: 12px; }
 .mc-parameter-slider { flex-basis: 100%; }
 .mc-parameter-options { max-width: 100%; overflow-x: auto; }
-.mc-parameter-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; margin-top: 14px; }
+.mc-parameter-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex: none; }
+.mc-parameter-panel > .mc-canvas-line { flex: none; }
+.mc-parameter-panel > .mc-canvas-line button { white-space: nowrap; }
+.mc-parameter-panel .mc-command-row small { font-variant-numeric: tabular-nums; }
+.mc-parameter-panel .mc-parameter-row[data-changed] > label { font-weight: 500; }
 .mc-parameter-auto-preview { display: flex; align-items: center; gap: 6px; margin-inline-end: auto; font-size: 12px; }
 .mc-command-panel > :is(header, [role="tablist"], button) { flex: none; }
 .mc-command-panel fieldset, .mc-command-stack, .mc-command-list { grid-template-columns: minmax(0, 1fr); }
@@ -289,19 +293,15 @@ html[data-input-modality="keyboard"] :is(.mc-native-input, .mc-version-library, 
 }
 .mc-canvas-list { display: flex; flex-direction: column; gap: 10px; font-size: 13px; padding: 2px; }
 .mc-canvas-list > * { flex: none; }
-.mc-canvas-field, .mc-canvas-line, .mc-canvas-pair, .mc-canvas-step { display: flex; align-items: center; gap: 5px; min-width: 0; }
-.mc-canvas-field > span, .mc-canvas-line > :first-child { min-width: 0; flex: 1; text-align: left; overflow-wrap: anywhere; }
+.mc-canvas-line, .mc-canvas-pair { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.mc-canvas-line > :first-child { min-width: 0; flex: 1; text-align: left; overflow-wrap: anywhere; }
 .mc-canvas-line > button:first-child { justify-content: flex-start; }
 .mc-canvas-line .mc-object-name { max-width: 155px; }
 .mc-canvas-pair { justify-content: space-between; gap: 12px; color: var(--mc-muted); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .mc-canvas-pair > span:last-child { color: var(--mc-text); text-align: right; }
-.mc-canvas-step { flex: 0 0 146px; gap: 0; }
-.mc-canvas-step > :nth-child(2) { min-width: 0; flex: 1; }
-.mc-canvas-step input { text-align: center; min-width: 0; width: 100%; appearance: textfield; }
-.mc-canvas-step input::-webkit-inner-spin-button { appearance: none; }
 .mc-canvas-list small { display: block; color: var(--mc-muted); font-size: 12px; overflow-wrap: anywhere; margin-top: 3px; }
 .mc-canvas-list [role="alert"] { overflow-wrap: anywhere; }
-:is(.mc-canvas-bar,.mc-canvas-panel) button[aria-pressed="true"], .mc-canvas-field[data-changed] > span {
+:is(.mc-canvas-bar,.mc-canvas-panel) button[aria-pressed="true"], .mc-parameter-row[data-changed] > label {
   color: var(--mc-accent);
 }
 :is(.mc-canvas-bar,.mc-canvas-panel) button[aria-pressed="true"] { background: var(--mc-selected); }

@@ -1,3 +1,4 @@
+import { adjustmentFields } from "../shared/parameter-panel.js";
 import { CanvasBar, CanvasPanel } from "./canvas-tools.jsx";
 import { useToolbarShortcut } from "./use-toolbar-shortcut.js";
 import { ToolMenu } from "./tool-menu.jsx";
@@ -182,6 +183,7 @@ export function Workbench({
   useEffect(() => { setCommandsOpen(false); }, [project?.id, project?.modelFile]);
   const [parameterPanelOpen, setParameterPanelOpen] = useState(false);
   const [parameterPreview, setParameterPreview] = useState(null);
+  const [dimensionRequest, setDimensionRequest] = useState(null);
   useEffect(() => { setParameterPanelOpen(false); }, [project?.id, project?.modelFile, project?.parameterPanel?.id]);
   useEffect(() => {
     if (narrow && (versionLibraryOpen || diffOpen)) setPanelCollapsed(true);
@@ -692,10 +694,17 @@ export function Workbench({
     if (selection.length) workspace.update({ active: selection[0].object, selection, isolate: null,
       visibility: Object.fromEntries(selection.map(item => [item.object, true])) });
   }, [selectionTargets]);
-  const canvas = useCanvasEdit({ project, workspace, language, request,
+  const parameterPanelKey = JSON.stringify([project?.id, project?.modelFile, project?.head, project?.parameterPanel?.id]);
+  const dimensionPreview = parameterPreview?.key === parameterPanelKey && !project?.workingTreeChanged ? parameterPreview.design : null;
+  const canvas = useCanvasEdit({ project, workspace, language, request, preview: dimensionPreview,
     enabled: sceneVisible && !commandsVisible && !recordOpen,
     disabled: busy || project?.workingTreeChanged, onApplied: refreshAppliedModel,
     onOperation: setUserOperation, showError });
+  useEffect(() => {
+    if (!dimensionRequest || !canvas) return;
+    setDimensionRequest(null);
+    if (dimensionRequest.key === parameterPanelKey) canvas.open("parameters", dimensionRequest.id);
+  }, [dimensionRequest, !!canvas, parameterPanelKey]);
   const activeTab = commandTab === "history" && !design?.featureModel?.features.length ? "features" : commandTab;
   const toolbar = useToolbarShortcut(project?.id, commandsVisible ? activeTab : canvas?.panel);
   const scenePicking = commandsVisible || !!canvas;
@@ -731,7 +740,7 @@ export function Workbench({
     revision: timelapseFrame.revision,
     previewData: timelapseFrame.previewData,
   } : null, [timelapseFrame, project?.modelFile]);
-  const parameterPanelVisible = parameterPanelOpen && !!project?.parameterPanel && !viewOpen && !instrumentOpen && !timelapseOpen && !diffOpen && !versionLibraryOpen && !selecting && !recordOpen;
+  const parameterPanelVisible = canvas?.panel === "parameters" || parameterPanelOpen && !!project?.parameterPanel && !viewOpen && !instrumentOpen && !timelapseOpen && !diffOpen && !versionLibraryOpen && !selecting && !recordOpen;
   const tr = (zh, en) => language === "zh" ? zh : en;
   editing.current = !!(commandsVisible || parameterPanelVisible || canvas?.hasChanges || canvas?.locked || canvas?.panel ||
     selectionTargets.length || project?.context.selection.length || versionLibraryOpen || diffOpen || timelapseOpen || busy);
@@ -759,13 +768,24 @@ export function Workbench({
     start();
   }
   const nextDisplayMode = displayModes[(displayModes.indexOf(currentDisplayMode) + 1) % displayModes.length];
-  const quickParameters = !project?.parameterPanel && !!canvas?.fields.length;
-  const drivers = { id: "drivers", label: tr("调整尺寸","Adjust dimensions"), icon: IconSlidersTwoOutlineRegular,
-    selected: canvas?.panel === "parameters", disabled: !canvas?.fields.length,
-    run: () => canvas.open(canvas.panel === "parameters" ? null : "parameters") };
-  const published = { id: "panel", label: t("parameterPanel"), icon: IconSlidersTwoOutlineRegular,
-    selected: parameterPanelVisible, panelId: "mc-parameter-panel", disabled: !project?.parameterPanel || travelBlocked,
-    run: () => openTask(() => setParameterPanelOpen(!parameterPanelVisible)) };
+  function closeDimensions() {
+    setParameterPanelOpen(false);
+    setDimensionRequest(null);
+    canvas?.open(null);
+  }
+  function adjustDimensions(id) {
+    if (canvas) return canvas.open("parameters", id);
+    openTask(() => {
+      if (design?.featureModel) {
+        setExplode(0);
+        setDimensionRequest({ key: parameterPanelKey, id });
+      } else setParameterPanelOpen(true);
+    });
+  }
+  const hasDimensions = project && (canvas?.fields ?? adjustmentFields(project)).length > 0;
+  const dimensions = { id: "dimensions", label: t("parameterPanel"), icon: IconSlidersTwoOutlineRegular,
+    selected: parameterPanelVisible, panelId: "mc-parameter-panel", disabled: travelBlocked,
+    run: () => parameterPanelVisible ? closeDimensions() : adjustDimensions() };
   const wide = layoutWidth === "wide";
   const actions = [
     { id: "reset", label: t("resetView"), icon: IconRefreshOutlineRegular, run: () => setResetView(value => value + 1) },
@@ -774,7 +794,7 @@ export function Workbench({
       ariaLabel: t("switchDisplayMode", { mode: modeLabel(nextDisplayMode) }), run: () => setDisplayMode(nextDisplayMode) },
     { id: "section", label: t("sectionView"), icon: SectionViewIcon, selected: viewOpen, panelId: "mc-view-panel", overflow: narrow,
       disabled: designBlocked || !project?.head, run: () => openTask(toggleViewPanel) },
-    { ...(quickParameters ? drivers : published), overflow: narrow },
+    ...(hasDimensions ? [{ ...dimensions, overflow: narrow && !parameterPanelVisible }] : []),
     { id: "instrument", label: t("instrument"), icon: InstrumentIcon, selected: instrumentOpen, overflow: !wide,
       disabled: designBlocked || !project?.head || timelapseOpen, run: () => openTask(toggleInstrument) },
     { id: "select", label: t("selectGeometry"), icon: SelectGeometryIcon, selected: selectionActive, overflow: narrow,
@@ -796,10 +816,9 @@ export function Workbench({
     { id: "fit", label: tr("装配检查","Fit check"), icon: IconSearchOutlineRegular,
       selected: canvas?.panel === "fit", disabled: !canvas || !hasAssemblyParts, run: () => canvas.open(canvas.panel === "fit" ? null : "fit") },
   ];
-  const shortcut = !narrow && shortcuts.find(item => item.id === toolbar.shortcut);
+  const shortcut = !narrow && shortcuts.find(item => item.id === toolbar.shortcut && !item.disabled);
   const tools = [
-    ...actions.filter(item => item.overflow),
-    !quickParameters && !!canvas?.fields.length && drivers,
+    ...actions.filter(item => item.overflow && (!item.disabled || item.selected)),
     ...shortcuts.filter(item => item !== shortcut && !item.disabled),
     project && narrow && { id: "new", label: t("newSession"), disabled: busy, run: () => createConversation(project) },
     { id: "shortcut", label: tr("工具栏快捷操作","Toolbar shortcut"), submenu: [
@@ -812,11 +831,9 @@ export function Workbench({
     className={item.id === "record" ? "mc-session-record-toggle" : ""}
     aria-expanded={item.panelId ? item.selected : undefined} aria-controls={item.selected ? item.panelId : undefined}
     aria-pressed={item.selected} disabled={item.disabled} onClick={item.run} />;
-  const parameterPanelKey = JSON.stringify([project?.id, project?.modelFile, project?.head, project?.parameterPanel?.id]);
-  const parameterPreviewDesign = parameterPanelVisible && !project.workingTreeChanged && parameterPreview?.key === parameterPanelKey
-    ? parameterPreview.design : null;
+  const parameterPreviewDesign = parameterPanelVisible ? dimensionPreview : null;
   const commandPreviewDesign = commandsVisible && commandPreview?.head === project.head && commandPreview.modelFile === project.modelFile ? commandPreview : null;
-  const originalDesign = timelapseOpen ? timelapseDesign || design : versionLibraryOpen ? libraryDesign : diffOpen ? design : commandPreviewDesign || canvas?.preview || workspace.scene || parameterPreviewDesign || design;
+  const originalDesign = timelapseOpen ? timelapseDesign || design : versionLibraryOpen ? libraryDesign : diffOpen ? design : commandPreviewDesign || parameterPreviewDesign || workspace.scene || design;
   const revision = versionLibraryOpen ? libraryDesign?.revision ?? project?.head : project?.head;
   const frameKey = project && JSON.stringify([project.id, project.modelFile, versionLibraryOpen ? revision : null, originalDesign?.checkpoint]);
   const displayedDesign = useMemo(() => originalDesign && ({ ...originalDesign,
@@ -929,7 +946,7 @@ export function Workbench({
         if (event.key === "Escape" && !event.isComposing && !event.defaultPrevented &&
           !event.target.closest('input,textarea,[contenteditable="true"],[role="dialog"],[role="menu"],[data-trigger-menu]')) {
           if (parameterPanelVisible || viewOpen) {
-            event.preventDefault(); setParameterPanelOpen(false); setViewOpen(false); return;
+            event.preventDefault(); closeDimensions(); setViewOpen(false); return;
           }
         }
         if (canvas && event.key === "Escape" && !event.isComposing && !event.defaultPrevented &&
@@ -984,7 +1001,7 @@ export function Workbench({
         pickingDisabled={busy || versionLibraryOpen}
         measurementResult={!commandsVisible && pickingActive && activeTool === "measure" && selectionTargets.length === 2 ? measurementResult : null}
         onPick={scenePicking ? (hit, extend) => {
-          if (!hit && canvas && canvas.panel !== "objects") canvas.open(null);
+          if (!hit && canvas && !["objects", "parameters"].includes(canvas.panel)) canvas.open(null);
           workspace.pick(hit, extend, canvas?.pickMode);
         } : pickGeometry}
         selectionTools={!scenePicking && project && <SelectionTools targets={selectionTargets} tool={pickingActive ? activeTool : null}
@@ -1037,7 +1054,7 @@ export function Workbench({
           <Btn icon={IconPlusOutlineRegular} label={tr("CAD 命令","CAD commands")} aria-pressed={commandsVisible}
             disabled={designBlocked}
             onClick={() => commandsVisible ? closeCommands() : openCommands("catalog")} />
-          {actions.filter(item => !item.overflow).map(toolButton)}
+          {actions.filter(item => !item.overflow && (item.selected || !item.disabled)).map(toolButton)}
           <ToolMenu className={wide ? "mc-icon-button" : "mc-icon-button mc-session-record-toggle"}
             label={tr("更多操作","More actions")} actions={tools} active={tools.some(item => item.selected)} />
           {project && renderSlot("minicad.directoryActions", { absolutePath: project.workspaceDirectory,
@@ -1086,16 +1103,16 @@ export function Workbench({
         hidden={hiddenParts} setHidden={setHiddenParts}
         busy={modelSwitchDisabled} onModel={selectModelFile} onMenuOpenChange={setModelMenu}
         onClose={() => { clearGeometrySelection(); setSelecting(false); }} t={t} />}
-      {canvas?.panel && <CanvasPanel key={measurementKey + canvas.panel + (canvas.focus ?? "")} canvas={canvas} commands={openCommands} />}
+      {canvas?.panel && canvas.panel !== "parameters" && <CanvasPanel key={measurementKey + canvas.panel + (canvas.focus ?? "")} canvas={canvas} commands={openCommands} />}
       {commandsVisible && <CommandPanel tab={activeTab} setTab={setCommandTab} key={measurementKey} project={project} language={language} request={request} t={t}
         disabled={busy || project.workingTreeChanged}
-        workspace={workspace} commandKeys={commandKeys} splitTree={wide}
+        workspace={workspace} commandKeys={commandKeys} splitTree={wide} adjustDimensions={adjustDimensions}
         onClose={closeCommands} onOperation={setUserOperation} onPreview={setCommandPreview}
         onApplied={refreshAppliedModel} />}
       {parameterPanelVisible && <ParameterPanel
-        key={parameterPanelKey} project={project} language={language}
+        key={parameterPanelKey} project={project} language={language} canvas={canvas} commands={openCommands}
         previewKey={parameterPanelKey} previewActive={!!parameterPreviewDesign} onPreview={setParameterPreview}
-        disabled={busy || project.workingTreeChanged} request={request} t={t} onClose={() => setParameterPanelOpen(false)}
+        disabled={busy || project.workingTreeChanged} request={request} t={t} onClose={closeDimensions}
         onOperation={setUserOperation}
         onApplied={refreshAppliedModel} />}
       {viewOpen && project?.head > 0 && <ViewPanel section={section} explode={explode} explodeAxis={explodeAxis}

@@ -5,7 +5,9 @@ import { stepValue } from "./dimension-input.js";
 
 function Handle({ field, canvas }) {
   const gesture = useRef(null);
-  const value = canvas.values[field.id] ?? field.value;
+  const raw = canvas.draft[field.id] ?? field.value;
+  const value = raw !== "" && Number.isFinite(Number(raw)) ? Number(raw) : field.value;
+  const change = next => canvas.setDraft(current => ({ ...current, [field.id]: next }));
   function move(event) {
     const g = gesture.current;
     if (!g || event.pointerId !== g.pointer) return;
@@ -15,19 +17,19 @@ function Handle({ field, canvas }) {
     const next = stepValue(g.value, field, ticks);
     if (next === g.next) return;
     g.next = next;
-    canvas.setDrag({ id: field.id, value: g.next });
+    change(next);
   }
   function cancel() {
-    if (gesture.current) canvas.setDrag(null);
+    if (gesture.current?.moved) change(gesture.current.raw);
     gesture.current = null;
   }
-  const short = field.label.split(/[（(]/)[0].trim() || field.label;
+  const short = field.title.split(/[（(]/)[0].trim() || field.title;
   return <div className="mc-dimension mc-panel" data-focused={canvas.focus === field.id || undefined}>
-    <Button variant="ghost" size="sm" title={field.label} disabled={canvas.locked}
+    <Button variant="ghost" size="sm" title={field.title} disabled={canvas.locked}
       onPointerDown={event => {
         if (event.button !== 0) return;
         event.currentTarget.setPointerCapture(event.pointerId);
-        gesture.current = { pointer: event.pointerId, x: event.clientX, value };
+        gesture.current = { pointer: event.pointerId, x: event.clientX, value, raw };
       }}
       onPointerMove={move} onPointerCancel={cancel} onLostPointerCapture={cancel}
       onPointerUp={event => {
@@ -35,8 +37,7 @@ function Handle({ field, canvas }) {
         if (!g) return;
         move(event);
         gesture.current = null;
-        if (g.moved) canvas.edit(field, g.next);
-        else canvas.open("parameters", field.id);
+        if (!g.moved) canvas.open("parameters", field.id);
       }}
       onClick={event => { if (!event.detail) canvas.open("parameters", field.id); }}>
       <span>{short}</span><strong>{value} {field.unit}</strong>

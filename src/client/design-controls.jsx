@@ -7,8 +7,9 @@ const types = {
   Sketch: "草图", Point: "基准点", Axis: "基准轴", Plane: "基准面", Frame: "坐标系",
 };
 
-export function DesignTree({ components, features, view, openFeature, update, run, tr, locked, commandName }) {
+export function DesignTree({ output, components, features, view, openFeature, update, run, tr, locked, commandName }) {
   const [query, setQuery] = useState("");
+  const [structure, setStructure] = useState(false);
   const [showAll, setShowAll] = useState(false);
   const [intermediate, setIntermediate] = useState(false);
   const term = query.trim().toLowerCase();
@@ -23,7 +24,9 @@ export function DesignTree({ components, features, view, openFeature, update, ru
       ...feature.dependencies.parameters].join(" ").toLowerCase().includes(term) ||
       view.objects.some(obj => obj.ref === feature.id && matchesObject(obj));
   };
-  const [expanded, setExpanded] = useState([]);
+  const results = view.objects.filter(o => o.ref === output && !o.selection && matchesObject(o));
+  const reveal = structure || !!term;
+  const [expanded, setExpanded] = useState(["root"]);
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
   function create() {
@@ -49,13 +52,16 @@ export function DesignTree({ components, features, view, openFeature, update, ru
     <div className="mc-tree-search">
       <Input placeholder={tr("搜索对象、材料、特征或参数","Search objects, materials, features or parameters")} value={query} onChange={e => setQuery(e.target.value)} />
       <div className="mc-command-actions">
-        {source && !term && <Button size="sm" variant="ghost" aria-pressed={!showAll} onClick={() => setShowAll(!showAll)}>
+        {!!features.length && !term && <Button size="sm" variant="ghost" aria-pressed={structure} onClick={() => setStructure(!structure)}>
+          {tr("特征与组件","Features and components")}</Button>}
+        {structure && source && !term && <Button size="sm" variant="ghost" aria-pressed={!showAll} onClick={() => setShowAll(!showAll)}>
           {tr("所选零件","Selected part")}</Button>}
-        <Button size="sm" variant="ghost" aria-pressed={intermediate} onClick={() => setIntermediate(!intermediate)}>
-          {tr("中间对象","Intermediate objects")}</Button>
+        {structure && <Button size="sm" variant="ghost" aria-pressed={intermediate} onClick={() => setIntermediate(!intermediate)}>
+          {tr("中间对象","Intermediate objects")}</Button>}
       </div>
     </div>
-    {components.map(c => {
+    {!reveal && results.map(renderObject)}
+    {reveal && components.map(c => {
       const open = !!term || expanded.includes(c.id);
       const contents = features.filter(f => f.component === c.id && matches(f));
       const base = c.id === "root" ? view.objects.filter(obj => obj.ref === "base" && matchesObject(obj)) : [];
@@ -83,7 +89,7 @@ export function DesignTree({ components, features, view, openFeature, update, ru
         </div>
       </DisclosureRow>;
     })}
-    {!!features.length && <div className="mc-command-actions">
+    {structure && !!features.length && <div className="mc-command-actions">
       {creating && <Input placeholder={tr("组件名", "Component name")} value={name} onChange={e => setName(e.target.value)} />}
       <Button size="sm" variant="outline" disabled={locked || creating && !name.trim()}
         onClick={() => creating ? create() : setCreating(true)}>{tr("新建组件", "New component")}</Button>
@@ -96,7 +102,7 @@ export function ObjectProperties({ view, scene, features, openFeature, tr, updat
   const active = view.objects.find(obj => obj.id === view.active);
   if (!active) return null;
   const object = scene?.ranges.find(obj => obj.id === active.id);
-  const feature = features.find(f => f.id === active.ref);
+  const feature = features.find(f => f.id === (active.sourceRef ?? active.ref));
   const vector = values => values.map(v => Number(v.toFixed(4))).join(", ") + " mm";
   return <div className="mc-object-properties">
     <Button size="sm" variant="ghost" className="mc-command-row" disabled={!feature} onClick={() => openFeature(feature)}>

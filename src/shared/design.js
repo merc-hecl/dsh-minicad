@@ -99,8 +99,16 @@ export function dependenciesOf(model, id) {
   return { upstream: [...before], downstream: [...after] };
 }
 
-export function designContext(state, view) {
+function sceneObjects(state) {
   const objects = designObjects(state);
+  const model = state?.featureModel;
+  if (!model?.baseRevision || model.output === "base" ||
+    !objects.some(o => o.ref === model.output && o.type === "Part")) return objects;
+  return objects.map(o => o.ref === "base" && o.visible ? { ...o, visible: false } : o);
+}
+
+export function designContext(state, view) {
+  const objects = sceneObjects(state);
   const output = state?.featureModel?.output ?? "base";
   const ids = new Set(objects.map(obj => obj.id));
   const valid = id => ids.has(id);
@@ -118,9 +126,9 @@ export function designContext(state, view) {
 
 export function rebuiltView(previous, next, prior) {
   const view = prior ?? {};
-  const visible = new Set(designObjects(previous).filter(o => o.visible).map(o => o.id));
+  const visible = new Set(sceneObjects(previous).filter(o => o.visible).map(o => o.id));
   const visibility = { ...view.visibility };
-  for (const item of designObjects(next))
+  for (const item of sceneObjects(next))
     if (!item.visible && visible.has(item.id)) delete visibility[item.id];
   const component = next.featureModel?.components.find(c => c.id === view.component)?.id;
   const sameOutput = previous?.featureModel?.output === next.featureModel?.output;

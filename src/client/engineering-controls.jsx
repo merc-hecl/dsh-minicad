@@ -8,7 +8,7 @@ function Section({ title, children }) {
   </DisclosureRow>;
 }
 
-export function ObjectMetadata({ model, object, run, tr, openFeature, locked }) {
+export function ObjectMetadata({ model, object, run, tr, openFeature, locked, controls, adjustDimensions, openParameter, language }) {
   const fields = [
     ["name", tr("名称", "Name"), object.name],
     ["code", tr("代号", "Code"), object.properties.code ?? ""],
@@ -27,9 +27,15 @@ export function ObjectMetadata({ model, object, run, tr, openFeature, locked }) 
       onClick={() => run({ operations: [{ op: "properties", object: object.id,
         properties: Object.fromEntries(changes.map(([key]) => [key, values[key].trim() || null])) }] },
       tr("对象属性", "Object properties") + " · " + values.name)}>{tr("保存属性", "Save properties")}</Button>
+    {controls.filter(f => f.parameterIds.some(id => object.parameterIds.includes(id))).map(f =>
+      <Button key={f.id} variant="ghost" size="sm" className="mc-command-row" onClick={() => adjustDimensions(f.id)}>
+        <span>{f.label[language]}</span><small>{f.options?.find(option => option.value === f.value)?.label[language] ?? f.value} {f.unit}</small>
+      </Button>)}
     {!!(features.length || parameters.length) && <Section title={tr("关联特征和参数", "Related features and parameters")}>
       {features.map(f => <Button key={f.id} size="sm" variant="ghost" disabled={locked} onClick={() => openFeature(f)}>{f.name}</Button>)}
-      {parameters.map(p => <span key={p.id}>{typeof model.properties?.[p.uid]?.label === "string" ? model.properties[p.uid].label : p.id} = {p.value} {p.unit}</span>)}
+      {parameters.map(p => <Button key={p.id} size="sm" variant="ghost" onClick={() => openParameter(p)}>
+        {p.id} = {p.value} {p.unit}
+      </Button>)}
     </Section>}
   </div>;
 }
@@ -62,28 +68,32 @@ export function ParameterTools({ parameter, target, request, run, tr, language }
     } catch (failure) { setError(failure.localized?.[language] ?? failure.message); }
     finally { setBusy(false); }
   }
-  return <Section title={tr("参数属性", "Parameter properties") + " · " + id}>
-    <div className="mc-command-field"><span>{tr("单位", "Unit")}</span><Input value={unit} onChange={e => setUnit(e.target.value)} /></div>
-    <div className="mc-command-field"><span>≥</span><Input value={min} onChange={e => setMin(e.target.value)} /></div>
-    <div className="mc-command-field"><span>≤</span><Input value={max} onChange={e => setMax(e.target.value)} /></div>
-    <Switch label={tr("整数", "Integer")} checked={integer} onChange={setInteger} />
-    <div className="mc-command-actions">
-      <Button size="sm" variant="outline" disabled={invalid || busy} onClick={() => run({ operations: [
-        { op: "set_parameter", id, value: definition, unit: unit.trim(), constraints: limits },
-      ] }, tr("参数属性", "Parameter properties") + " · " + id)}>{tr("保存属性", "Save properties")}</Button>
+  return <>
+    <Section title={tr("单位与约束", "Units and constraints")}>
+      <div className="mc-command-field"><span>{tr("单位", "Unit")}</span><Input value={unit} onChange={e => setUnit(e.target.value)} /></div>
+      <div className="mc-command-field"><span>≥</span><Input value={min} onChange={e => setMin(e.target.value)} /></div>
+      <div className="mc-command-field"><span>≤</span><Input value={max} onChange={e => setMax(e.target.value)} /></div>
+      <Switch label={tr("整数", "Integer")} checked={integer} onChange={setInteger} />
+      <div className="mc-command-actions">
+        <Button size="sm" variant="outline" disabled={invalid || busy} onClick={() => run({ operations: [
+          { op: "set_parameter", id, value: definition, unit: unit.trim(), constraints: limits },
+        ] }, tr("参数属性", "Parameter properties") + " · " + id)}>{tr("保存属性", "Save properties")}</Button>
+      </div>
+    </Section>
+    <Section title={tr("依赖与试算", "Dependencies and trials")}>
       <Button size="sm" variant="ghost" disabled={busy} onClick={() => read("graph")}>{tr("影响范围", "Impact")}</Button>
-    </div>
-    {impact.map(item => <span key={item.key}>{item.name}</span>)}
-    {Number.isFinite(definition) && <>
-      <Input placeholder={tr("参数值序列", "Parameter values")} value={samples} onChange={e => { setSamples(e.target.value); setItems([]); }} />
-      <Button size="sm" variant="outline" disabled={busy || !samples.trim() || !numbers.every(Number.isFinite)}
-        onClick={() => read("evaluate")}>{tr("批量试算", "Evaluate batch")}</Button>
-      {items.map(item => <span key={item.index}>{item.id} · {item.error
-        ? item.error.message?.[language] ?? item.error.code
-        : Number(item.metrics.volume.toFixed(4)) + " mm³"}</span>)}
-    </>}
-    {error && <div role="alert">{error}</div>}
-  </Section>;
+      {impact.map(item => <span key={item.key}>{item.name}</span>)}
+      {Number.isFinite(definition) && <>
+        <Input placeholder={tr("参数值序列", "Parameter values")} value={samples} onChange={e => { setSamples(e.target.value); setItems([]); }} />
+        <Button size="sm" variant="outline" disabled={busy || !samples.trim() || !numbers.every(Number.isFinite)}
+          onClick={() => read("evaluate")}>{tr("批量试算", "Evaluate batch")}</Button>
+        {items.map(item => <span key={item.index}>{item.id} · {item.error
+          ? item.error.message?.[language] ?? item.error.code
+          : Number(item.metrics.volume.toFixed(4)) + " mm³"}</span>)}
+      </>}
+      {error && <div role="alert">{error}</div>}
+    </Section>
+  </>;
 }
 
 export function ObjectMeasurements({ design, object, run, tr, Picker, locked }) {

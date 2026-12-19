@@ -3,7 +3,8 @@ import { Button, Input, Switch, SegmentedControl, StateDot, Toast, IconWarningOu
 import { ErrorDetails } from "./workbench-dialog.jsx";
 import { errorDetail, errorKey } from "../shared/errors.js";
 import { validDimension } from "../shared/dimensions.js";
-import { inputBounds } from "./dimension-input.js";
+import { adjustmentFields, adjustmentRequest } from "../shared/parameter-panel.js";
+import { inputBounds, stepValue } from "./dimension-input.js";
 
 function sliderTicks(min, max, integer) {
   const interval = Math.max(integer ? 1 : Number.MIN_VALUE, (max - min) / 10);
@@ -25,18 +26,26 @@ function sliderValue(value, min, max, integer) {
   return String(Math.min(max, Math.max(min, Number(number.toFixed(decimals)))));
 }
 
-export function ParameterPanel({ project, language, disabled, request, previewKey, previewActive, onPreview, onApplied, onOperation, onClose, t }) {
+export function ParameterPanel({ project, canvas, commands, language, disabled, request, previewKey, previewActive, onPreview, onApplied, onOperation, onClose, t }) {
   const panel = project.parameterPanel;
+  const fields = useMemo(() => canvas?.fields ?? adjustmentFields(project), [project, canvas?.fields]);
+  const tr = (zh, en) => language === "zh" ? zh : en;
+  const [all, setAll] = useState(false);
+  const [search, setSearch] = useState("");
+  const [local, setLocal] = useState({});
+  const overrides = canvas?.draft ?? local;
+  const setDraft = canvas?.setDraft ?? setLocal;
   const label = value => value[language === "zh" ? "zh" : "en"];
   const tickListPrefix = useId();
-  const initial = useMemo(() => Object.fromEntries(panel.fields.map(field => [field.key, field.value])), [panel.fields]);
-  const fieldRanges = useMemo(() => panel.fields.map(field => {
+  const initial = useMemo(() => Object.fromEntries(fields.map(field => [field.id, field.value])), [fields]);
+  const fieldRanges = useMemo(() => new Map(fields.map(field => {
     const integer = field.type === "integer";
     const { min, max } = inputBounds(field);
     const ticks = Number.isFinite(min) && Number.isFinite(max) && min < max ? sliderTicks(min, max, integer) : null;
-    return { integer, min, max, ticks };
-  }), [panel.fields]);
-  const [draft, setDraft] = useState(initial), [error, setError] = useState(null);
+    return [field.id, { integer, min, max, ticks }];
+  })), [fields]);
+  const draft = useMemo(() => ({ ...initial, ...overrides }), [initial, overrides]);
+  const [error, setError] = useState(null);
   const [autoPreview, setAutoPreview] = useState(false), [previewing, setPreviewing] = useState(false), [applying, setApplying] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [notice, setNotice] = useState(null);
@@ -44,15 +53,23 @@ export function ParameterPanel({ project, language, disabled, request, previewKe
   const submitting = useRef(false), dragPointer = useRef(null);
   const previewJob = useRef({ input: null, started: null, frame: null, controller: null });
   const locked = disabled || applying;
-  const values = useMemo(() => Object.fromEntries(panel.fields.map(field => [field.key,
-    field.type === "number" || field.type === "integer" ? draft[field.key] === "" ? null : Number(draft[field.key]) : draft[field.key],
-  ])), [draft, panel.fields]);
+  const values = useMemo(() => Object.fromEntries(fields.map(field => [field.id,
+    field.type === "number" || field.type === "integer" ? draft[field.id] === "" ? null : Number(draft[field.id]) : draft[field.id],
+  ])), [draft, fields]);
   const previewInput = useMemo(() => ({ values, interactive: dragging }), [values, dragging]);
-  const dirty = panel.fields.some(field => values[field.key] !== initial[field.key]);
-  const invalidField = panel.fields.find(field => (field.type === "number" || field.type === "integer")
-    && !validDimension(field, values[field.key]));
-  const { id: projectId, modelFile, head: expectedRevision } = project;
-  const panelId = panel.id;
+  const dirty = fields.some(field => values[field.id] !== initial[field.id]);
+  const invalidField = fields.find(field => (field.type === "number" || field.type === "integer")
+    && !validDimension(field, values[field.id]));
+  const related = canvas?.selected && canvas.related.size > 0;
+  const primary = fields.filter(f => related ? canvas.related.has(f.id) : f.published || !panel);
+  const term = search.trim().toLowerCase();
+  const visible = fields.filter(f => invalidField === f || values[f.id] !== initial[f.id] || canvas?.focus === f.id ||
+    (term ? [label(f.label), f.key, ...f.parameterIds].join(" ").toLowerCase().includes(term) : all || primary.includes(f)));
+  useEffect(() => {
+    const node = inputElements.current.get(canvas?.focus);
+    if (node) { node.focus(); node.select(); }
+  }, [canvas?.focus]);
+  useEffect(() => { setSearch(""); setAll(false); }, [canvas?.selected?.id]);
   useEffect(() => {
     const endDrag = event => {
       if (dragPointer.current === null || (event.type !== "blur" && event.pointerId !== dragPointer.current)) return;
@@ -71,6 +88,7 @@ export function ParameterPanel({ project, language, disabled, request, previewKe
   const stopPreview = useCallback(() => {
     const job = previewJob.current;
     job.input = null;
+    job.started = null;
     cancelAnimationFrame(job.frame);
     job.frame = null;
     job.controller?.abort();
@@ -88,8 +106,12 @@ export function ParameterPanel({ project, language, disabled, request, previewKe
       job.started = input;
       setPreviewing(true);
       try {
-        const design = await request("preview_panel", { projectId, modelFile, expectedRevision, panelId, ...input }, controller.signal);
-        if (!controller.signal.aborted && job.input) onPreview({ key: previewKey, design });
+        const { method, args } = adjustmentRequest(project, fields, input.values, language, false, input.interactive);
+        const design = await request(method, args, controller.signal);
+        if (!controller.signal.aborted && job.input === input) {
+          setError(null);
+          onPreview({ key: previewKey, design });
+        }
       } catch (error) {
         if (!controller.signal.aborted && job.input === input) {
           onPreview(null);
@@ -103,7 +125,7 @@ export function ParameterPanel({ project, language, disabled, request, previewKe
         }
       }
     });
-  }, [request, projectId, modelFile, expectedRevision, panelId, previewKey, onPreview]);
+  }, [request, project, fields, language, previewKey, onPreview]);
   useLayoutEffect(() => stopPreview, [stopPreview]);
   useLayoutEffect(() => {
     if (!autoPreview || locked || !dirty || invalidField) {
@@ -119,23 +141,23 @@ export function ParameterPanel({ project, language, disabled, request, previewKe
   const apply = async () => {
     if (locked || !dirty || submitting.current) return;
     if (invalidField) {
-      const value = values[invalidField.key];
+      const value = values[invalidField.id];
       const { min, max, exclusiveMin, exclusiveMax } = invalidField;
       const key = !Number.isFinite(value) ? "parameterNumberRequired"
         : invalidField.type === "integer" && !Number.isInteger(value) ? "parameterIntegerRequired"
         : value < min ? "parameterMinimum" : value > max ? "parameterMaximum"
         : value <= exclusiveMin ? "parameterAbove" : value >= exclusiveMax ? "parameterBelow" : "parameterNonzero";
       setNotice({ id: crypto.randomUUID(), text: t(key, { name: label(invalidField.label), min, max, exclusiveMin, exclusiveMax }) });
-      inputElements.current.get(invalidField.key)?.focus();
+      inputElements.current.get(invalidField.id)?.focus();
       return;
     }
-    previewJob.current.started = previewInput;
     stopPreview();
     submitting.current = true; setApplying(true); setError(null);
     onOperation({ phase: "working" });
     let saved = false;
     try {
-      const result = await request("apply_panel", { projectId, modelFile, expectedRevision, panelId, values, language });
+      const { method, args } = adjustmentRequest(project, fields, values, language, true, false);
+      const result = await request(method, args);
       saved = true;
       onOperation({ phase: "done", revision: result.head });
       await onApplied(project);
@@ -147,38 +169,51 @@ export function ParameterPanel({ project, language, disabled, request, previewKe
       setApplying(false);
     }
   };
-  return <section ref={panelElement} id="mc-parameter-panel" className="mc-parameter-panel mc-panel" aria-label={t("parameterPanel")} aria-busy={applying}>
+  return <section ref={panelElement} id="mc-parameter-panel" className={"mc-parameter-panel mc-panel" + (canvas ? " mc-canvas-panel" : "")} aria-label={t("parameterPanel")} aria-busy={applying}>
     <header className="mc-view-header">
-      <strong>{label(panel.title)}</strong><span className="mc-parameter-version" aria-live="polite">v{project.head}{autoPreview && (previewActive ? ` · ${t("previewParameters")}` : previewing ? ` · ${t("previewingParameters")}` : "")}</span>
+      <strong>{related && !all ? canvas.selected.name : panel ? label(panel.title) : tr("调整尺寸","Adjust dimensions")}</strong><span className="mc-parameter-version" aria-live="polite">v{project.head}{autoPreview && (previewActive ? ` · ${t("previewParameters")}` : previewing ? ` · ${t("previewingParameters")}` : "")}</span>
       <Button variant="ghost" size="sm" icon={<IconCloseOutlineRegular size={14} />} disabled={applying} aria-label={t("close")} onClick={onClose} />
     </header>
-    <div className="mc-panel-scroll"><form noValidate onSubmit={event => { event.preventDefault(); apply(); }}>
+    {canvas && <div className="mc-canvas-line">
+      {fields.length > 5 && <Input value={search} placeholder={tr("搜索尺寸","Search dimensions")} onChange={event => setSearch(event.target.value)} />}
+      {primary.length < fields.length && <Button size="sm" variant="ghost" aria-pressed={all}
+        onClick={() => { setSearch(""); setAll(!all); }}>{all ? tr("常用尺寸","Main dimensions") : tr("全部尺寸","All dimensions")}</Button>}
+      <Button size="sm" variant="ghost" aria-pressed={canvas.labels} onClick={() => canvas.setLabels(!canvas.labels)}>{tr("画布标注","Canvas labels")}</Button>
+    </div>}
+    <div className="mc-panel-scroll"><form id="mc-dimension-form" noValidate onSubmit={event => { event.preventDefault(); apply(); }}>
       <fieldset disabled={locked}>
-        {panel.fields.map((field, index) => {
+        {visible.map((field, index) => {
           const id = `mc-parameter-${index}`, title = label(field.label);
           const tickListId = `${tickListPrefix}-ticks-${index}`;
           const group = field.group && label(field.group);
-          const { integer, min, max, ticks } = fieldRanges[index];
+          const { integer, min, max, ticks } = fieldRanges.get(field.id);
           const inputStep = field.step ?? (integer ? 1 : "any");
-          const previousGroup = panel.fields[index - 1]?.group;
-          return <React.Fragment key={field.key}>
+          const previousGroup = visible[index - 1]?.group;
+          return <React.Fragment key={field.id}>
             {group && group !== (previousGroup && label(previousGroup)) && <strong className="mc-parameter-group">{group}</strong>}
-            <div className="mc-parameter-row">
+            <div className="mc-parameter-row" data-changed={values[field.id] !== field.value || undefined}>
               <label htmlFor={field.type === "number" || field.type === "integer" ? id : undefined}>{title}</label>
-              {field.type === "toggle" ? <Switch checked={draft[field.key]} onChange={value => change(field.key, value)} label={title} disabled={locked} />
+              {field.type === "toggle" ? <Switch checked={draft[field.id]} onChange={value => change(field.id, value)} label={title} disabled={locked} />
                 : field.type === "choice" ? <div className="mc-parameter-options"><SegmentedControl id={id} label={title} disabled={locked}
-                  value={String(field.options.findIndex(option => option.value === draft[field.key]))}
+                  value={String(field.options.findIndex(option => option.value === draft[field.id]))}
                   options={field.options.map((option, i) => ({ value: String(i), label: label(option.label) }))}
-                  onChange={value => change(field.key, field.options[Number(value)].value)} /></div>
+                  onChange={value => change(field.id, field.options[Number(value)].value)} /></div>
                   : <div className="mc-parameter-number"><Input id={id} type="number" required min={min} max={max}
-                    ref={element => { if (element) inputElements.current.set(field.key, element); else inputElements.current.delete(field.key); }}
-                    aria-invalid={invalidField?.key === field.key || undefined}
-                    step={inputStep} value={draft[field.key]} aria-label={title}
-                    onChange={event => change(field.key, event.target.value)} />{field.unit && <span>{field.unit}</span>}</div>}
+                    ref={element => { if (element) inputElements.current.set(field.id, element); else inputElements.current.delete(field.id); }}
+                    aria-invalid={invalidField?.id === field.id || undefined}
+                    step={inputStep} value={draft[field.id]} aria-label={title}
+                    onKeyDown={event => {
+                      if (event.key === "Escape") { event.stopPropagation(); change(field.id, field.value); }
+                      if (!["ArrowDown", "ArrowUp"].includes(event.key)) return;
+                      event.preventDefault();
+                      const value = validDimension(field, values[field.id]) ? values[field.id] : field.value;
+                      change(field.id, stepValue(value, { ...field, step: field.step ?? 1 }, event.key === "ArrowDown" ? -1 : 1));
+                    }}
+                    onChange={event => change(field.id, event.target.value)} />{field.unit && <span>{field.unit}</span>}</div>}
               {ticks && <>
                 <input className="mc-view-slider mc-parameter-slider" type="range" min={min} max={max}
                   step={integer ? 1 : "any"} list={tickListId}
-                  value={values[field.key] ?? field.value} aria-label={title}
+                  value={values[field.id] ?? field.value} aria-label={title}
                   onPointerDown={event => {
                     if (event.button !== 0 || !event.isPrimary) return;
                     dragPointer.current = event.pointerId;
@@ -186,29 +221,31 @@ export function ParameterPanel({ project, language, disabled, request, previewKe
                   }}
                   onChange={event => {
                     const next = sliderValue(event.target.value, min, max, integer);
-                    if (validDimension(field, Number(next))) change(field.key, next);
+                    if (validDimension(field, Number(next))) change(field.id, next);
                   }} />
                 <datalist id={tickListId}>{ticks.map(value => <option key={value} value={value} />)}</datalist>
               </>}
             </div>
           </React.Fragment>;
         })}
+        {canvas && <Button type="button" variant="ghost" size="sm" disabled={dirty}
+          onClick={() => commands("parameters")}>{tr("参数与表达式","Parameters and expressions")}</Button>}
       </fieldset>
-      <div className="mc-parameter-actions">
-        <div className="mc-parameter-auto-preview">
-          <Switch checked={autoPreview} disabled={locked} label={t("previewParameters")} onChange={enabled => {
-            previewJob.current.started = null;
-            setAutoPreview(enabled);
-            setError(null);
-          }} />
-          <span>{t("previewParameters")}</span>
-        </div>
-        <Button type="button" variant="ghost" size="sm" disabled={locked || !dirty} onClick={() => { setDraft(initial); setError(null); setNotice(null); }}>{t("resetParameters")}</Button>
-        <Button type="submit" variant="primary" size="sm" disabled={locked || !dirty}
-          icon={applying ? <StateDot state="ongoing" /> : undefined}>{t(applying ? "applyingParameters" : "applyParameters")}</Button>
-      </div>
     </form>
     {error && <div className="mc-geometry-error" role="alert"><p>{t(error.key)}</p><ErrorDetails detail={error.detail} t={t} /></div>}</div>
+    <div className="mc-parameter-actions">
+      <div className="mc-parameter-auto-preview">
+        <Switch checked={autoPreview} disabled={locked} label={t("previewParameters")} onChange={enabled => {
+          previewJob.current.started = null;
+          setAutoPreview(enabled);
+          setError(null);
+        }} />
+        <span>{t("previewParameters")}</span>
+      </div>
+      <Button type="button" variant="ghost" size="sm" disabled={locked || !dirty} onClick={() => { setDraft({}); setError(null); setNotice(null); }}>{t("resetParameters")}</Button>
+      <Button type="submit" form="mc-dimension-form" variant="primary" size="sm" disabled={locked || !dirty}
+        icon={applying ? <StateDot state="ongoing" /> : undefined}>{t(applying ? "applyingParameters" : "applyParameters")}</Button>
+    </div>
     {notice && <Toast key={notice.id} text={notice.text} icon={<IconWarningOutlineRegular />} anchor={panelElement.current} onDone={() => setNotice(null)} />}
   </section>;
 }

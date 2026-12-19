@@ -263,7 +263,8 @@ export function queryShape(
       ...(entity ? { entityName: entity.name } : {}),
       ...(owner ? { part: owner.id, partName: owner.name } : {}),
       ...(edgeParameters ? { samples: edgeParameters.map(t => ({ t, point: vector(item.pointAt(t)) })) } : {}),
-      ...(kind === "holes" ? { hole: cylindricalHole(shape, item) } : {}) };
+      ...(kind === "holes" || kind === "faces" && typeof selector === "string" && item.geomType === "cylinder"
+        ? { hole: cylindricalHole(shape, item) } : {}) };
   });
 }
 function appearance(shape, item, kind, owner) {

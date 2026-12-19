@@ -268,3 +268,18 @@ test("dimension edits share bindings, scene previews, checks and revision guards
   assert.equal(final.design.featureModel.values.x, 17);
   assert.equal(final.design.featureModel.values.h, 6);
 });
+
+test("a replacement assembly hides its pinned input by default and respects explicit visibility", async t => {
+  const call = await workspace(t);
+  await call("build", 0, { source: "function build(p,cad) { return cad.assembly([{ id:'base', name:'Base', shape:cad.Box(12,8,4) }]) }" });
+  const replacement = await call("execute", 1, { operations: [
+    box, feature("cover", "part.translate", { body: "@box", by: [0, 0, 10] }),
+    feature("pair", "part.compound", { bodies: ["@box", "@cover"] }),
+  ] });
+  const input = replacement.context.objects.find(o => o.ref === "base");
+  assert.deepEqual(replacement.context.shown, replacement.design.parts.map(p => p.id));
+  await call("set_context", 2, { patch: { visibility: { [input.id]: true } } });
+  assert.equal((await call("scene", 2)).ranges.length, 3);
+  const next = await call("execute", 2, { operations: [{ op: "rebuild" }] });
+  assert.ok(next.context.shown.includes(input.id));
+});
