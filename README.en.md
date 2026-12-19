@@ -16,7 +16,7 @@ Create geometry, edit features and export files directly in the workbench. Give 
 
 - **CAD commands** — Search and run part, sketch, curve, surface, sheet metal, deformation, selection, measurement, mold, picture and file commands covering the 213 examples in the [SMLibPy catalog](https://smlibpy.classcad.ch/).
 - **Model through conversation** — Create and revise exact solids from natural language or reference drawings, including sheet metal bends and flat pattern checks, independent parts, and part or face colors.
-- **Collaborative edits** — Select a part, drag parameter labels or enter values on the canvas. You and the agent share parameter definitions, dimensional constraints and design revisions.
+- **Collaborative edits** — Select a part, face or edge to request a change or edit the related dimensions directly. You and the agent share geometry references, parameter constraints and design revisions.
 - **Multi-object design** — Organize solids, surfaces, curves, sketches and datums into components. The workbench and each agent session have separate active models, selections, visibility and edit contexts. Snap to geometry, move, rotate and edit dimensions on the canvas.
 - **Parametric design** — Rebuild dependent features, inspect the impact of edits and repair geometry references. Undo and redo edits, roll back to insert features, suppress or reorder features and switch outputs.
 - **Engineering workspaces** — Fork a revision, inspect part properties and dependencies, evaluate parameter batches and compare or adopt results.
@@ -68,11 +68,15 @@ For a Desktop npm installation, uninstall through **Plugins** and reinstall by p
 
 1. **Pick a folder** — Open or create a design in MiniCAD.
 2. **Describe it** — Specify dimensions and features, or attach a drawing.
-3. **Review it** — Measure, request changes and compare versions. Export with **CAD commands** or ask the agent to export.
+3. **Review it** — Open **Changes** to review dimensions and check results. Export with **Modeling** or ask the agent to export.
 
 > Make an 80 × 50 × 6 mm base plate with a 5 mm through hole at each corner. Each hole center is 8 mm from both adjacent edges.
 
-For manual modeling, open **CAD commands** in the toolbar, choose **Params → New parameter**, enter `width` and `80`, and click **Apply**, then choose **Tools → Sketch → Rectangle**. Bind the width to that parameter, set height to 50 and click **Apply**. Choose **Part → Extrude**, select the rectangle and enter a height of 6. Open **Tree → Features and components** to edit a feature, inspect its dependencies or switch outputs. Lengths use millimeters and angles use degrees. Separate coordinates with commas, points with semicolons and grid rows with `|`.
+Click once to select a part. Click a face or edge on that part to narrow the selection. **Edit with AI** inserts a reference to the model and revision in the composer. Add a request such as “Enlarge this hole to 6 mm and keep its center fixed” and send it. If the reference expires, load the latest revision and select the geometry again.
+
+**Changes** shows dimensions, volume, part positions and checks relative to the parent revision. Polar patterns made directly from hole, counterbore or countersink tools also report pitch, opening diameter and spacing. Overlapping openings show the overlap distance and can be kept.
+
+For manual modeling, open **Modeling** in the toolbar, choose **Params → New parameter**, enter `width` and `80`, and click **Apply**, then choose **Tools → Sketch → Rectangle**. Bind the width to that parameter, set height to 50 and click **Apply**. Choose **Part → Extrude**, select the rectangle and enter a height of 6. Open **Tree → Features and components** to edit a feature, inspect its dependencies or switch outputs. Lengths use millimeters and angles use degrees. Separate coordinates with commas, points with semicolons and grid rows with `|`.
 
 Enable canvas selection, pick edges or faces and choose **Use selection** in the corresponding field. Save selection commands such as **Parallel** as features to reuse them later. Queries and file generation leave revision history unchanged. Place import files under `resources/` in the design folder. Generated files go to `exports/`.
 
@@ -82,7 +86,7 @@ Select a feature under **Steps** in the right panel and click **Roll back here**
 
 While an agent models, you can select, measure, preview, edit and switch models on the canvas. Intermediate steps remain in the process history. An idle canvas updates when a new revision is saved. During editing or selection, the canvas retains the current revision until you choose **Load v…** or finish the interaction. When two edits start at the same revision, the first save succeeds. A later save returns a revision conflict. Reload the latest revision before editing again.
 
-Select a revision in Version history and choose **Fork workspace**. Each workspace has a model file and revision history. Switch workspaces from the model menu or select another workspace’s current revision in the comparison target menu. **Adopt revision** adds a revision to the source model if it is still at the fork point. Archiving retains files and history. Select an archived workspace to reopen it.
+Select a revision in Version history and choose **Fork workspace**. Each workspace has a model file and revision history. Switch workspaces from the model menu or select another workspace’s current revision in the comparison base menu. **Adopt revision** adds a revision to the source model if it is still at the fork point. Archiving retains files and history. Select an archived workspace to reopen it.
 
 In **Params**, select a parameter to see its value, limits and associated objects. Expand **Units and constraints** to change units, ranges and integer constraints. Open **Derived parameters** to edit expressions. **Dependencies and trials** shows the impact of a parameter change. For an independent parameter on a solid, enter values separated by spaces or commas. **Evaluate batch** reports the volume for each value. Each case starts from the same revision and leaves history unchanged.
 
@@ -92,11 +96,15 @@ Under **Object properties**, expand **Saved measurements** to track dimensions, 
 
 Use the design library at the top left to switch folders and conversations. Select a parametric part and click its name on the canvas toolbar to see its material, center and related dimensions. Select a bore wall to see the diameter, axial span and axis. Ctrl-select faces or edges on two parts and choose **Fit** to inspect their clearance, interference and assembly relationships.
 
-Open **Adjust dimensions** from the toolbar, object properties or a parameter. Selecting a part brings its dimensions to the front. Choose **All dimensions** to see the full set. Numeric inputs, sliders and canvas labels share one draft. Edit several values, enable **Preview** to see the result and choose **Apply** to save a single revision. Resetting or closing the panel discards pending edits.
+Select a face or edge on a parametric part and click its name in the canvas toolbar to see related features. When the source is unique, **Adjust** prioritizes the dimensions driving the selection. Choose **All dimensions** to see the full set. Numeric inputs, sliders and canvas labels share one draft. Preview is on by default. Expand **Preview** to inspect the results. **Apply** saves a single revision. Resetting or closing the panel discards pending edits. If a reference fails and candidates are available, use **Preview repair** in **Modeling** and choose **Apply repair** to save.
 
 For repeated changes, ask the agent to make a parametric plate with hole positions driven by its dimensions. Then ask to increase the length to 100 mm while keeping the 8 mm edge offsets, or request panel controls for length and offset. Each revision saves the formulas, profiles and features. For an existing standalone part, the agent can keep the current solid as a base and add parametric features on top.
 
 Each new user request starts with the model selected in the workbench at that time. Use `cad_select_model` to change the session target and `cad_set_context` to adjust its selection, visibility and editing position. To read the user’s selection on a specific model, call `cad_context` with `workbench: true`.
+
+A whole-part reference contains an `objectId` from `cad_document`. Pass a face or edge `reference` to `cad_trace` or `workspace.trace(reference, runId)` for its owner, source features and independent parameters. Include `runId` for candidates. The status distinguishes a resolved source from multiple possible sources (`ambiguous`), a missing match (`unresolved`) or geometry without a feature history (`untracked`).
+
+For a parameter root, `cad_graph` returns the IDs of parts using that parameter in `dependentParts`. Trial results include `review.parts` for changes to size, center, volume or face count, as well as additions and removals. Use `cad_compare` for material differences. If the overall Boolean operation fails, `changedParts` retains successful member comparisons and `unresolvedParts` lists members that could not be compared.
 
 Agents can use `cad_read_project` to find each model file and its current revision. Call `cad_read_panel` with `modelFile` and the corresponding `expectedRevision` to read the published panel, values, bindings and checks. Pass the panel’s `id` as `panelId`, the complete updated `values` and the same target to `cad_preview_panel` for a trial or `cad_apply_panel` to save. Use the trial’s `runId` to measure, compare, fork or commit the candidate.
 
