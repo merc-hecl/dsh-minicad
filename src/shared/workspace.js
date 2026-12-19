@@ -34,6 +34,7 @@ export function createWorkspace(call, target) {
     applyPanel: (panelId, values, summary) => save("apply_panel", { panelId, values, summary }),
     query: (requests, runId) => request("execute", { requests, runId }),
     geometry: (kind, selector, runId) => request("query", { kind, selector, runId }),
+    trace: (reference, runId) => request("trace", { reference, runId }),
     fit: (pairs, tolerance, runId) => request("fit", { pairs, tolerance, runId }),
     measure: (measurements, runId) => request("measure", { measurements, runId }),
     check: (checks, runId) => request("check", { checks, runId }),

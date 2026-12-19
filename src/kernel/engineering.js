@@ -133,7 +133,9 @@ export function designGraph(model, root, state) {
   };
   const upstream = visit("to", "from"), downstream = visit("from", "to");
   const selected = new Set([focus, ...upstream, ...downstream]);
-  return { focus, upstream, downstream, nodes: nodes.filter(n => selected.has(n.key)),
+  const dependentParts = focus.startsWith("parameter:") ? nodes.filter(node =>
+    node.kind === "part" && node.parameterIds?.includes(focus.slice("parameter:".length))).map(node => node.id) : undefined;
+  return { focus, upstream, downstream, dependentParts, nodes: nodes.filter(n => selected.has(n.key)),
     edges: edges.filter(e => selected.has(e.from) && selected.has(e.to)) };
 }
 

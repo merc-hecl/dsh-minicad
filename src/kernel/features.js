@@ -302,6 +302,15 @@ export function editFeatures(options) {
 }
 
 export function readScene(options, context) {
+  const { state, folder } = options.base;
+  const output = state.featureModel?.output ?? "base";
+  const visible = context.objects.filter(o => context.shown.includes(o.id) && !o.selection);
+  if (state.metrics.solidCount && visible.some(o => o.ref === output && o.type === "Part")) {
+    const saved = options.current ?? readShape(readFileSync(join(folder, "model.smp")), "model.smp", state.parts, state.entities);
+    const bodies = saved.parts?.map(part => part.shape) ?? saved;
+    const intermediate = visible.some(o => o.ref !== output) && evaluate({ ...options, operations: [], requests: [] }).objects;
+    return scenePreview(context, { get: ref => ref === output ? bodies : intermediate.get(ref) });
+  }
   const { objects } = evaluate({ ...options, operations: [], requests: [] });
   return scenePreview(context, objects);
 }

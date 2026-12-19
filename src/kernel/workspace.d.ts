@@ -13,15 +13,24 @@ export type DesignObject = {
     properties: { material?: string; code?: string; name?: string; [key: string]: unknown };
     featureIds: string[]; parameterIds: string[];
 };
-export type Trial = { modelFile: string; head: number; runId: string; committed: false; metrics: Metrics; validation: { passed: boolean | null; results: object[] }; requirements?: object[] };
+export type PartMetrics = { size: number[]; center: number[]; volume: number; faceCount: number };
+export type ChangeReview = {
+    baseRevision: number; size?: number[]; previousSize?: number[]; volume?: number | null; volumeDelta?: number; rebuilt?: number; reused?: number;
+    adjustments?: { key: string; label: { zh: string; en: string }; from: number | string | boolean; to: number | string | boolean; unit?: string }[];
+    parameters: { id: string; label?: string | { zh: string; en: string }; unit?: string; from: number; to: number }[];
+    measurements: { id: string; name: string; status: string; value?: number; unit?: string }[];
+    parts: { id: string; name: string; change: "added" | "modified" | "removed"; before: PartMetrics | null; after: PartMetrics | null }[];
+    patterns: { featureId: string; name: string; diameter: number; pitch: number; clearance: number }[];
+};
+export type Trial = { modelFile: string; head: number; runId: string; committed: false; metrics: Metrics; review: ChangeReview; validation: { passed: boolean | null; results: object[] }; requirements?: object[] };
 export type BuildOptions = { parameters?: Record<string, unknown>; inputs?: string[]; part?: string; checks?: Check[] };
 export interface Workspace {
     readonly modelFile: string;
     readonly revision: number;
-    project(): Promise<{ id: string; modelFile: string; head: number; selectedModelFile: string; workspace: object | null; models: { modelFile: string; head: number; workspace: object | null }[]; revisions: object[]; parameterPanel: Panel | null; parameterPanelRecipes: string[]; design: { metrics: Metrics; [field: string]: unknown } | null }>;
+    project(): Promise<{ id: string; modelFile: string; head: number; selectedModelFile: string; workspace: object | null; models: { modelFile: string; head: number; workspace: object | null }[]; revisions: object[]; parameterPanel: Panel | null; parameterPanelRecipes: string[]; design: { metrics: Metrics; review: ChangeReview; [field: string]: unknown } | null }>;
     open(modelFile: string): Promise<Workspace>;
     document(runId?: string): Promise<{ objects: DesignObject[]; featureModel: object | null; requirements?: object[]; revision: number }>;
-    graph(root?: string, runId?: string): Promise<{ nodes: object[]; edges: object[]; upstream?: string[]; downstream?: string[] }>;
+    graph(root?: string, runId?: string): Promise<{ nodes: object[]; edges: object[]; upstream?: string[]; downstream?: string[]; dependentParts?: string[] }>;
     relationships(runId?: string): Promise<{ relationships: object[] }>;
     building(runId?: string): Promise<{ building: object | null }>;
     featureOperations(op?: string): { operations: string[] } | { op: string; schema: object };
@@ -35,6 +44,7 @@ export interface Workspace {
     previewPanel(panelId: string, values: PanelValues, summary?: string): Promise<Trial>;
     applyPanel(panelId: string, values: PanelValues, summary?: string): Promise<Workspace>;
     geometry(kind: string, selector?: object, runId?: string): Promise<{ items: object[] }>;
+    trace(reference: string, runId?: string): Promise<{ reference: string; status: "resolved" | "ambiguous" | "unresolved" | "untracked"; objectId?: string; partId?: string; features: { id: string; name: string; label: { zh: string; en: string }; role: string; command: string; parameterIds: string[] }[]; parameterIds: string[]; independent: string[] }>;
     fit(pairs: { from: string; to: string }[], tolerance?: number, runId?: string): Promise<{ items: object[] }>;
     query(requests: Request[], runId?: string): Promise<{ results: object[] }>;
     measure(measurements: Measurement[], runId?: string): Promise<{ items: object[] }>;

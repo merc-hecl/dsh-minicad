@@ -2,6 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import { archiveWorkspace, changeWorkspace } from "./workspaces.js";
 import { dimensionFields, requireDimensions } from "../shared/dimensions.js";
 import { designObjects, designContext, updateView, rebuiltView } from "../shared/design.js";
+import { changedMetrics, reviewChanges } from "./change-review.js";
 import { appendErrorDetail, localizedError } from "../shared/errors.js";
 import { defaultIdFormats, validateIdFormat } from "../shared/geometry-ids.js";
 import fs from "node:fs";
@@ -119,13 +120,7 @@ function metricComparison(base, target) {
     }));
   const parameters = [...new Set([...Object.keys(before), ...Object.keys(after)])]
     .filter(id => before[id] !== after[id]).map(id => ({ id, before: before[id], after: after[id] }));
-  const a = new Map(base.parts?.map(part => [part.id, part]));
-  const b = new Map(target.parts?.map(part => [part.id, part]));
-  const parts = [...new Set([...a.keys(), ...b.keys()])].flatMap(id => {
-    const from = a.get(id), to = b.get(id);
-    if (from && to && ["volume", "center", "size"].every(k => isDeepStrictEqual(from[k], to[k]))) return [];
-    return [{ id, name: (to ?? from).name, before: from, after: to }];
-  });
+  const parts = changedMetrics(base.parts, target.parts);
   return { mode: "metrics", lengthUnit: "mm", volumeUnit: "mm3", before: base.metrics, after: target.metrics, parameters, features, parts };
 }
 
@@ -375,6 +370,10 @@ export class Store {
       state.geometryScope = createHash("sha256").update(`${key}\0${task.modelFile}`).digest("hex").slice(0, 24);
     }
     const model = task.models[task.modelFile];
+    if (state && !state.review) {
+      const parent = state.parent;
+      state.review = reviewChanges(parent ? this.snapshot(key, parent, task.modelFile)?.state : null, state);
+    }
     const view = viewState(model, contextId);
     result.context = designContext(state, view?.view);
     result.viewVersion = view?.viewVersion ?? null;
@@ -468,6 +467,8 @@ export class Store {
       );
     if (state.featureModel) requireDimensions(dimensionFields(state.featureModel.parameters, state.featureModel.features), state.featureModel.values);
     const previous = expected ? this.snapshot(key, expected, modelFile).state : null;
+    if (source || !processRunId || state.review?.baseRevision !== expected)
+      state.review = reviewChanges(previous, state);
     rebuildViews(model, previous, state);
     if (materials.has("panel.json")) {
       const panel = JSON.parse(materials.get("panel.json"));
@@ -624,9 +625,10 @@ export class Store {
     if (native.length) recipe.featureOperations = [...panel.featureOperations,
       ...native.map(change => ({ op: "set_parameter", id: change.key, value: change.to }))];
     const edit = Boolean(panel.operations);
+    const changes = [...panelChanges(panel, panel.values, values), ...native];
     if (method === "preview_panel") {
       const api = await this.kernel(), scope = api.modelScope(key, project.modelFile);
-      let { shape, scene, featureModel } = await evaluateRecipe(api, recipe, { directory: project.directory, shape: await this.shape(base),
+      let { shape, scene, featureModel, featureChanges } = await evaluateRecipe(api, recipe, { directory: project.directory, shape: await this.shape(base),
         relationships: base.state.relationships ?? [], building: base.state.building,
         featureContext: { ...this.featureContext(key, project.modelFile, base, undefined),
           scene: args.scene && panel.featureOperations ? project.context : undefined },
@@ -637,16 +639,23 @@ export class Store {
         shape = directProperties(shape, designObjects(saved.state), true);
       }
       const parts = api.partInfo(shape);
-      if (scene) return { parts, preview: scene.preview, ranges: scene.ranges, values: featureModel.values };
+      const metrics = shape.solids?.().length ? api.solidMetrics(shape) : undefined;
+      const requirements = featureModel ? undefined : structuredClone(saved.state.requirements);
+      if (requirements?.length) {
+        const { directModel, evaluateRequirements } = await import("./engineering.js");
+        evaluateRequirements(directModel({ parts, requirements }), shape, new Map([["base", shape.parts?.map(p => p.shape) ?? shape]]));
+      }
+      const validation = buildValidation(api, shape, { ...recipe, parameters: { ...featureModel?.values, ...values } }, scope, project.head);
+      const review = reviewChanges(saved.state, { parts, featureModel, metrics, requirements }, featureChanges, changes);
+      if (scene) return { parts, preview: scene.preview, ranges: scene.ranges, values: featureModel.values, review, validation };
       const mesh = api.previewShape(shape, { interactive: args.interactive === true });
-      return { parts, preview: Buffer.from(encodePreview(mesh)).toString("base64") };
+      return { parts, preview: Buffer.from(encodePreview(mesh)).toString("base64"), review, validation };
     }
     const materials = new Map([
       ["panel.json", jsonBytes({ ...panel, values, ...(native.length ? { baseRevision: null } : {}) })],
       ...[geometryFile(base.state), "state.json"].map(name => [`panel/${name}`, fs.readFileSync(join(base.folder, name))]),
     ]);
     const language = args.language === "en" ? "en" : "zh";
-    const changes = [...panelChanges(panel, panel.values, values), ...native];
     return this.build(key, { modelFile: project.modelFile, expectedRevision: project.head,
       ...recipe, contextId: args.contextId, summary: args.summary || panelChangeSummary(changes, language) || panel.title[language],
       preserveSelection: true, fromWorkbench: args.fromWorkbench, commit: method === "apply_panel" },
@@ -809,12 +818,13 @@ export class Store {
     const scope = api.modelScope(key, args.commit === false ? `${modelFile}@${run.id}` : modelFile);
     state.validation = buildValidation(api, shape, recipe, scope, run.candidateRevision);
     run.validation = state.validation;
+    state.review = reviewChanges(saved?.state, state, featureChanges, panelExecution?.changes);
     const diagnostics = { logs: run.logs || [], checkpoints: run.steps.map(step => step.label).filter(Boolean),
       ...(buildingChanges ? { buildingChanges } : {}), ...(featureChanges ? { featureChanges } : {}) };
     if (args.commit === false) {
       journal.saveCandidate(run, state, api.saveShape(shape), inputs);
       return { modelFile, head, committed: false, runId: run.id, metrics: state.metrics,
-        validation: state.validation, ...savedMeasurements(state), diagnostics,
+        validation: state.validation, ...savedMeasurements(state), diagnostics, review: state.review,
         ...(relationshipEdit || relationships.length ? { relationships } : {}) };
     }
     requirePassedChecks(state.validation);
@@ -1254,6 +1264,7 @@ export class Store {
         const validation = buildValidation(api, shape, { checks, parameters: featureModel?.values ?? {} }, api.modelScope(key, modelFile), row.head);
         requirePassedChecks(validation);
         return { head: row.head, modelFile, metrics, parts, geometryType, validation, ...savedMeasurements({ featureModel, requirements }), committed: false, featureChanges, output: featureModel?.output ?? "base",
+          review: reviewChanges(base?.state, { metrics, parts, featureModel, requirements }, featureChanges),
           values: featureModel?.values ?? {}, ranges: scene?.ranges,
           ...(args.pairs ? { fit: api.inspectFit(shape, args.pairs) } : {}),
           preview: scene ? scene.preview : Buffer.from(encodePreview(preview)).toString("base64") };
@@ -1268,20 +1279,34 @@ export class Store {
     }
     if (method === "set_geometry_id_format")
       return this.setGeometryIdFormat(key, modelFile, row.head, args);
-    if (["query", "measure", "check", "geometry_annotation", "inspect_sheet_metal", "fit"].includes(method)) {
+    if (["query", "measure", "check", "geometry_annotation", "trace", "inspect_sheet_metal", "fit"].includes(method)) {
       this.expect(row.head, args);
       const candidate = args.runId ? new ProcessJournal(directory, modelFile).candidateSnapshot(args.runId) : null;
       if (candidate) this.expect(candidate.run.baseRevision, args);
-      const saved = candidate ? { folder: candidate.folder, state: candidate.state } : this.snapshot(key, undefined, modelFile);
+      const saved = candidate ?? this.snapshot(key, undefined, modelFile);
       if (!saved) {
         if (method === "query") return { modelFile, revision: 0, items: [] };
         throw localizedError("请先完成建模", "build a model first");
+      }
+      if (method === "geometry_annotation" && args.objectId && !args.reference) {
+        const object = designObjects(saved.state).find(o => o.id === args.objectId && !o.selection);
+        if (!object) throw localizedError("所选对象已失效", "Selected object is no longer available");
+        return { projectId: key, modelFile, expectedRevision: row.head, kind: "object",
+          objectId: object.id, partId: object.partId, label: object.name, type: object.type,
+          featureId: object.sourceRef ?? object.ref, note: String(args.note || "") };
       }
       const api = await this.kernel(),
         shape = await this.shape(saved),
         scope = api.modelScope(key, candidate ? `${modelFile}@${args.runId}` : modelFile);
       const revision = candidate ? candidate.run.candidateRevision : row.head;
       const result = { modelFile, revision, ...(candidate ? { runId: args.runId, committed: false } : {}) };
+      if (method === "trace") {
+        const { traceGeometry } = await import("./feature-trace.js");
+        try {
+          return { ...result, ...traceGeometry({ ...this.featureContext(key, modelFile, saved), directory },
+            shape, args.reference, scope, revision) };
+        } finally { shape.dispose(); }
+      }
       if (method === "fit") {
         try { return { ...result, items: api.inspectFit(shape, args.pairs, args.tolerance) }; }
         finally { shape.dispose(); }
@@ -1301,14 +1326,18 @@ export class Store {
         return { ...result, kind: "parts", items };
       }
       if (method === "geometry_annotation") {
+        const objects = designObjects(saved.state);
         const describe = reference => {
           const { kind, geometry: item } = api.describeReference(
             shape, reference, scope, row.head, saved.state.geometryIds,
           );
-          return { projectId: key, modelFile, expectedRevision: row.head,
+          const owner = objects.find(o => o.ref === (saved.state.featureModel?.output ?? "base") &&
+            (item.part ? o.partId === item.part : o.item == null));
+          return { projectId: key, modelFile, expectedRevision: row.head, objectId: owner?.id,
             reference: item.id, kind, label: item.displayId, note: String(args.note || ""), geometry: item };
         };
-        return args.references ? { ...result, items: args.references.map(describe) } : describe(args.reference);
+        try { return args.references ? { ...result, items: args.references.map(describe) } : describe(args.reference); }
+        finally { shape.dispose(); }
       }
       if (method === "measure")
         return {

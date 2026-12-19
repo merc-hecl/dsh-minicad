@@ -35,7 +35,7 @@ const json = (value, status = 200) =>
 const clientMethods = new Set([
   "commands", "command_schema", "document", "graph", "evaluate", "workspace", "context", "set_context", "scene", "undo", "redo", "execute", "fit",
   "process_state", "process_history",
-  "geometry_annotation", "query", "measure", "compare",
+  "geometry_annotation", "query", "trace", "measure", "compare",
   "list",
   "get", "revision_state", "select_model",
   "rename",

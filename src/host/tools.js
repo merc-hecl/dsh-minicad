@@ -111,7 +111,7 @@ export function createCadTools(dispatch, projectForSession, ctx) {
     if (!publishesModel || (!result.committed && method !== "apply_panel")) return result;
     return { modelFile: result.modelFile, head: result.head, committed: result.committed,
       parameterPanelRecipes: result.parameterPanelRecipes, parameterPanel: result.parameterPanel,
-      metrics: result.design.metrics, validation: result.design.validation,
+      metrics: result.design.metrics, validation: result.design.validation, review: result.design.review,
       ...(result.design.parts === undefined ? {} : { parts: result.design.parts }),
       ...(result.design.relationships !== undefined || method === "edit_relationships" ? { relationships: result.design.relationships ?? [] } : {}),
       ...(result.design.building ? { building: result.design.building } : {}),
@@ -163,6 +163,9 @@ export function createCadTools(dispatch, projectForSession, ctx) {
     ),
     call("query"),
   );
+  register("cad_trace",
+    "Trace one version-scoped face or edge reference to its object, generating features, profiles and independent parameters. A role of input is a dependency of the generating operation. Check status for ambiguous, unresolved or untracked geometry. Supports runId.",
+    schema({ ...readTarget, reference: string }, ["modelFile", "expectedRevision", "reference"]), call("trace"));
   register(
     "cad_set_geometry_id_format",
     "Change the saved model's face and/or edge display numbering and commit a new revision with the same geometry. Supply at least one format. Omitted formats are kept; an identical format does not create a revision.",
@@ -224,7 +227,7 @@ export function createCadTools(dispatch, projectForSession, ctx) {
     schema({ modelFile, revision: savedRevision, runId: string }, ["modelFile"]), call("document"),
   );
   register("cad_graph",
-    "Query engineering nodes and dependency edges. Optional root is a UID or parameter:id, component:id, feature:id, object:id, part:id or requirement:id. Returns upstream and downstream closure.",
+    "Query engineering nodes and dependency edges. Optional root is a UID or parameter:id, component:id, feature:id, object:id, part:id or requirement:id. Returns upstream and downstream closure. For parameter roots, dependentParts lists assembly members using that parameter. Trial review.parts lists changes to measured part properties.",
     schema({ modelFile, revision: savedRevision, runId: string, root: string }, ["modelFile"]), call("graph"));
   register("cad_workspace",
     "Fork an editable independent model from the head, revision or pending runId. Use its modelFile for all CAD commands. Adopt copies its head into its unchanged origin as a new revision. Archive and reopen retain history.",

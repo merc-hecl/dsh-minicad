@@ -96,6 +96,8 @@ test("direct panel adjustments preview without saving, use a fixed baseline, ret
     assert.equal((await worker.call("get", target)).revisions[0].actor, "user");
     const second = await worker.call("apply_panel", { ...target, fromWorkbench: true, expectedRevision: 2, panelId, values: { thickness: 9 }, language: "en" });
     assert.equal(second.head, 3);
+    assert.equal(second.design.review.adjustments[0].from, 8);
+    assert.equal(second.design.review.adjustments[0].to, 9);
     assert.equal((await worker.call("process_state", target)).actor, "user");
     near(second.design.metrics.volume, (40 * 30 - 2 * Math.PI * 2.5 ** 2) * 9);
     assert.equal(second.parameterPanel.fields[0].value, 9);
@@ -118,12 +120,18 @@ test("direct panel adjustments preview without saving, use a fixed baseline, ret
     const panelTarget = { ...target, expectedRevision: 3, panelId };
     const belowMinimum = await worker.call("preview_panel", { ...panelTarget, values: { thickness: 4 } });
     near(previewHeight(belowMinimum.preview), 4);
+    assert.equal(belowMinimum.validation.passed, false);
+    assert.equal(belowMinimum.review.adjustments[0].from, 9);
+    assert.equal(belowMinimum.review.adjustments[0].to, 4);
     await assert.rejects(worker.call("preview_panel", { ...panelTarget, expectedRevision: 2, values: { thickness: 8 } }), error => error.status === 409);
     const adjustment = { ...panelTarget, values: { thickness: 7.5 } };
     const dragging = await worker.call("preview_panel", { ...adjustment, interactive: true });
     const previewed = await worker.call("preview_panel", adjustment);
     near(previewHeight(dragging.preview), 7.5);
     near(previewHeight(previewed.preview), 7.5);
+    assert.equal(previewed.validation.passed, true);
+    near(previewed.review.previousSize[2], 9);
+    near(previewed.review.size[2], 7.5);
     assert.ok(decodePreview(Buffer.from(dragging.preview, "base64")).edges.length < decodePreview(Buffer.from(previewed.preview, "base64")).edges.length);
     const afterPreview = await worker.call("get", target);
     assert.deepEqual(afterPreview.revisions, second.revisions);

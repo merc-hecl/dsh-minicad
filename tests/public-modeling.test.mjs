@@ -89,6 +89,11 @@ test("public tools read a session, inspect properties and change an independent 
   assert.ok((await call("cad_feature_operations", { op: "properties" })).schema.required.includes("object"));
   const graph = await call("cad_graph", { modelFile, root: "parameter:width" });
   assert.equal(graph.nodes.find(n => n.key === "feature:plate").properties.material, "40Cr");
+  const face = (await call("cad_query", { ...target, kind: "faces" })).items[0];
+  const trace = await call("cad_trace", { ...target, reference: face.id });
+  assert.equal(trace.status, "resolved");
+  assert.deepEqual(trace.independent, ["width"]);
+  assert.equal(trace.features[0].id, "plate");
   const pub = await call("cad_publish_panel", { ...target, panel });
   const branch = await call("cad_workspace", { ...target, action: "fork", name: "加宽" });
   const scope = { modelFile: branch.modelFile, expectedRevision: branch.head };
@@ -105,6 +110,9 @@ test("public tools read a session, inspect properties and change an independent 
   assert.equal((await call("cad_read_project", { modelFile: scope.modelFile })).head, 1);
   const result = await call("cad_apply_panel", change);
   assert.equal(result.head, 2);
+  assert.deepEqual(result.review, trial.review);
+  assert.equal(result.review.adjustments[0].label.zh, "板宽");
+  assert.equal(result.review.parameters[0].id, "width");
   assert.equal(result.parameterPanel.fields[0].value, 18);
   assert.ok(Math.abs(result.metrics.volume - 1440) < 1e-5);
   const saved = await call("cad_read_project", { modelFile: scope.modelFile });

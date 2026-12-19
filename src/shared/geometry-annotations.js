@@ -13,7 +13,7 @@ export function nextGeometryAnnotation(text, from = 0) {
     try {
       const data = JSON.parse(text.slice(start + open.length, end));
       if (
-        typeof data.reference === "string" &&
+        (data.kind === "object" ? typeof data.objectId === "string" : typeof data.reference === "string") &&
         typeof data.label === "string" &&
         typeof data.modelFile === "string" &&
         Number.isInteger(data.expectedRevision) &&

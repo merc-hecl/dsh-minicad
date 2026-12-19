@@ -31,6 +31,7 @@ const localMethods = new Set([
 ]);
 const retryableReads = new Set([
   "geometry_annotation",
+  "trace",
   "get",
   "preview_file",
   "health",

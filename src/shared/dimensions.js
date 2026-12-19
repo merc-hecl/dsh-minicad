@@ -55,6 +55,45 @@ export function dimensionFields(parameters, features) {
   return [...fields.values()];
 }
 
+const holeFields = {
+  radius: ["孔半径", "Hole radius", "孔径", "Hole diameter"],
+  depth: ["孔深", "Hole depth"], boreDepth: ["沉孔深度", "Counterbore depth"],
+  boreRadius: ["沉孔半径", "Counterbore radius", "沉孔直径", "Counterbore diameter"],
+  sinkRadius: ["锥口半径", "Countersink radius", "锥口直径", "Countersink diameter"],
+};
+const dimensions = {
+  "part.hole": holeFields, "part.counterbore": holeFields, "part.countersink": holeFields,
+  "part.polar": { radius: ["分布圆半径", "Pitch radius", "分布圆直径", "Pitch diameter"], count: ["阵列数量", "Instance count"] },
+  "part.fillet": { radius: ["圆角半径", "Fillet radius"] },
+  "part.chamfer": { distance: ["倒角距离", "Chamfer distance"] },
+  "part.box": { length: ["长度", "Length"], width: ["宽度", "Width"], height: ["高度", "Height"] },
+  "part.cylinder": { radius: ["圆柱半径", "Cylinder radius", "圆柱直径", "Cylinder diameter"], height: ["圆柱高度", "Cylinder height"] },
+};
+
+export function dimensionNames(model, features) {
+  const parameters = new Map(model.parameters.map(p => [p.id, p]));
+  const names = new Map();
+  function assign(id, zh, en, unit) {
+    if (names.has(id) && names.get(id)?.label.zh !== zh) names.set(id, null);
+    else names.set(id, { label: { zh, en }, unit });
+  }
+  for (const feature of features) {
+    if (feature.suppressed || feature.deferred || feature.blockedBy?.length) continue;
+    for (const [key, labels] of Object.entries(dimensions[feature.command] ?? {})) {
+      const p = parameters.get(feature.inputs[key]?.parameter);
+      if (!p) continue;
+      if (Number.isFinite(p.definition)) assign(p.id, labels[0], labels[1], key === "count" ? undefined : "mm");
+      else if (labels[2] && p.dependencies.length === 1 &&
+        p.definition.expression.replaceAll(/\s/g, "") === p.dependencies[0] + "/2")
+        assign(p.dependencies[0], labels[2], labels[3], "mm");
+    }
+  }
+  const counts = new Map();
+  for (const item of names.values()) if (item) counts.set(item.label.zh, (counts.get(item.label.zh) ?? 0) + 1);
+  for (const [id, item] of names) if (!item || counts.get(item.label.zh) > 1) names.delete(id);
+  return names;
+}
+
 export function requireDimensions(fields, values) {
   for (const field of fields) {
     const { id, label, integer, nonzero, min, max, exclusiveMin, exclusiveMax } = field;

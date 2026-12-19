@@ -7,6 +7,7 @@ import * as cad from "@classcad/smlibwasm";
 import { Store } from "../src/kernel/store.js";
 import { createWorker } from "../src/host/worker.js";
 import { createWorkspace } from "dsh-minicad/workspace";
+import { nextGeometryAnnotation, serializeGeometryAnnotation } from "../src/shared/geometry-annotations.js";
 
 const set = (id, value) => ({ op: "set_parameter", id, value });
 const feature = (id, command, inputs) => ({ op: "upsert", id, name: id, command, inputs });
@@ -25,6 +26,69 @@ async function fixture(t) {
   const base = createWorkspace(call, { modelFile: "model.smp", expectedRevision: 0 });
   return { call, base, dir, project };
 }
+
+test("geometry references, source features and measured changes stay scoped to the selected member and revision", async t => {
+  const { base, call } = await fixture(t);
+  const first = await base.edit([...initial, set("diameter", 4), set("radius", { expression: "diameter / 2" }),
+    feature("seed", "part.hole", { radius: { parameter: "radius" }, depth: 8 }),
+    feature("pattern", "part.polar", { body: "@seed", count: 4, radius: 5 }),
+    feature("cut", "part.cut", { body: "@block", tool: ["@pattern"] }),
+    feature("colored", "select.colored", { body: "@cut", faces: { ref: "cut", kind: "faces", selector: {} }, color: "red" }),
+    feature("pin", "part.cylinder", { radius: 2, height: 8 }),
+    feature("spare", "part.translate", { body: "@pin", by: [30, 0, 0] }),
+    feature("pair", "part.compound", { bodies: ["@colored", "@spare"] }),
+  ], "孔阵列");
+  const [plate] = (await first.geometry("parts")).items;
+  const face = (await first.geometry("faces")).items.find(item => item.part === plate.id && item.type === "cylinder");
+  const edge = (await first.geometry("edges")).items.find(item => item.part === plate.id && item.type === "circle");
+  const annotation = await call("geometry_annotation", { expectedRevision: 1, objectId: plate.objectId });
+  assert.equal(annotation.kind, "object");
+  assert.equal(annotation.partId, plate.id);
+  assert.deepEqual(nextGeometryAnnotation(serializeGeometryAnnotation(annotation)).data, annotation);
+  assert.equal((await call("geometry_annotation", { expectedRevision: 1, reference: face.id })).objectId, plate.objectId);
+  await assert.rejects(call("geometry_annotation", { expectedRevision: 1, objectId: "missing" }));
+  const trace = await first.trace(face.id);
+  assert.equal(trace.status, "resolved");
+  assert.equal(trace.partId, plate.id);
+  assert.deepEqual(trace.independent, ["diameter"]);
+  assert.ok(trace.features.some(f => f.id === "seed"));
+  assert.ok(!trace.features.some(f => f.id === "colored"));
+  assert.equal((await first.trace(edge.id)).objectId, plate.objectId);
+  assert.deepEqual((await first.graph("parameter:diameter")).dependentParts, [plate.id]);
+  await assert.rejects(first.trial([set("diameter", 5)]), e => e.details?.featureId === "cut");
+  const operations = [set("diameter", 4.5)];
+  const preview = await call("execute", { expectedRevision: 1, operations, commit: false, fromWorkbench: true, scene: true });
+  const trial = await first.trial(operations);
+  assert.deepEqual(preview.review, trial.review);
+  assert.equal(trial.review.baseRevision, 1);
+  assert.equal(trial.review.parameters[0].to, 4.5);
+  assert.equal(trial.review.measurements[0].value, 20);
+  assert.ok(Math.abs(trial.review.patterns[0].clearance - (Math.sqrt(50) - 4.5)) < 1e-6);
+  assert.deepEqual(trial.review.parts.map(p => p.id), [plate.id]);
+  const candidate = (await first.geometry("faces", {}, trial.runId)).items.find(item => item.part === plate.id && item.type === "cylinder");
+  assert.deepEqual((await first.trace(candidate.id, trial.runId)).independent, ["diameter"]);
+  await assert.rejects(first.trace(candidate.id));
+  const comparison = await first.compareTrial(trial.runId);
+  assert.deepEqual(comparison.changedParts.map(p => p.id), [plate.id]);
+  assert.equal((await call("get")).head, 1);
+  const saved = await first.commit(trial.runId, "扩孔");
+  assert.deepEqual((await call("get")).design.review, trial.review);
+  await assert.rejects(first.trace(face.id));
+  await assert.rejects(saved.trace(face.id));
+  await assert.rejects(call("geometry_annotation", { expectedRevision: 1, objectId: plate.objectId }));
+});
+
+test("direct solids support object references without attributing features", async t => {
+  const { base, call } = await fixture(t);
+  const plate = await base.editDirect([{ op: "box", name: "底板", size: [60, 40, 6] }], "底板");
+  const { ranges } = await call("scene", { expectedRevision: 1 });
+  const [face] = (await plate.geometry("faces")).items;
+  const trace = await plate.trace(face.id);
+  assert.equal(trace.status, "untracked");
+  assert.equal(trace.objectId, ranges[0].id);
+  const ref = await call("geometry_annotation", { expectedRevision: 1, objectId: trace.objectId });
+  assert.equal(ref.label, "底板");
+});
 
 test("engineering graph and requirements retain identity, values and failures through rebuilds", async t => {
   const { base, call } = await fixture(t);
