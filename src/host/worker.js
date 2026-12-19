@@ -44,6 +44,30 @@ const allocationFailure =
   /VirtualAlloc failed|low_level_alloc|out of memory|cannot allocate memory|could not allocate memory|not enough memory/i;
 const previewIdleTime = 8000, previewMemoryGrowthLimit = 128 * 1024 ** 2;
 
+function scheduler(limit) {
+  let running = 0;
+  const waiting = new Set();
+  function drain() {
+    for (const job of waiting) {
+      if (running >= limit) break;
+      waiting.delete(job);
+      job.signal?.removeEventListener("abort", job.cancel);
+      running++;
+      job.start().then(job.resolve, job.reject).finally(() => { running--; drain(); });
+    }
+  }
+  return (start, signal) => new Promise((resolve, reject) => {
+    const job = { start, signal, resolve, reject, cancel() {
+      waiting.delete(job);
+      reject(localizedError("操作已取消", "Operation cancelled"));
+    } };
+    if (signal?.aborted) return job.cancel();
+    waiting.add(job);
+    signal?.addEventListener("abort", job.cancel, { once: true });
+    drain();
+  });
+}
+
 export function createWorker({
   dataDir = join(
     process.env.DSH_HOME?.trim() || join(homedir(), ".dsh"),
@@ -52,16 +76,15 @@ export function createWorker({
   ),
   timeout = 120000,
   spawnProcess = spawn,
+  concurrency = 2,
 } = {}) {
   dataDir = resolve(dataDir);
-  let queue = Promise.resolve(),
-    stopped = false,
-    current,
-    previewProcess,
-    modeling,
-    sequence = 0;
-  const activeJournal = (params) => modeling && modeling.projectId === params.projectId
-    && (!params.modelFile || params.modelFile === modeling.modelFile) ? modeling.journal : null;
+  if (!Number.isInteger(concurrency) || concurrency < 1) throw new RangeError("Invalid modeling concurrency");
+  const background = scheduler(concurrency), interactive = scheduler(1), previews = scheduler(1);
+  const children = new Set(), jobs = new Set(), lifetime = new AbortController();
+  let stopped = false, previewProcess, sequence = 0;
+  const activeRun = params => [...jobs].reverse().find(job => job.projectId === params.projectId && job.progress &&
+    (!params.modelFile || job.progress.modelFile === params.modelFile) && (!params.runId || job.progress.runId === params.runId));
   const script = fileURLToPath(
     new URL("../kernel/service.js", import.meta.url),
   );
@@ -101,11 +124,9 @@ export function createWorker({
     clearTimeout(previewProcess.timer);
     return previewProcess.closing ??= stop(previewProcess.child);
   }
-  async function launch(method, params, signal, directory) {
-    const preview = ["preview_panel", "scene", "validate_commands"].includes(method) ||
-      method === "execute" && params.fromWorkbench && params.commit === false;
-    if (previewProcess && (!preview || previewProcess.directory !== directory || previewProcess.closing))
-      await closePreview();
+  async function launch(method, params, signal, job, preview) {
+    const { directory } = job;
+    if (preview && previewProcess && (previewProcess.directory !== directory || previewProcess.closing)) await closePreview();
     return new Promise((resolve, reject) => {
       if (stopped) return reject(localizedError("MiniCAD 已关闭", "MiniCAD is closed"));
       if (signal?.aborted) return reject(localizedError("操作已取消", "Operation cancelled"));
@@ -130,7 +151,7 @@ export function createWorker({
         });
       }
       clearTimeout(session?.timer);
-      current = child;
+      children.add(child);
       let stderr = "",
         response,
         aborted = false,
@@ -156,12 +177,18 @@ export function createWorker({
         child.off("close", finish);
         child.off("error", fail);
         lines.close();
-        if (current === child) current = undefined;
+        children.delete(child);
       };
       lines.on("line", (line) => {
         try {
           const parsed = JSON.parse(line);
-          if (parsed.id === id) response = parsed;
+          if (parsed.id !== id) return;
+          if (parsed.progress) {
+            job.progress = parsed.progress;
+            job.journal = new ProcessJournal(directory, parsed.progress.modelFile);
+            return;
+          }
+          response = parsed;
         } catch {
         }
         if (session && response && !aborted && !timedOut) {
@@ -223,34 +250,26 @@ export function createWorker({
       else child.stdin.end(request);
     });
   }
-  function call(method, params = {}, signal) {
-    const journal = activeJournal(params);
-    if (journal && method === "process_state") return Promise.resolve(journal.describe(journal.latest()));
-    if (journal && method === "process_history") return Promise.resolve(journal.history(params.revision));
-    if (journal && method === "checkpoint_file") return Promise.resolve(journal.preview(params.runId, params.sequence));
-    const run = async () => {
-      if (stopped) throw localizedError("MiniCAD 已关闭", "MiniCAD is closed");
-      if (signal?.aborted) throw localizedError("操作已取消", "Operation cancelled");
-      if (localMethods.has(method)) {
-        try {
-          return await new Store(dataDir, { allowKernel: false }).dispatch(
-            method,
-            params,
-          );
-        } catch (error) {
-          if (!(error instanceof KernelRequired)) throw error;
-        }
-      }
-      const constructs = ["build", "import", "edit", "edit_relationships", "edit_building", "execute", "commit", "publish_panel", "apply_panel", "trial_panel"].includes(method);
-      const location = params.projectId ? await new Store(dataDir, { allowKernel: false }).dispatch("process_location", params) : null;
-      if (constructs) {
-        modeling = { projectId: params.projectId, modelFile: location.modelFile,
-          journal: new ProcessJournal(location.directory, location.modelFile) };
-      }
+  async function call(method, params = {}, callerSignal) {
+    if (stopped) throw localizedError("MiniCAD 已关闭", "MiniCAD is closed");
+    const signal = callerSignal ? AbortSignal.any([callerSignal, lifetime.signal]) : lifetime.signal;
+    if (signal.aborted) throw localizedError("操作已取消", "Operation cancelled");
+    const store = new Store(dataDir, { allowKernel: false });
+    if (localMethods.has(method)) {
+      try { return await store.dispatch(method, params); }
+      catch (error) { if (!(error instanceof KernelRequired)) throw error; }
+    }
+    const preview = ["preview_panel", "scene"].includes(method) ||
+      method === "execute" && params.fromWorkbench && params.commit === false;
+    const schedule = preview ? previews : params.fromWorkbench ? interactive : background;
+    return schedule(async () => {
+      const location = params.projectId ? await store.dispatch("process_location", params) : null;
+      const job = { projectId: params.projectId, directory: location?.directory };
+      jobs.add(job);
       try {
         for (let attempt = 0; ; attempt++) {
           try {
-            return await launch(method, params, signal, location?.directory);
+            return await launch(method, params, signal, job, preview);
           } catch (error) {
             if (
               attempt ||
@@ -268,27 +287,32 @@ export function createWorker({
           }
         }
       } catch (error) {
-        const run = modeling?.journal.latest();
-        if (constructs && run && ["working", "validating"].includes(run.phase)) {
+        if (job.progress) store.exclusive(() => {
+          const { journal, progress } = job;
+          const run = journal.run(progress.runId);
+          if (!["working", "validating"].includes(run.phase)) return;
           const detail = error.localized || error.message;
-          if (method === "commit") modeling.journal.finish(run, "preview", { publicationError: detail });
-          else modeling.journal.finish(run, signal?.aborted ? "stopped" : "error", { error: detail });
-        }
+          if (progress.publishing) journal.finish(run, "preview", { publicationError: detail });
+          else journal.finish(run, signal.aborted ? "stopped" : "error", { error: detail });
+        });
         throw error;
       } finally {
-        if (constructs) modeling = undefined;
+        jobs.delete(job);
       }
-    };
-    const result = queue.then(run);
-    queue = result.catch(() => {});
-    return result;
+    }, signal);
   }
   return {
     call,
-    processState: (params) => { const journal = activeJournal(params); return journal ? journal.describe(journal.latest()) : null; },
-    dispose: () => {
+    processState: params => {
+      const job = activeRun(params);
+      return job ? job.journal.describe(job.journal.run(job.progress.runId)) : null;
+    },
+    dispose: async () => {
       stopped = true;
-      return closePreview() ?? stop(current);
+      const pending = [...children].map(child => new Promise(resolve => child.once("close", resolve)));
+      lifetime.abort();
+      if (previewProcess && !children.has(previewProcess.child)) await closePreview();
+      await Promise.all(pending);
     },
   };
 }

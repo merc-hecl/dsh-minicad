@@ -8,7 +8,9 @@ for await (const line of createInterface({ input: process.stdin })) {
   let request = {}, reply;
   try {
     request = JSON.parse(line);
-    const result = await new Store(root).dispatch(request.method, request.params || {});
+    const onRun = (run, publishing) => process.stdout.write(JSON.stringify({ id: request.id,
+      progress: { runId: run.id, modelFile: run.modelFile, publishing: !!publishing } }) + "\n");
+    const result = await new Store(root, { onRun }).dispatch(request.method, request.params || {});
     reply = { id: request.id, result };
   } catch (error) {
     const english = error?.localized?.en;

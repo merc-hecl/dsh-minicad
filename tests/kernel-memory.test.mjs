@@ -34,7 +34,7 @@ async function setup(fn, options = {}) {
 }
 
 test(
-  "idle reads start no processes and retain isolated serialized builds",
+  "idle reads start no processes and see the saved revision during an isolated build",
   { timeout: 60000 },
   async () => {
     let starts = 0,
@@ -97,10 +97,11 @@ test(
         assert.equal(updated.head, 2);
         assert.equal(
           queued.head,
-          2,
-          "local reads must wait for the same transaction queue",
+          1,
+          "a read during a build returns the last committed revision",
         );
-        near(queued.design.metrics.volume, 7200);
+        near(queued.design.metrics.volume, 6000);
+        near(updated.design.metrics.volume, 7200);
         assert.equal(peak, 1);
         assert.equal(starts, 2);
       },

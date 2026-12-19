@@ -1,4 +1,5 @@
-import { changeWorkspace } from "./workspaces.js";
+import { DatabaseSync } from "node:sqlite";
+import { archiveWorkspace, changeWorkspace } from "./workspaces.js";
 import { dimensionFields, requireDimensions } from "../shared/dimensions.js";
 import { designContext, updateView, rebuiltView } from "../shared/design.js";
 import { appendErrorDetail, localizedError } from "../shared/errors.js";
@@ -168,8 +169,21 @@ function entries(root) {
       return { path, directory: entry.isDirectory() };
     });
 }
+const viewState = (model, contextId) => contextId ? model?.views?.[contextId] : model;
+
+function rebuildViews(model, previous, next) {
+  for (const context of [model, ...Object.values(model.views ?? {})]) {
+    context.view = next ? rebuiltView(previous, next, context.view) : undefined;
+    context.viewVersion = id();
+  }
+}
+
+const metadataWrites = new Set(["create", "open_design", "close_design", "select_model", "set_context", "bind", "select_session",
+  "message", "attach", "rename", "fork_project", "undo", "redo", "restore"]);
+
 export class Store {
-  constructor(root, { write = atomicWrite, allowKernel = true } = {}) {
+  constructor(root, { write = atomicWrite, allowKernel = true, onRun } = {}) {
+    this.onRun = onRun;
     this.root = resolve(root);
     this.write = write;
     this.kernel = () => {
@@ -179,8 +193,22 @@ export class Store {
     fs.mkdirSync(this.root, { recursive: true });
     this.registry = join(this.root, "designs.json");
     this.journal = join(this.root, "pending-files.json");
-    this.recover();
-    if (!fs.existsSync(this.registry)) this.write(this.registry, jsonBytes({ version: 1, paths: [] }));
+    if (fs.existsSync(this.journal) || !fs.existsSync(this.registry)) this.exclusive(() => {
+      if (!fs.existsSync(this.registry)) this.write(this.registry, jsonBytes({ version: 1, paths: [] }));
+    });
+  }
+  exclusive(action) {
+    if (this.locked) return action();
+    const lock = new DatabaseSync(join(this.root, "storage.sqlite"), { timeout: 15000 });
+    try {
+      lock.exec("BEGIN IMMEDIATE");
+      this.locked = true;
+      this.recover();
+      return action();
+    } finally {
+      this.locked = false;
+      lock.close();
+    }
   }
   designFile(root) { return join(root, ".cad-design.json"); }
   workspaceBytes(data) { return jsonBytes(Object.values(data.projects)[0]); }
@@ -201,7 +229,7 @@ export class Store {
     fs.unlinkSync(this.journal);
   }
   commit(changes, moves = []) {
-    this.recover();
+    if (!this.locked) return this.exclusive(() => this.commit(changes, moves));
     const pending = {
       phase: "prepared",
       moves,
@@ -224,7 +252,7 @@ export class Store {
     fs.unlinkSync(this.journal);
   }
   registered() {
-    this.recover();
+    if (!this.locked && fs.existsSync(this.journal)) return this.exclusive(() => this.registered());
     return readJson(this.registry).paths.map((p) => resolve(p));
   }
   readWorkspace(root) {
@@ -271,6 +299,8 @@ export class Store {
     };
     if (this.workspaces().some(([, other]) => other.id === task.id)) {
       task.id = id(); task.sessions = []; task.activeSessionId = null;
+      delete task.agentModels;
+      for (const model of Object.values(task.models)) delete model.views;
     }
     this.commit(new Map([[file, jsonBytes(task)],
       [this.registry, jsonBytes({ version: 1, paths: [root, ...known.filter(path => path !== root)] })]]));
@@ -288,7 +318,8 @@ export class Store {
     const folder = inside(root, entry.folder);
     return { folder, state: readJson(join(folder, "state.json")) };
   }
-  project(key, modelFile) {
+  project(key, modelFile, contextId) {
+    if (!this.locked) return this.exclusive(() => this.project(key, modelFile, contextId));
     const [root, , storedTask] = this.locate(key),
       task =
         modelFile === undefined
@@ -318,8 +349,9 @@ export class Store {
       state.geometryScope = createHash("sha256").update(`${key}\0${task.modelFile}`).digest("hex").slice(0, 24);
     }
     const model = task.models[task.modelFile];
-    result.context = designContext(state, model?.view);
-    result.viewVersion = model?.viewVersion ?? null;
+    const view = viewState(model, contextId);
+    result.context = designContext(state, view?.view);
+    result.viewVersion = view?.viewVersion ?? null;
     result.canUndo = !!result.head;
     result.canRedo = !!model?.redo?.length;
     result.design = state;
@@ -361,6 +393,13 @@ export class Store {
       paths(directory, modelFile, state).map((path) => [path, fileBytes(path)]),
     );
   }
+  publish(key, modelFile, state, binary, summary, expected, inputs, materials, options) {
+    const previewBytes = options.previewBytes ?? encodePreview(state.preview);
+    return this.exclusive(() => {
+      this.record(key, modelFile, state, binary, summary, expected, inputs, materials, { ...options, previewBytes });
+      return this.project(key, modelFile, options.contextId);
+    });
+  }
   record(
     key,
     modelFile,
@@ -386,6 +425,11 @@ export class Store {
     if (inputs)
       for (const [path, bytes] of inputs)
         if (!equalBytes(fileBytes(path), bytes)) throw new Conflict();
+    if (materials.has("panel.json") && !source && processRunId) {
+      const current = this.snapshot(key, expected, modelFile);
+      const panelFile = current && join(current.folder, "panel.json");
+      this.expectPanel(panelFile && fs.existsSync(panelFile) ? readJson(panelFile) : null, JSON.parse(materials.get("panel.json")).id);
+    }
     const revision = nextRevision(model),
       time = now(),
       history = inside(directory, `.cad-history/${portable(stem(modelFile))}`);
@@ -397,7 +441,8 @@ export class Store {
         `v${String(revision).padStart(4, "0")}-${suffix++}`,
       );
     if (state.featureModel) requireDimensions(dimensionFields(state.featureModel.parameters, state.featureModel.features), state.featureModel.values);
-    model.view = rebuiltView(model.view && expected ? this.snapshot(key, expected, modelFile)?.state : null, state, model.view);
+    const previous = expected ? this.snapshot(key, expected, modelFile).state : null;
+    rebuildViews(model, previous, state);
     if (source && materials.has("panel.json")) {
       const panel = JSON.parse(materials.get("panel.json"));
       if (panel.featureOperations) materials.set("panel.json", jsonBytes({ ...panel, baseRevision: revision }));
@@ -405,7 +450,6 @@ export class Store {
     if (workspace) model.workspace = workspace;
     model.head = revision;
     model.redo = [];
-    model.viewVersion = id();
     model.updated = time;
     model.revisions.push({
       revision,
@@ -423,7 +467,7 @@ export class Store {
     state.revision = revision;
     state.parent = expected || null;
     state.modelFile = modelFile;
-    const preview = previewBytes ?? encodePreview(state.preview);
+    const preview = previewBytes;
     state.preview = {
       ...previewInfo(preview),
       digest: createHash("sha256").update(preview).digest("hex"),
@@ -448,15 +492,22 @@ export class Store {
     return revision;
   }
   async publishPanel(key, args) {
-    const project = this.project(key, args.modelFile);
+    const project = this.project(key, args.modelFile, args.contextId);
     this.expect(project.head, args);
     if (project.workingTreeChanged) throw new Conflict();
     const saved = this.snapshot(key, project.head, project.modelFile);
     if (!saved) throw localizedError("请先完成建模", "Build a model first");
     const definition = definePanel(args.panel);
     const names = ["panel.json", "panel/" + geometryFile(saved.state), "panel/state.json"];
+    const publish = changes => this.exclusive(() => {
+      const current = this.project(key, project.modelFile);
+      this.expect(current.head, args);
+      if (current.workingTreeChanged) throw new Conflict();
+      if (current.parameterPanel || project.parameterPanel) this.expectPanel(current.parameterPanel, project.parameterPanel?.id ?? null);
+      this.commit(changes);
+    });
     if (!definition) {
-      this.commit(new Map(names.map(name => [join(saved.folder, name), null])));
+      publish(new Map(names.map(name => [join(saved.folder, name), null])));
       return { modelFile: project.modelFile, head: project.head, parameterPanel: null };
     }
     const recipeKind = panelRecipeKind(definition);
@@ -498,10 +549,7 @@ export class Store {
             [difference.added, difference.removed].some(region => region && region.metrics.volume > tolerance))
           throw Object.assign(localizedError("面板初始值未保持当前模型或尺寸检查失败", "Panel defaults must preserve the current geometry and model parameters and pass dimensional checks"), { validation: trial.validation });
       } finally { for (const item of [original, result].flat()) item.dispose(); }
-      const current = this.project(key, project.modelFile);
-      this.expect(current.head, args);
-      if (current.workingTreeChanged) throw new Conflict();
-      this.commit(new Map([...materials].map(([name, bytes]) => [join(saved.folder, name), bytes]).concat([
+      publish(new Map([...materials].map(([name, bytes]) => [join(saved.folder, name), bytes]).concat([
         [journal.manifest(candidate.run.id), jsonBytes({ ...candidate.run, phase: "done", updated: now() })],
       ])));
       return { modelFile: project.modelFile, head: project.head, parameterPanel: panelView(panel, project.head, project.dimensionFields) };
@@ -516,7 +564,8 @@ export class Store {
       featureOperations: panel.featureOperations, source: panel.source, part: panel.part, checks: panel.checks };
   }
   readPanel(key, args) {
-    const project = this.project(key, args.modelFile);
+    if (!this.locked) return this.exclusive(() => this.readPanel(key, args));
+    const project = this.project(key, args.modelFile, args.contextId);
     this.expect(project.head, args);
     const saved = this.snapshot(key, project.head, project.modelFile);
     const panelFile = saved && join(saved.folder, "panel.json");
@@ -562,7 +611,7 @@ export class Store {
     const language = args.language === "en" ? "en" : "zh";
     const changes = panelChanges(panel, panel.values, values);
     return this.build(key, { modelFile: project.modelFile, expectedRevision: project.head,
-      ...recipe, summary: args.summary || panelChangeSummary(changes, language) || panel.title[language],
+      ...recipe, contextId: args.contextId, summary: args.summary || panelChangeSummary(changes, language) || panel.title[language],
       preserveSelection: true, fromWorkbench: args.fromWorkbench, commit: method === "apply_panel" },
       edit, { base, scope: panel.baseScope, materials, panelId: panel.id, changes });
   }
@@ -577,6 +626,7 @@ export class Store {
     const run = journal.begin(modelFile, head, nextRevision(task.models[modelFile]), args.summary, saved ? saved.state.geometryIds : defaultIdFormats,
       { actor: args.fromWorkbench ? "user" : "agent", purpose: panelExecution?.panelId ? "panel_apply" : panelExecution ? "panel_validation" : "modeling",
         inputRevision: panelExecution?.base?.state.revision ?? args.baseRevision ?? head, changes: panelExecution?.changes });
+    this.onRun?.(run);
     try {
       const result = await this.executeBuild(key, args, edit, journal, run, saved, panelExecution);
       return result;
@@ -597,7 +647,7 @@ export class Store {
     const modelFile = portable(relative(directory, modelPath(directory, args.modelFile || task.modelFile)));
     const head = task.models[modelFile]?.head || 0;
     this.expect(head, args);
-    if (saved && !args.file && this.project(key, modelFile).workingTreeChanged)
+    if (saved && !args.file && this.project(key, modelFile, args.contextId).workingTreeChanged)
       throw new Conflict("模型工作文件已修改，请先导入或保存修改", "Import or save the modified model working files first.");
     const api = await this.kernel(), inputs = this.prepareInputs(directory, modelFile, saved?.state);
     const parameters = args.parameters ?? {};
@@ -706,20 +756,25 @@ export class Store {
     }
     requirePassedChecks(state.validation);
     const finishedRun = { ...run, phase: "done", committedRevision: run.candidateRevision, updated: now() };
-    this.record(key, modelFile, state, api.saveShape(shape), args.summary, head, inputs, new Map([...materials, ...journal.archive(finishedRun)]), {
-      actor: run.actor, processRunId: run.id, selectModel: !args.preserveSelection, extraFiles: new Map([[journal.manifest(run.id), jsonBytes(finishedRun)]]),
+    const project = this.publish(key, modelFile, state, api.saveShape(shape), args.summary, head, inputs, new Map([...materials, ...journal.archive(finishedRun)]), {
+      contextId: args.contextId, actor: run.actor, processRunId: run.id, selectModel: !args.preserveSelection, extraFiles: new Map([[journal.manifest(run.id), jsonBytes(finishedRun)]]),
     });
-    return { ...this.project(key, modelFile), committed: true, diagnostics };
+    return { ...project, committed: true, diagnostics };
   }
   async commitCandidate(key, args) {
     const [root, , task] = this.locate(key), directory = root;
     const journal = new ProcessJournal(directory, args.modelFile);
-    const candidate = journal.candidate(args.runId), { run, state, folder, inputs, materials } = candidate;
+    const candidate = this.exclusive(() => {
+      const snapshot = journal.candidate(args.runId);
+      this.onRun?.(snapshot.run, true);
+      atomicWrite(journal.index, jsonBytes({ id: snapshot.run.id }));
+      journal.finish(snapshot.run, "validating");
+      return snapshot;
+    });
+    const { run, state, folder, inputs, materials } = candidate;
     const model = task.models[args.modelFile];
     let published = false;
     try {
-      journal.finish(run, "validating");
-      atomicWrite(journal.index, jsonBytes({ id: run.id }));
       this.expect(model?.head || 0, args);
       this.expect(run.baseRevision, args);
       this.expectCandidatePanel(key, args, run, materials);
@@ -736,13 +791,13 @@ export class Store {
       state.preview = api.previewShape(shape);
       const finished = { ...run, phase: "done", summary: args.summary || run.summary, validation: state.validation,
         publicationError: undefined, publicationValidation: undefined, committedRevision: nextRevision(model), updated: now() };
-      this.record(key, args.modelFile, state, fs.readFileSync(join(folder, geometryFile(state))),
+      const project = this.publish(key, args.modelFile, state, fs.readFileSync(join(folder, geometryFile(state))),
         args.summary || run.summary, run.baseRevision, inputs, new Map([...materials, ...journal.archive(finished)]), {
-          actor: run.actor, processRunId: run.id, selectModel: !args.preserveSelection,
+          contextId: args.contextId, actor: run.actor, processRunId: run.id, selectModel: !args.preserveSelection,
           extraFiles: new Map([[journal.manifest(run.id), jsonBytes(finished)], [journal.index, jsonBytes({ id: run.id })]]),
         });
       published = true;
-      return { ...this.project(key, args.modelFile), committed: true,
+      return { ...project, committed: true,
         diagnostics: { logs: run.logs || [], checkpoints: run.steps.map(step => step.label).filter(Boolean) } };
     } catch (error) {
       if (!published) {
@@ -776,12 +831,13 @@ export class Store {
       if (feature.asset) materials.set(feature.asset, fs.readFileSync(inside(saved.folder, feature.asset)));
     }
     const run = journal.begin(modelFile, head, nextRevision(task.models[modelFile]), args.summary, geometryIds);
+    this.onRun?.(run);
     try {
       const previewBytes = fs.readFileSync(path);
       journal.saveMaterials(run, materials);
       journal.capture(run, { ...state, preview: decodePreview(previewBytes) }, "", "result");
       const finished = { ...run, phase: "done", committedRevision: run.candidateRevision, validation: state.validation, updated: now() };
-      const revision = this.record(key, modelFile, state, fs.readFileSync(join(saved.folder, geometryFile(saved.state))),
+      const { head: revision } = this.publish(key, modelFile, state, fs.readFileSync(join(saved.folder, geometryFile(saved.state))),
         args.summary, head, undefined, new Map([...materials, ...journal.archive(finished)]), {
           processRunId: run.id, selectModel: false, writeWorkingFiles: false, previewBytes,
           extraFiles: new Map([[journal.manifest(run.id), jsonBytes(finished)]]),
@@ -856,7 +912,7 @@ export class Store {
     const base = this.snapshot(key, undefined, args.modelFile);
     this.expect(base?.state.revision || 0, args);
     if (!base) throw localizedError("请先完成建模", "build a model first");
-    if (this.project(key, args.modelFile).workingTreeChanged)
+    if (this.project(key, args.modelFile, args.contextId).workingTreeChanged)
       throw new Conflict("模型工作文件已修改，请先保存或导入修改", "Save or import the modified model working files first.");
     if (!Array.isArray(args.variants) || !args.variants.length || args.variants.length > 20)
       throw localizedError("请提供 1 至 20 个规格", "provide 1–20 variants");
@@ -896,6 +952,8 @@ export class Store {
     return { modelFile: args.modelFile, revision: args.expectedRevision, items };
   }
   async dispatch(method, args = {}) {
+    if (metadataWrites.has(method) || (method === "workspace" && ["archive", "reopen"].includes(args.action)))
+      return this.exclusive(() => this.mutate(method, args));
     if (method === "commands" || method === "command_schema") {
       const { catalog } = await import("./commands.js");
       const commands = catalog(args);
@@ -917,30 +975,17 @@ export class Store {
             this.row(root, task),
           ),
         );
-    if (method === "open_design") return this.openDesign(args.path);
-    if (method === "create") return this.openDesign(args.path || this.managedDirectory(args.title), args.title);
-    if (method === "close_design") {
-      const [root] = this.locate(args.projectId);
-      this.commit(new Map([[this.registry, jsonBytes({ version: 1, paths: this.registered().filter(path => path !== root) })]]));
-      return { closed: true };
-    }
-    if (method === "by_session") {
+    if (method === "by_session") return this.exclusive(() => {
       for (const [, data] of this.workspaces())
         for (const task of Object.values(data.projects))
-          if (task.sessions.includes(args.sessionId))
-            return this.project(task.id);
+          if (task.sessions.includes(args.sessionId)) {
+            const contextId = "agent:" + args.sessionId;
+            return this.project(task.id, task.agentModels?.[contextId], contextId);
+          }
       throw localizedError("当前会话未绑定 MiniCAD 设计任务", "This session is not bound to a MiniCAD design");
-    }
-    const key = String(args.projectId),
-      [root, data, task] = this.locate(key),
-      directory = root,
-      modelFile =
-        args.modelFile === undefined
-          ? task.modelFile
-          : portable(
-              relative(directory, modelPath(directory, args.modelFile)),
-            ),
-      row = this.row(root, { ...task, modelFile });
+    });
+    if (method === "get") return this.project(String(args.projectId), args.modelFile, args.contextId);
+    const { key, task, directory, modelFile, row } = this.target(args);
     if (method === "workspace") return changeWorkspace(this, key, { ...args, modelFile });
     if (method === "evaluate" || method === "program") {
       this.expect(row.head, args);
@@ -957,26 +1002,18 @@ export class Store {
       if (method === "checkpoint_file") return journal.preview(args.runId, args.sequence);
     }
     if (method === "variants") return this.variants(key, { ...args, modelFile });
-    if (method === "get") return this.project(key, modelFile);
-    if (["scene", "context", "set_context"].includes(method)) {
+    if (["scene", "context"].includes(method)) {
       this.expect(row.head, args);
       const base = this.snapshot(key, row.head, modelFile);
       const model = task.models[modelFile];
       const state = base?.state;
-      if (method === "set_context") {
-        const view = updateView(state, model?.view, args.patch);
-        if (model) {
-          model.view = view;
-          model.viewVersion = id();
-          this.saveWorkspace(root, data);
-        }
-        return { ...designContext(state, view), viewVersion: model?.viewVersion ?? null };
-      }
+      const contextId = method === "context" && args.workbench ? undefined : args.contextId;
+      const current = viewState(model, contextId);
       if (method === "context") {
         const { inspectContext } = await import("./design-scene.js");
-        return { head: row.head, modelFile, ...inspectContext(state, model?.view, args) };
+        return { head: row.head, modelFile, ...inspectContext(state, current?.view, args) };
       }
-      const context = designContext(state, model?.view);
+      const context = designContext(state, current?.view);
       if (!base || !context.shown.length) return { context, ranges: [], preview: null };
       const { readScene } = await import("./features.js");
       return { context, ...readScene({ ...this.featureContext(key, modelFile, base), directory,
@@ -1094,9 +1131,11 @@ export class Store {
             [join(saved.folder, "state.json"), jsonBytes(state)],
           ]);
         const metadata = paths(directory, modelFile)[1];
-        if (saved.state.revision === row.head && equalBytes(fileBytes(metadata), jsonBytes(saved.state)))
-          changes.set(metadata, jsonBytes(state));
-        this.commit(changes);
+        this.exclusive(() => {
+          if (saved.state.revision === row.head && equalBytes(fileBytes(metadata), jsonBytes(saved.state)))
+            changes.set(metadata, jsonBytes(state));
+          this.commit(changes);
+        });
       }
       return {
         path,
@@ -1104,13 +1143,6 @@ export class Store {
         modelFile,
         revision,
       };
-    }
-    if (method === "select_model") {
-      task.modelFile = portable(
-        relative(directory, modelPath(directory, args.modelFile)),
-      );
-      this.saveWorkspace(root, data);
-      return this.project(key);
     }
     if (method === "edit_relationships")
       return this.build(key, { ...args, modelFile, relationshipOperations: args.operations });
@@ -1136,7 +1168,7 @@ export class Store {
         return { modelFile, head: row.head, results };
       }
       if (!operations || args.runId) throw localizedError("请提供建模操作", "Supply operations for the saved version");
-      const view = task.models[modelFile]?.view;
+      const view = viewState(task.models[modelFile], args.contextId)?.view;
       const component = view?.component;
       if (component && component !== "root" && Array.isArray(operations)) {
         const existing = new Set(this.snapshot(key, row.head, modelFile)?.state.featureModel?.features.map(f => f.id));
@@ -1157,7 +1189,7 @@ export class Store {
           ...(args.pairs ? { fit: api.inspectFit(shape, args.pairs) } : {}),
           preview: scene ? scene.preview : Buffer.from(encodePreview(preview)).toString("base64") };
       }
-      return this.build(key, { modelFile, expectedRevision, featureOperations: operations, checks, summary, commit, fromWorkbench, preserveSelection });
+      return this.build(key, { modelFile, expectedRevision, featureOperations: operations, checks, summary, commit, fromWorkbench, preserveSelection, contextId: args.contextId });
     }
     if (method === "build" || method === "edit" || method === "import")
       return this.build(key, args, method === "edit");
@@ -1235,6 +1267,66 @@ export class Store {
         ),
       };
     }
+    if (method === "export") return this.export(key, { ...args, modelFile });
+    if (method === "reference_file") {
+      const entry = task.attachments?.find(
+        (item) => item.id === args.attachmentId,
+      );
+      if (!entry) throw localizedError("参考文件不存在", "Reference file not found");
+      return {
+        name: entry.name,
+        mediaType: "application/pdf",
+        data: fs.readFileSync(inside(directory, entry.path)).toString("base64"),
+      };
+    }
+    throw localizedError("不支持的操作", "Unsupported operation");
+  }
+  target(args) {
+    const key = String(args.projectId),
+      [root, data, task] = this.locate(key),
+      directory = root,
+      modelFile =
+        args.modelFile === undefined
+          ? task.modelFile
+          : portable(
+              relative(directory, modelPath(directory, args.modelFile)),
+            ),
+      row = this.row(root, { ...task, modelFile });
+    return { key, root, data, task, directory, modelFile, row };
+  }
+  mutate(method, args) {
+    if (method === "open_design") return this.openDesign(args.path);
+    if (method === "create") return this.openDesign(args.path || this.managedDirectory(args.title), args.title);
+    if (method === "close_design") {
+      const [root] = this.locate(args.projectId);
+      this.commit(new Map([[this.registry, jsonBytes({ version: 1, paths: this.registered().filter(path => path !== root) })]]));
+      return { closed: true };
+    }
+    const { key, root, data, task, directory, modelFile, row } = this.target(args);
+    if (method === "workspace") return archiveWorkspace(this, key, { ...args, modelFile });
+    if (method === "set_context") {
+      this.expect(row.head, args);
+      const state = this.snapshot(key, row.head, modelFile)?.state;
+      const model = task.models[modelFile], contextId = args.contextId;
+      const current = viewState(model, contextId);
+      const view = updateView(state, current?.view, args.patch);
+      const version = model ? id() : null;
+      if (model) {
+        const target = contextId ? ((model.views ??= {})[contextId] ??= {}) : model;
+        target.view = view;
+        target.viewVersion = version;
+        this.saveWorkspace(root, data);
+      }
+      return { ...designContext(state, view), viewVersion: version };
+    }
+    if (method === "select_model") {
+      if (args.contextId) {
+        this.expect(task.models[modelFile]?.head ?? 0, args);
+        (task.agentModels ??= {})[args.contextId] = modelFile;
+      } else task.modelFile = modelFile;
+      this.saveWorkspace(root, data);
+      return this.project(key, modelFile, args.contextId);
+    }
     if (["restore", "undo", "redo"].includes(method)) {
       this.expect(row.head, args);
       const model = task.models[modelFile];
@@ -1246,26 +1338,24 @@ export class Store {
       if (revision !== row.head) {
         const saved = this.snapshot(key, revision, modelFile);
         const files = paths(directory, modelFile, saved?.state ?? current.state);
-        if (this.project(key, modelFile).workingTreeChanged || (!current && files.some(path => fs.existsSync(path))))
+        if (this.project(key, modelFile, args.contextId).workingTreeChanged || (!current && files.some(path => fs.existsSync(path))))
           throw new Conflict("模型工作文件已修改，请先保存或导入修改", "Save or import the modified model working files first.");
         const changes = new Map(files.map((file, index) => [
           file, saved ? fs.readFileSync(join(saved.folder, [geometryFile(saved.state), "state.json"][index])) : null,
         ]));
         if (saved) switchOutput(changes, directory, modelFile, current?.state, saved.state);
         model.redo = method === "undo" ? [...model.redo ?? [], row.head] : method === "redo" ? model.redo.slice(0, -1) : [];
-        delete model.view;
-        model.viewVersion = id();
+        rebuildViews(model, current?.state, saved?.state);
         model.head = revision;
         model.updated = task.updated = now();
         if (!args.preserveSelection) task.modelFile = modelFile;
         changes.set(this.designFile(root), this.workspaceBytes(data));
         this.commit(changes);
       }
-      return this.project(key, modelFile);
+      return this.project(key, modelFile, args.contextId);
     }
-    if (method === "export") return this.export(key, { ...args, modelFile });
     if (method === "fork_project") {
-      if (args.sessionId && (await this.dispatch("list")).some(project => project.sessions.includes(args.sessionId)))
+      if (args.sessionId && this.workspaces().flatMap(([, data]) => Object.values(data.projects)).some(project => project.sessions.includes(args.sessionId)))
         throw new Conflict("会话已绑定另一个设计", "This conversation is bound to another design.");
       const target = args.path ? fs.realpathSync(args.path) : this.managedDirectory(args.title || task.title);
       if (!fs.statSync(target).isDirectory() || fs.readdirSync(target).length)
@@ -1282,7 +1372,9 @@ export class Store {
       const branch = { ...structuredClone(task), id: id(), title: args.title || basename(target),
         sessions: args.sessionId ? [args.sessionId] : [], activeSessionId: args.sessionId || null,
         created: now(), updated: now() };
+      delete branch.agentModels;
       for (const [file, model] of Object.entries(branch.models)) {
+        delete model.views;
         const journal = new ProcessJournal(directory, file), runs = journal.runs();
         for (const entry of model.revisions) {
           const run = journal.committed(entry, runs);
@@ -1328,17 +1420,6 @@ export class Store {
       );
       return this.project(key);
     }
-    if (method === "reference_file") {
-      const entry = task.attachments?.find(
-        (item) => item.id === args.attachmentId,
-      );
-      if (!entry) throw localizedError("参考文件不存在", "Reference file not found");
-      return {
-        name: entry.name,
-        mediaType: "application/pdf",
-        data: fs.readFileSync(inside(directory, entry.path)).toString("base64"),
-      };
-    }
     if (method === "rename") {
       const title = String(args.title || "")
         .trim()
@@ -1357,7 +1438,7 @@ export class Store {
       return this.project(key);
     } else if (method === "bind") {
       if (
-        (await this.dispatch("list")).some(
+        this.workspaces().flatMap(([, data]) => Object.values(data.projects)).some(
           (p) => p.id !== key && p.sessions.includes(args.sessionId),
         )
       )
@@ -1367,8 +1448,11 @@ export class Store {
     } else if (method === "select_session") {
       if (!task.sessions.includes(args.sessionId)) throw localizedError("会话不属于当前设计", "session does not belong to this design");
       task.activeSessionId = args.sessionId;
-    } else if (method === "message") task.started ||= args.role === "user";
-    else throw localizedError("不支持的操作", "Unsupported operation");
+    } else if (method === "message") {
+      task.started ||= args.role === "user";
+      if (args.role === "user" && task.sessions.includes(args.sessionId))
+        (task.agentModels ??= {})["agent:" + args.sessionId] = task.modelFile;
+    } else throw localizedError("不支持的操作", "Unsupported operation");
     task.updated = now();
     this.saveWorkspace(root, data);
     return method === "message"
