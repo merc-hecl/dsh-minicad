@@ -37,18 +37,26 @@ html[data-input-modality="keyboard"] .mc-input-grip > span { transition: none; }
   box-shadow: var(--dsw-elevation-panel);
   transition: padding var(--mc-motion-fast) var(--mc-ease-out), border-radius var(--mc-motion-fast) var(--mc-ease-out);
 }
-.mc-bottom[data-compact]:not(:focus-within) [data-composer-card] {
-  min-height: 56px;
-  padding: 14px 18px 10px;
-  border-radius: 28px;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
+.mc-native-input:not(:focus-within, :has([data-composer-card] [aria-haspopup][aria-expanded="true"])) {
+  .mc-workbench[data-command-panel] &:not([data-waiting]) {
+    opacity: 0;
+    pointer-events: none;
+  }
+  &[data-compact] {
+    & [data-composer-card] {
+      min-height: 56px;
+      padding: 14px 18px 10px;
+      border-radius: 28px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+    }
+    & [data-input-scroll] { min-width: 0; margin: 0; }
+    & [data-composer-input] { min-height: 26px; line-height: 26px; }
+    & [data-composer-placeholder] { line-height: 26px; }
+    & [data-composer-card] > [class$="_row"] { display: none; }
+  }
 }
-.mc-bottom[data-compact]:not(:focus-within) [data-input-scroll] { min-width: 0; margin: 0; }
-.mc-bottom[data-compact]:not(:focus-within) [data-composer-input] { min-height: 26px; line-height: 26px; }
-.mc-bottom[data-compact]:not(:focus-within) [data-composer-placeholder] { line-height: 26px; }
-.mc-bottom[data-compact]:not(:focus-within) [data-composer-card] > [class$="_row"] { display: none; }
 @media (prefers-reduced-motion: reduce) {
   .mc-bottom [data-composer-card] { transition: none; }
 }

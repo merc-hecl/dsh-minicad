@@ -264,10 +264,6 @@ html[data-input-modality="keyboard"] :is(.mc-native-input, .mc-version-library, 
 .mc-workbench .mc-native-input {
   width: min(600px, calc(100% - var(--mc-edit-left) - var(--mc-edit-right)));
 }
-.mc-workbench[data-command-panel] .mc-native-input:not(:focus-within):not([data-waiting]) {
-  opacity: 0;
-  pointer-events: none;
-}
 .mc-canvas-bar {
   position: absolute;
   z-index: 1;
