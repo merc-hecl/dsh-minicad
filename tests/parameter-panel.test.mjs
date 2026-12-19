@@ -85,7 +85,7 @@ test("direct panel adjustments preview without saving, use a fixed baseline, ret
     assert.equal((await worker.call("process_state", target)).phase, "done");
     assert.equal((await worker.call("process_history", { ...target, revision: 1 })).length, 1);
     assert.equal(current.workingTreeChanged, false);
-    const applied = await worker.call("apply_panel", { ...target, expectedRevision: 1, panelId, values: { thickness: 8 } });
+    const applied = await worker.call("apply_panel", { ...target, fromWorkbench: true, expectedRevision: 1, panelId, values: { thickness: 8 } });
     assert.equal(applied.head, 2);
     assert.equal(applied.revisions[0].actor, "user");
     const recorded = JSON.parse(await readFile(join(project.directory, ".cad-design.json"), "utf8"));
@@ -94,7 +94,7 @@ test("direct panel adjustments preview without saving, use a fixed baseline, ret
     assert.equal(applied.design.validation.passed, true);
     await worker.dispose(); worker = createWorker({ dataDir });
     assert.equal((await worker.call("get", target)).revisions[0].actor, "user");
-    const second = await worker.call("apply_panel", { ...target, expectedRevision: 2, panelId, values: { thickness: 9 }, language: "en" });
+    const second = await worker.call("apply_panel", { ...target, fromWorkbench: true, expectedRevision: 2, panelId, values: { thickness: 9 }, language: "en" });
     assert.equal(second.head, 3);
     assert.equal((await worker.call("process_state", target)).actor, "user");
     near(second.design.metrics.volume, (40 * 30 - 2 * Math.PI * 2.5 ** 2) * 9);
@@ -140,7 +140,7 @@ test("direct panel adjustments preview without saving, use a fixed baseline, ret
     for (let i = 0; i < files.length; i++) assert.deepEqual(await readFile(join(project.directory, files[i])), before[i]);
     const restored = await worker.call("restore", { ...target, expectedRevision: 3, revision: 1 });
     assert.equal(restored.parameterPanel.fields[0].value, 6);
-    const branch = await worker.call("apply_panel", { ...target, expectedRevision: 1, panelId, values: { thickness: 7 } });
+    const branch = await worker.call("apply_panel", { ...target, fromWorkbench: true, expectedRevision: 1, panelId, values: { thickness: 7 } });
     assert.equal(branch.head, 4);
     assert.equal(branch.revisions[0].parent, 1);
     assert.equal(branch.revisions[0].actor, "user");
@@ -278,7 +278,7 @@ test("relationship controls preview and save absolute joint poses with the assem
     await assert.rejects(worker.call("publish_panel", { ...target, expectedRevision: 2, panel: fullTurn }), /初始值未保持/);
     assert.equal((await worker.call("get", target)).parameterPanel.id, parameterPanel.id);
     const adjust = (method, expectedRevision, shoulder, elbow) => worker.call(method, {
-      ...target, expectedRevision, panelId: parameterPanel.id, values: { shoulder, elbow },
+      ...target, fromWorkbench: true, expectedRevision, panelId: parameterPanel.id, values: { shoulder, elbow },
     });
     const pose = parts => parts.find(item => item.id === "tip").center;
     const checkTip = (parts, expected) => pose(parts).forEach((value, index) => near(value, expected[index]));

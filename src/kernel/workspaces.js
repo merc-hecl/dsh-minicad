@@ -59,6 +59,7 @@ export async function changeWorkspace(store, key, args) {
   if (state.featureModel?.baseRevision) state.featureModel.baseModelFile ??= modelFile;
   const source = { tool: "cad_workspace", action, inputModel: modelFile, inputRevision: base, runId };
   const materials = copyMaterials(snapshot, source);
+  if (runId) store.expectCandidatePanel(key, args, snapshot.run, materials);
   const bytes = fs.readFileSync(join(folder, geometryFile(state)));
   if (runId) {
     const api = await store.kernel();

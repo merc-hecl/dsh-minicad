@@ -19,7 +19,7 @@ import { jsonValue } from "../kernel/files.js";
 import { parameterPanelSchema } from "../shared/parameter-panel.js";
 import { relationshipKinds, relationshipOperationsSchema } from "../shared/relationships.js";
 import { buildingElementKinds, buildingOperationsSchema } from "../shared/building.js";
-import { batchSchema, featureOperationsSchema, requestsSchema } from "../shared/features.js";
+import { batchSchema, featureOperationsSchema, readFeatureOperations, requestsSchema } from "../shared/features.js";
 import { modelingPrompt } from "./prompts.js";
 export const inject = ["tools", "minicad", "systemPrompt"];
 const parameters = { type: "object", additionalProperties: true };
@@ -78,7 +78,7 @@ export function createCadTools(dispatch, projectForSession, ctx) {
   };
   register(
     "cad_read_project",
-    "Read the saved SMP model metadata, revisions and model list without changing selection. parameterPanelRecipes lists the supported cad_publish_panel recipe keys for this model. Use cad_query and cad_measure to inspect exact geometry.",
+    "Read the selected or specified model without changing selection. Use modelFile and head as the write target and expectedRevision. models includes workspaces and their origins. parameterPanel lists current fields and id for cad_read_panel, cad_preview_panel and cad_apply_panel. cad_document and cad_graph expose editable features, properties and dependencies.",
     schema({ modelFile }, []),
     async (project, args, signal) => {
       const selected =
@@ -105,9 +105,10 @@ export function createCadTools(dispatch, projectForSession, ctx) {
       },
       signal,
     );
-    const publishesModel = ["build", "import", "edit", "edit_relationships", "edit_building", "execute", "commit"].includes(method);
-    if (!publishesModel || !result.committed) return result;
-    return { modelFile: result.modelFile, head: result.head, committed: true, parameterPanelRecipes: result.parameterPanelRecipes,
+    const publishesModel = ["build", "import", "edit", "edit_relationships", "edit_building", "execute", "commit", "apply_panel"].includes(method);
+    if (!publishesModel || (!result.committed && method !== "apply_panel")) return result;
+    return { modelFile: result.modelFile, head: result.head, committed: result.committed,
+      parameterPanelRecipes: result.parameterPanelRecipes, parameterPanel: result.parameterPanel,
       metrics: result.design.metrics, validation: result.design.validation,
       ...(result.design.parts === undefined ? {} : { parts: result.design.parts }),
       ...(result.design.relationships !== undefined || method === "edit_relationships" ? { relationships: result.design.relationships ?? [] } : {}),
@@ -117,6 +118,17 @@ export function createCadTools(dispatch, projectForSession, ctx) {
       note: "Only the listed checks are verified; valid geometry does not establish full drawing compliance." };
   };
   const readRelationships = call("relationships");
+  const adjustment = schema({ ...target, panelId: string, values: parameters, summary,
+    language: { type: "string", enum: ["zh", "en"] } }, ["modelFile", "expectedRevision", "panelId", "values"]);
+  register("cad_read_panel",
+    "Read a saved parameter panel at the current head. parameterPanel is null or includes id, fields, values keyed by field key, recipe, bindings and checks. Use its id as panelId and supply the complete values object when adjusting.",
+    schema(target), call("read_panel"));
+  register("cad_preview_panel",
+    "Evaluate all saved panel fields with replacement values keyed by field key. Returns a candidate runId, metrics, checks and requirements without changing the model. The candidate supports measurement, comparison, fork and cad_commit.",
+    adjustment, call("trial_panel"));
+  register("cad_apply_panel",
+    "Apply the saved panel with a complete values object from cad_read_panel, including unchanged fields. Validates the panel ID, revision, ranges and checks. Returns the new head and parameterPanel, or committed:false if unchanged.",
+    adjustment, call("apply_panel"));
   register(
     "cad_publish_panel",
     "Publish a panel for modelFile at expectedRevision. Put title, fields, checks and exactly one recipe inside panel. Use a key listed in cad_read_project.parameterPanelRecipes. An empty fields array clears or omits the panel. Give each field a unique key, type, label and saved initial value. Use zh/en titles and labels, including groups and options, and preserve user-provided names. Field types are number, integer, choice (with options) and toggle. Supply defensible min/max for a slider with the same bounds as numeric entry. Integer sliders use whole numbers and need two valid values. The optional step sets the numeric input increment. Bind supported structured values with {parameter:'key'}. For buildingOperations, query cad_read_building and copy the current level or element, replacing adjustable numbers with parameter bindings, for example {op:'set_level',level:{elevation:0,height:{parameter:'wallHeight'}}} for a level at zero. An inherited wall height is adjusted through the level. For relationshipOperations, use an update with the saved relationship ID and limits from cad_relationships. Joint angles are absolute degrees. For source, define build(parameters,cad); part scopes to one member and cad.current is the pinned baseline. Defaults must preserve current geometry and model parameters. Include checks that apply across the adjustment range.",
@@ -189,6 +201,11 @@ export function createCadTools(dispatch, projectForSession, ctx) {
     call("edit_relationships"),
   );
   register(
+    "cad_feature_operations",
+    "List persistent cad_execute operation names or get the exact input schema for op. Includes set_parameter, properties (name, material and custom keys on a graph UID), upsert and requirement. Use cad_command_schema for command-specific upsert inputs.",
+    schema({ op: string }, []), (_project, args) => readFeatureOperations(args.op),
+  );
+  register(
     "cad_commands",
     "Search the shared CAD command catalog by group or substring. Mode feature creates a persistent object. Query and export use requests.",
     schema({ group: string, search: string }, []), async (...args) => ({ commands: await call("commands")(...args) }),
@@ -214,7 +231,7 @@ export function createCadTools(dispatch, projectForSession, ctx) {
     "Read-only batch of independent solid experiments based on the same revision. Each case supplies parameters (id to number) and/or operations. Optional shared command queries, measurements and checks. Returns per-case metrics, requirement evidence, rebuild impact and errors.",
     schema({ ...target, ...batchSchema.properties }, ["modelFile", "expectedRevision", "cases"]), call("evaluate"));
   register("cad_program",
-    "Run trusted JavaScript in the modeling worker with the same local privileges as cad_build. Source is an async function body with workspace and parameters. Each edit is durable and returns a new workspace handle. Return JSON. cad_api topic workspace lists signatures.",
+    "Run trusted JavaScript in the modeling worker with the same local privileges as cad_build. Supply an async function body without imports or exports. The provided workspace supports model queries, edits, saved panels and branches. Use parameters for input. Each saved edit returns a new workspace handle. Return JSON. cad_api topic workspace lists signatures.",
     schema({ ...target, source: string, parameters }, ["modelFile", "expectedRevision", "source"]), call("program"));
   register("cad_context",
     "Read the shared scene, active object, component, selections, editing feature, rollback position and suggested commands. Supply featureId for upstream and downstream impact, command or group for applicable inputs and unmet prerequisites.",
@@ -325,7 +342,7 @@ export function createCadTools(dispatch, projectForSession, ctx) {
   );
   register(
     "cad_api",
-    "Read installed SMLib JavaScript API declarations. Use topic:minicad for MiniCAD's build context and helpers: assembly, Assembly.part, current, edit, checkpoint, readModel and log. These helpers are not SMLib parts/operations exports.",
+    "Read installed JavaScript API declarations. Use topic:workspace for cad_program methods such as Workspace.readPanel and Workspace.edit, topic:minicad for the cad_build context including assembly, Assembly.part, current, edit, checkpoint, readModel and log, or an SMLib topic for kernel symbols.",
     schema(
       {
         topic: {

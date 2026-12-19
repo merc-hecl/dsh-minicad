@@ -515,21 +515,36 @@ export class Store {
     return { operations: panel.operations, relationshipOperations: panel.relationshipOperations, buildingOperations: panel.buildingOperations,
       featureOperations: panel.featureOperations, source: panel.source, part: panel.part, checks: panel.checks };
   }
-  async adjustPanel(key, args, preview) {
+  readPanel(key, args) {
     const project = this.project(key, args.modelFile);
     this.expect(project.head, args);
     const saved = this.snapshot(key, project.head, project.modelFile);
     const panelFile = saved && join(saved.folder, "panel.json");
     const panel = panelFile && fs.existsSync(panelFile) ? readJson(panelFile) : null;
-    if (!panel || panel.id !== args.panelId) throw new Conflict("参数面板已更新", "The parameter panel has changed");
+    return { project, saved, panel };
+  }
+  expectPanel(panel, panelId) {
+    if (!panel || panel.id !== panelId)
+      throw Object.assign(new Conflict("参数面板已更新", "The parameter panel has changed"), {
+        code: "PANEL_CONFLICT", details: { expectedPanelId: panelId, actualPanelId: panel?.id ?? null },
+      });
+  }
+  expectCandidatePanel(key, args, run, materials) {
+    if (run.purpose !== "panel_apply") return;
+    const { panel } = this.readPanel(key, args);
+    this.expectPanel(panel, JSON.parse(materials.get("panel.json")).id);
+  }
+  async adjustPanel(key, args, method) {
+    const { project, saved, panel } = this.readPanel(key, args);
+    this.expectPanel(panel, args.panelId);
     const values = panelValues(panel, args.values);
     if (project.workingTreeChanged) throw new Conflict();
-    if (!preview && isDeepStrictEqual(values, panel.values)) return { ...project, committed: false };
+    if (method === "apply_panel" && isDeepStrictEqual(values, panel.values)) return { ...project, committed: false };
     const base = panel.featureOperations ? this.snapshot(key, panel.baseRevision, project.modelFile)
       : { folder: join(saved.folder, "panel"), state: readJson(join(saved.folder, "panel/state.json")) };
     const recipe = { ...this.panelRecipe(panel), parameters: values };
     const edit = Boolean(panel.operations);
-    if (preview) {
+    if (method === "preview_panel") {
       const api = await this.kernel(), scope = api.modelScope(key, project.modelFile);
       const { shape } = await evaluateRecipe(api, recipe, { directory: project.directory, shape: await this.shape(base),
         relationships: base.state.relationships ?? [], building: base.state.building,
@@ -547,7 +562,8 @@ export class Store {
     const language = args.language === "en" ? "en" : "zh";
     const changes = panelChanges(panel, panel.values, values);
     return this.build(key, { modelFile: project.modelFile, expectedRevision: project.head,
-      ...recipe, summary: panelChangeSummary(changes, language) || panel.title[language], preserveSelection: true },
+      ...recipe, summary: args.summary || panelChangeSummary(changes, language) || panel.title[language],
+      preserveSelection: true, fromWorkbench: args.fromWorkbench, commit: method === "apply_panel" },
       edit, { base, scope: panel.baseScope, materials, panelId: panel.id, changes });
   }
   async build(key, args, edit = false, panelExecution) {
@@ -559,7 +575,7 @@ export class Store {
     const saved = this.snapshot(key, undefined, modelFile);
     const journal = new ProcessJournal(directory, modelFile);
     const run = journal.begin(modelFile, head, nextRevision(task.models[modelFile]), args.summary, saved ? saved.state.geometryIds : defaultIdFormats,
-      { actor: panelExecution?.panelId || args.fromWorkbench ? "user" : "agent", purpose: panelExecution?.panelId ? "panel_apply" : panelExecution ? "panel_validation" : "modeling",
+      { actor: args.fromWorkbench ? "user" : "agent", purpose: panelExecution?.panelId ? "panel_apply" : panelExecution ? "panel_validation" : "modeling",
         inputRevision: panelExecution?.base?.state.revision ?? args.baseRevision ?? head, changes: panelExecution?.changes });
     try {
       const result = await this.executeBuild(key, args, edit, journal, run, saved, panelExecution);
@@ -706,6 +722,7 @@ export class Store {
       atomicWrite(journal.index, jsonBytes({ id: run.id }));
       this.expect(model?.head || 0, args);
       this.expect(run.baseRevision, args);
+      this.expectCandidatePanel(key, args, run, materials);
       const api = await this.kernel();
       const checks = [...new Map([...(state.validation?.checks || []), ...(args.checks || [])]
         .map(check => [JSON.stringify(check), check])).values()];
@@ -990,8 +1007,14 @@ export class Store {
         (args.elementId === undefined || args.elementId === element.id) && (args.kind === undefined || args.kind === element.kind)) } : null };
     }
     if (method === "publish_panel") return this.publishPanel(key, { ...args, modelFile });
-    if (method === "apply_panel" || method === "preview_panel")
-      return this.adjustPanel(key, { ...args, modelFile }, method === "preview_panel");
+    if (method === "read_panel") {
+      const { project, panel } = this.readPanel(key, { ...args, modelFile });
+      return { modelFile, head: project.head, parameterPanelRecipes: project.parameterPanelRecipes,
+        parameterPanel: panel && { ...project.parameterPanel, values: panel.values, baseRevision: panel.baseRevision,
+          recipe: panelRecipeKind(panel), ...this.panelRecipe(panel) } };
+    }
+    if (["apply_panel", "preview_panel", "trial_panel"].includes(method))
+      return this.adjustPanel(key, { ...args, modelFile }, method);
     if (method === "compare" || method === "compare_geometry") {
       const summary = method === "compare_geometry";
       let candidate;

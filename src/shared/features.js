@@ -1,4 +1,5 @@
 import { checksSchema, measurementsSchema, object, text } from "./cad-schema.js";
+import { localizedError } from "./errors.js";
 
 const bound = { type: "number" };
 const constraints = object({
@@ -17,7 +18,8 @@ export const featureOperationsSchema = {
     byId("remove_parameter"),
     object({ op: { const: "requirement" }, id: text, name: text, source: text, target: text, check: checksSchema.items }, ["op", "id", "check"]),
     byId("remove_requirement"),
-    object({ op: { const: "properties" }, object: text, properties }),
+    object({ op: { const: "properties" }, object: { ...text, description: "Graph key or UID of a feature, parameter, component or output object. For a member use its object ID from cad_document.featureModel.objects." },
+      properties: { ...properties, description: "Replaces this object's property map. Preserve other keys when editing. Example: {name:'Guide',material:'40Cr',code:'GR-01'}." } }),
     object({ op: { const: "upsert" }, id: text, name: text, before: text, component: text, ...call }, ["op", "id", "name", "command", "inputs"]),
     object({ op: { const: "component" }, id: text, name: text }),
     byId("remove_component"),
@@ -33,6 +35,15 @@ export const featureOperationsSchema = {
     object({ op: { const: "rebuild" } }),
   ] },
 };
+export function readFeatureOperations(op) {
+  const schemas = featureOperationsSchema.items.anyOf;
+  const operations = schemas.map(schema => schema.properties.op.const);
+  if (op === undefined) return { operations };
+  const schema = schemas[operations.indexOf(op)];
+  if (!schema) throw Object.assign(localizedError("未知特征操作", "Unknown feature operation", ": " + op),
+    { code: "UNKNOWN_FEATURE_OPERATION", details: { operations } });
+  return { op, schema };
+}
 export const requestsSchema = { type: "array", minItems: 1, items: object(call) };
 export const batchSchema = object({
   cases: { type: "array", minItems: 1, items: object({ id: text, parameters: properties, operations: featureOperationsSchema }, []) },

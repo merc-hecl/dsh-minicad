@@ -127,7 +127,7 @@ test("building panels advertise their recipe and save geometric and semantic edi
 
     await assert.rejects(worker.call("apply_panel", { ...params, values: { wallHeight: 1800, sill: 950 } }), { code: "OPENING_OUTSIDE_WALL" });
     assert.equal((await worker.call("get", target)).head, 1);
-    const saved = await worker.call("apply_panel", params);
+    const saved = await worker.call("apply_panel", { ...params, fromWorkbench: true });
     assert.equal(saved.head, 2);
     assert.equal(saved.revisions[0].actor, "user");
     assert.equal(saved.design.validation.passed, true);
