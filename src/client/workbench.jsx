@@ -1,6 +1,5 @@
 import { adjustmentFields } from "../shared/parameter-panel.js";
 import { CanvasBar, CanvasPanel } from "./canvas-tools.jsx";
-import { useToolbarShortcut } from "./use-toolbar-shortcut.js";
 import { ToolMenu } from "./tool-menu.jsx";
 import { useCanvasEdit } from "./use-canvas-edit.js";
 import { useDesignScene } from "./design-scene.js";
@@ -92,6 +91,7 @@ export function Workbench({
     [project, setProject] = useState(null);
   const [panelCollapsed, setPanelCollapsed] = useState(true);
   const [layoutWidth, setLayoutWidth] = useState("wide");
+  const [pinnedTool, setPinnedTool] = useState(() => localStorage.getItem("minicad.toolbar.shortcut") ?? "objects");
   const narrow = layoutWidth === "narrow";
   useLayoutEffect(() => {
     const element = workbench.current;
@@ -629,18 +629,23 @@ export function Workbench({
     });
   }
   function selectTool(tool) { setError(null); setActiveTool(tool); }
-  async function addSelectedReferences({ note, targets = selectionTargets }) {
+  async function addSelectedReferences({ note, targets = selectionTargets, objectId }) {
     const captured = { targets, projectId: selected,
       modelFile: project.modelFile, expectedRevision: project.head, sessionId: project.activeSessionId };
     const currentContext = () => alive.current && selection.current === captured.projectId
       && projectRef.current?.modelFile === captured.modelFile && projectRef.current?.activeSessionId === captured.sessionId;
     await action(async () => {
       const args = { projectId: captured.projectId, modelFile: captured.modelFile, expectedRevision: captured.expectedRevision };
-      const { items } = await api("geometry_annotation", { ...args, references: captured.targets.map(target => target.reference), note });
+      const items = objectId ? [await api("geometry_annotation", { ...args, objectId, note })] :
+        (await api("geometry_annotation", { ...args, references: captured.targets.map(target => target.reference), note })).items;
       if (!currentContext() || projectRef.current.head !== captured.expectedRevision) return;
       if (!addGeometryReference(captured.sessionId, items)) throw Object.assign(new Error(t("referenceInputBusy")), { uiKey: "referenceInputBusy" });
       dock.current?.reveal();
       setActiveTool(null);
+      if (canvas) {
+        canvas.open(null);
+        await workspace.update({ selection: [] });
+      }
     });
   }
   function openReference(id, projectId = selected) {
@@ -670,7 +675,7 @@ export function Workbench({
   const hasAssemblyParts = design?.parts?.length > 1;
   const hasModelChoices = project?.models.length > 1;
   const commandsVisible = commandsOpen && !!project && !viewOpen && !instrumentOpen && !timelapseOpen && !diffOpen && !versionLibraryOpen && !recordOpen && !parameterPanelOpen;
-  const sceneVisible = commandsVisible || !!design?.featureModel && !selecting && !viewOpen && !instrumentOpen && !timelapseOpen &&
+  const sceneVisible = commandsVisible || (!!design?.featureModel || !!design?.metrics?.solidCount && design.geometryType !== "mesh") && !selecting && !viewOpen && !instrumentOpen && !timelapseOpen &&
     !diffOpen && !versionLibraryOpen && !parameterPanelOpen && !explode;
   const workspace = useDesignScene(project, setProject, sceneVisible, request, showError);
   useEffect(() => {
@@ -706,7 +711,6 @@ export function Workbench({
     if (dimensionRequest.key === parameterPanelKey) canvas.open("parameters", dimensionRequest.id);
   }, [dimensionRequest, !!canvas, parameterPanelKey]);
   const activeTab = commandTab === "history" && !design?.featureModel?.features.length ? "features" : commandTab;
-  const toolbar = useToolbarShortcut(project?.id, commandsVisible ? activeTab : canvas?.panel);
   const scenePicking = commandsVisible || !!canvas;
   useEffect(() => {
     if (canvas?.panel && narrow) setPanelCollapsed(true);
@@ -795,17 +799,20 @@ export function Workbench({
     { id: "section", label: t("sectionView"), icon: SectionViewIcon, selected: viewOpen, panelId: "mc-view-panel", overflow: narrow,
       disabled: designBlocked || !project?.head, run: () => openTask(toggleViewPanel) },
     ...(hasDimensions ? [{ ...dimensions, overflow: narrow && !parameterPanelVisible }] : []),
-    { id: "instrument", label: t("instrument"), icon: InstrumentIcon, selected: instrumentOpen, overflow: !wide,
+    { id: "instrument", label: t("instrument"), icon: InstrumentIcon, selected: instrumentOpen, overflow: true,
       disabled: designBlocked || !project?.head || timelapseOpen, run: () => openTask(toggleInstrument) },
     { id: "select", label: t("selectGeometry"), icon: SelectGeometryIcon, selected: selectionActive, overflow: narrow,
       disabled: designBlocked || design?.geometryType === "mesh" || explode > 0,
       run: () => openTask(() => { setSelectionInstant(false); setSelecting(!selecting); }) },
-    { id: "compare", label: t("compareVersion"), icon: IconCompareSplitOutlineRegular, selected: diffOpen, overflow: narrow,
+    { id: "compare", label: t("compareVersion"), icon: IconCompareSplitOutlineRegular, selected: diffOpen, overflow: true,
       disabled: !project?.head || project.revisions.length < 2 && !project.models.some(m => m.head && m.modelFile !== project.modelFile), run: () => openTask(() => { closeVersionLibrary(); setDiffOpen(!diffOpen); }) },
     { id: "record", label: t("sessionRecord"), icon: IconFlatListOutlineRegular, selected: recordOpen, panelId: "mc-session-record-host", overflow: !wide,
       disabled: busy || !project?.activeSessionId || sessionReference?.sessionId !== project.activeSessionId,
       run: () => recordOpen ? closeSessionRecord() : openTask(openSessionRecord) },
   ];
+  const reviewAction = { id: "review", label: tr("修改结果","Changes"), icon: IconCompareSplitOutlineRegular,
+    selected: canvas?.panel === "review", disabled: !canvas || !design?.review || canvas.hasChanges || canvas.locked,
+    run: () => canvas.open(canvas.panel === "review" ? null : "review") };
   const shortcuts = [
     { id: "objects", label: tr("对象与可见性","Objects and visibility"), icon: IconLayersOutlineRegular,
       selected: canvas?.panel === "objects", disabled: !canvas, run: () => canvas.open(canvas.panel === "objects" ? null : "objects") },
@@ -816,16 +823,18 @@ export function Workbench({
     { id: "fit", label: tr("装配检查","Fit check"), icon: IconSearchOutlineRegular,
       selected: canvas?.panel === "fit", disabled: !canvas || !hasAssemblyParts, run: () => canvas.open(canvas.panel === "fit" ? null : "fit") },
   ];
-  const shortcut = !narrow && shortcuts.find(item => item.id === toolbar.shortcut && !item.disabled);
+  const shortcut = wide && shortcuts.find(item => item.id === pinnedTool && !item.disabled);
   const tools = [
+    narrow && !reviewAction.disabled && reviewAction,
     ...actions.filter(item => item.overflow && (!item.disabled || item.selected)),
     ...shortcuts.filter(item => item !== shortcut && !item.disabled),
     project && narrow && { id: "new", label: t("newSession"), disabled: busy, run: () => createConversation(project) },
-    { id: "shortcut", label: tr("工具栏快捷操作","Toolbar shortcut"), submenu: [
-      { id: "off", label: tr("关闭","Off") },
-      { id: "auto", label: tr("按使用频率","Most used") },
-      ...shortcuts,
-    ].map(({ id, label }) => ({ id: "pin-" + id, label, selected: toolbar.mode === id, run: () => toolbar.choose(id) })) },
+    wide && { id: "shortcut", label: tr("工具栏快捷操作","Toolbar shortcut"), submenu: [
+      { id: "off", label: tr("关闭","Off") }, ...shortcuts,
+    ].map(({ id, label }) => ({ id: "pin-" + id, label, selected: pinnedTool === id, run: () => {
+      localStorage.setItem("minicad.toolbar.shortcut", id);
+      setPinnedTool(id);
+    } })) },
   ].filter(Boolean);
   const toolButton = item => <Btn key={item.id} icon={item.icon} label={item.label} aria-label={item.ariaLabel ?? item.label}
     className={item.id === "record" ? "mc-session-record-toggle" : ""}
@@ -1048,12 +1057,14 @@ export function Workbench({
         </div>
         <div ref={setStatusTarget} className="mc-header-status" />
         <nav className="mc-header-actions mc-panel" aria-label={t("workbenchTools")}>
+          {!narrow && canvas && design?.review && <Btn className="mc-travel" label={reviewAction.label} disabled={reviewAction.disabled}
+            onClick={reviewAction.run} aria-pressed={reviewAction.selected}>{reviewAction.label}</Btn>}
           {shortcut && toolButton(shortcut)}
           <Btn className="mc-travel" icon={narrow ? IconChevronLeftOutlineRegular : null} label={tr("撤销","Undo")} disabled={travelBlocked || !project?.canUndo} onClick={() => travel("undo")}>{!narrow && tr("撤销","Undo")}</Btn>
           <Btn className="mc-travel" icon={narrow ? IconChevronRightOutlineRegular : null} label={tr("重做","Redo")} disabled={travelBlocked || !project?.canRedo} onClick={() => travel("redo")}>{!narrow && tr("重做","Redo")}</Btn>
-          <Btn icon={IconPlusOutlineRegular} label={tr("CAD 命令","CAD commands")} aria-pressed={commandsVisible}
+          <Btn className="mc-travel" icon={narrow ? IconPlusOutlineRegular : null} label={tr("手动建模","Manual modeling")} aria-pressed={commandsVisible}
             disabled={designBlocked}
-            onClick={() => commandsVisible ? closeCommands() : openCommands("catalog")} />
+            onClick={() => commandsVisible ? closeCommands() : openCommands("catalog")}>{!narrow && tr("手动建模","Modeling")}</Btn>
           {actions.filter(item => !item.overflow && (item.selected || !item.disabled)).map(toolButton)}
           <ToolMenu className={wide ? "mc-icon-button" : "mc-icon-button mc-session-record-toggle"}
             label={tr("更多操作","More actions")} actions={tools} active={tools.some(item => item.selected)} />
@@ -1107,11 +1118,11 @@ export function Workbench({
       {commandsVisible && <CommandPanel tab={activeTab} setTab={setCommandTab} key={measurementKey} project={project} language={language} request={request} t={t}
         disabled={busy || project.workingTreeChanged}
         workspace={workspace} commandKeys={commandKeys} splitTree={wide} adjustDimensions={adjustDimensions}
-        onClose={closeCommands} onOperation={setUserOperation} onPreview={setCommandPreview}
+        onClose={closeCommands} onOperation={setUserOperation} preview={commandPreviewDesign} onPreview={setCommandPreview}
         onApplied={refreshAppliedModel} />}
       {parameterPanelVisible && <ParameterPanel
         key={parameterPanelKey} project={project} language={language} canvas={canvas} commands={openCommands}
-        previewKey={parameterPanelKey} previewActive={!!parameterPreviewDesign} onPreview={setParameterPreview}
+        previewKey={parameterPanelKey} preview={parameterPreviewDesign} onPreview={setParameterPreview}
         disabled={busy || project.workingTreeChanged} request={request} t={t} onClose={closeDimensions}
         onOperation={setUserOperation}
         onApplied={refreshAppliedModel} />}
@@ -1135,9 +1146,11 @@ export function Workbench({
       <ConversationDock key={project?.activeSessionId || "none"} ref={dock} t={t} hidden={versionLibraryOpen}
         embedded={recordOpen}
         toolbar={canvas && <CanvasBar canvas={canvas} commands={openCommands} measure={measureSelection}
-          reference={targets => addSelectedReferences({ targets, note: "" })} />}
+          referenceReady={!canvas.hasChanges && !!sessionReference && sessionReference.sessionId === project.activeSessionId}
+          reference={(targets, objectId) => addSelectedReferences({ targets, objectId, note: "" })} />}
         running={running} operationActor={operationActor} userOperation={userOperation} statusTarget={statusTarget} revision={project?.head || 0} latestRevision={project?.revisions[0]?.revision || 0}
         onSessionRecord={openSessionRecord} onReveal={closeSessionRecord}
+        reviewAction={reviewAction.disabled ? null : reviewAction}
         onFocusComposer={() => { const sessionId = project?.activeSessionId; if (sessionId) focusComposer(sessionId); }}
         onStart={() => { setError(null); setUserOperation(current => current?.phase === "working" ? current : null); }}
         onCancel={actor => api("cancel", { projectId: selected, actor, modelFile: project?.modelFile,

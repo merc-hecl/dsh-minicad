@@ -7,13 +7,20 @@ import {
 
 const sourceName = "minicad-geometry";
 
+function caption(item) {
+  const geometry = item.geometry;
+  const diameter = geometry?.radius != null && ["cylinder", "circle"].includes(geometry.type)
+    ? "Ø" + +(geometry.radius * 2).toFixed(4) + " mm" : null;
+  return [geometry?.partName ?? geometry?.entityName, diameter, item.label, "v" + item.expectedRevision].filter(Boolean).join(" · ");
+}
+
 function GeometryReference({ node }) {
   const item = node.data;
   return (
     <span>
       <ReferenceChip
-        label={`${item.label} · v${item.expectedRevision}`}
-        title={`${item.modelFile}\n${item.reference}`}
+        label={caption(item)}
+        title={`${item.modelFile}\n${item.reference ?? item.objectId}`}
       />
       {item.note && <span> — {item.note}</span>}
     </span>
@@ -61,7 +68,7 @@ export function registerGeometryReferences(ctx, request) {
     for (const annotation of annotations) {
       const inserted = shell.insertReference(
         { source: sourceName, ref: JSON.stringify(annotation),
-          label: `${annotation.label} · v${annotation.expectedRevision}${annotation.note ? ` — ${annotation.note}` : ""}`,
+          label: caption(annotation) + (annotation.note ? " — " + annotation.note : ""),
           clipboardText: serializeGeometryAnnotation(annotation) },
         shell.actions.captureInsertion(),
       );

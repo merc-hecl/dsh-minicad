@@ -8,7 +8,7 @@ import { useFloatingInput } from "./use-floating-input.js";
 
 const EMPTY = { running: false, waiting: false, pending: false, todos: [], activities: [] };
 export const ConversationDock = forwardRef(function ConversationDock({ children, toolbar, running, operationActor, userOperation,
-  hidden, embedded, t, statusTarget, revision, latestRevision, onCancel, onStart, onSessionRecord, onReveal, onFocusComposer }, ref) {
+  hidden, embedded, t, statusTarget, revision, latestRevision, onCancel, onStart, onSessionRecord, onReveal, onFocusComposer, reviewAction }, ref) {
   const [open, setOpen] = useState(true), [expanded, setExpanded] = useState(false);
   const [pinned, setPinned] = useState(true);
   const [native, setNative] = useState(EMPTY), [pending, setPending] = useState(false);
@@ -112,6 +112,8 @@ export const ConversationDock = forwardRef(function ConversationDock({ children,
           {native.activities.map(item => <div key={item.kind}><span>{item.label}</span><span>{item.count}</span></div>)}
         </details>}
         <div className="mc-task-status-actions">
+          {phase === "done" && saved && savedRevision === revision && reviewAction && <Button variant="outline" size="sm"
+            onClick={() => { closeExpanded(); if (!reviewAction.selected) reviewAction.run(); }}>{reviewAction.label}</Button>}
           <Button variant="ghost" size="sm" onClick={() => native.waiting ? setExpanded(false) : reveal()}>{t(native.waiting ? "answer" : "openInput")}</Button>
           <Button variant="ghost" size="sm" onClick={() => { closeExpanded(); onSessionRecord(); }}>{t("sessionRecord")}</Button>
           {!alive && !native.waiting && <Button variant="ghost" size="sm" onClick={() => { setFeedback(null); setDismissed(true); closeExpanded(); }}>{t("dismissStatus")}</Button>}

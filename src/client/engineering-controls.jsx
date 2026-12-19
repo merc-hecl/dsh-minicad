@@ -60,7 +60,8 @@ export function ParameterTools({ parameter, target, request, run, tr, language }
     try {
       if (method === "graph") {
         const graph = await request(method, { ...target, revision: target.expectedRevision, root: "parameter:" + id });
-        setImpact(graph.nodes.filter(node => graph.downstream.includes(node.key) && node.kind !== "object"));
+        setImpact(graph.nodes.filter(node => graph.downstream.includes(node.key) && node.kind !== "object" &&
+          (node.kind !== "part" || graph.dependentParts.includes(node.id))));
       } else {
         const result = await request(method, { ...target, cases: numbers.map(value => ({ id: String(value), parameters: { [id]: value } })) });
         setItems(result.items);
@@ -81,7 +82,7 @@ export function ParameterTools({ parameter, target, request, run, tr, language }
       </div>
     </Section>
     <Section title={tr("依赖与试算", "Dependencies and trials")}>
-      <Button size="sm" variant="ghost" disabled={busy} onClick={() => read("graph")}>{tr("影响范围", "Impact")}</Button>
+      <Button size="sm" variant="ghost" disabled={busy} onClick={() => read("graph")}>{tr("依赖项", "Dependencies")}</Button>
       {impact.map(item => <span key={item.key}>{item.name}</span>)}
       {Number.isFinite(definition) && <>
         <Input placeholder={tr("参数值序列", "Parameter values")} value={samples} onChange={e => { setSamples(e.target.value); setItems([]); }} />

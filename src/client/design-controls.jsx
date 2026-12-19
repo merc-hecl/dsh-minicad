@@ -9,7 +9,7 @@ const types = {
 
 export function DesignTree({ output, components, features, view, openFeature, update, run, tr, locked, commandName }) {
   const [query, setQuery] = useState("");
-  const [structure, setStructure] = useState(false);
+  const [structure, setStructure] = useState(!!features.length && !!(view.focused || view.selection.length));
   const [showAll, setShowAll] = useState(false);
   const [intermediate, setIntermediate] = useState(false);
   const term = query.trim().toLowerCase();
@@ -26,7 +26,7 @@ export function DesignTree({ output, components, features, view, openFeature, up
   };
   const results = view.objects.filter(o => o.ref === output && !o.selection && matchesObject(o));
   const reveal = structure || !!term;
-  const [expanded, setExpanded] = useState(["root"]);
+  const [expanded, setExpanded] = useState(() => ["root", ...new Set(features.filter(f => history?.has(f.id)).map(f => f.component))]);
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
   function create() {

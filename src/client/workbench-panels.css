@@ -297,6 +297,14 @@ html[data-input-modality="keyboard"] :is(.mc-native-input, .mc-version-library, 
 .mc-canvas-pair > span:last-child { color: var(--mc-text); text-align: right; }
 .mc-canvas-list small { display: block; color: var(--mc-muted); font-size: 12px; overflow-wrap: anywhere; margin-top: 3px; }
 .mc-canvas-list [role="alert"] { overflow-wrap: anywhere; }
+.mc-review, .mc-review > section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; font-size: 13px; overflow-wrap: anywhere; }
+.mc-review > section { padding-block: 10px; border-block: 1px solid var(--mc-border); }
+.mc-review > section + section { border-top: 0; padding-top: 0; }
+.mc-review .mc-command-stack > button { color: var(--mc-accent); justify-self: start; max-width: 100%; }
+.mc-review .mc-canvas-pair { font-size: 12px; }
+.mc-review .mc-canvas-pair svg { vertical-align: middle; color: var(--mc-accent); }
+.mc-preview-results { flex: none; max-height: min(24vh, 220px); border-top: 1px solid var(--mc-border); }
+.mc-preview-results .mc-review { padding-block: 6px; }
 :is(.mc-canvas-bar,.mc-canvas-panel) button[aria-pressed="true"], .mc-parameter-row[data-changed] > label {
   color: var(--mc-accent);
 }
@@ -328,7 +336,7 @@ html[data-input-modality="keyboard"] :is(.mc-native-input, .mc-version-library, 
 .mc-diff-metrics .mc-canvas-pair span { white-space: normal; }
 
 .mc-workbench[data-scene-picking] .mc-selecting canvas { cursor: default; }
-.mc-canvas-bar > button:first-child { flex: 0 1 auto; min-width: 60px; }
+.mc-canvas-bar > button:has(.mc-object-name) { flex: 0 1 auto; min-width: 60px; }
 .mc-canvas-panel .mc-canvas-list .mc-canvas-list { padding-block: 6px; }
 .mc-command-panel .mc-view-header strong { flex: 1; }
 @container mc-workbench (max-width: 760px) {

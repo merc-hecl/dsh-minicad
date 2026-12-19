@@ -5,6 +5,7 @@ import { errorDetail, errorKey } from "../shared/errors.js";
 import { validDimension } from "../shared/dimensions.js";
 import { adjustmentFields, adjustmentRequest } from "../shared/parameter-panel.js";
 import { inputBounds, stepValue } from "./dimension-input.js";
+import { PreviewReview } from "./change-review.jsx";
 
 function sliderTicks(min, max, integer) {
   const interval = Math.max(integer ? 1 : Number.MIN_VALUE, (max - min) / 10);
@@ -26,7 +27,7 @@ function sliderValue(value, min, max, integer) {
   return String(Math.min(max, Math.max(min, Number(number.toFixed(decimals)))));
 }
 
-export function ParameterPanel({ project, canvas, commands, language, disabled, request, previewKey, previewActive, onPreview, onApplied, onOperation, onClose, t }) {
+export function ParameterPanel({ project, canvas, commands, language, disabled, request, previewKey, preview, onPreview, onApplied, onOperation, onClose, t }) {
   const panel = project.parameterPanel;
   const fields = useMemo(() => canvas?.fields ?? adjustmentFields(project), [project, canvas?.fields]);
   const tr = (zh, en) => language === "zh" ? zh : en;
@@ -46,22 +47,27 @@ export function ParameterPanel({ project, canvas, commands, language, disabled, 
   })), [fields]);
   const draft = useMemo(() => ({ ...initial, ...overrides }), [initial, overrides]);
   const [error, setError] = useState(null);
-  const [autoPreview, setAutoPreview] = useState(false), [previewing, setPreviewing] = useState(false), [applying, setApplying] = useState(false);
+  const [autoPreview, setAutoPreview] = useState(true), [previewing, setPreviewing] = useState(false), [applying, setApplying] = useState(false);
+  const failed = error && project.design?.featureModel?.features.find(f => f.id === error.featureId);
+  const failure = error => ({ key: error.uiKey || errorKey(error.message), detail: errorDetail(error), featureId: error.details?.featureId });
   const [dragging, setDragging] = useState(false);
   const [notice, setNotice] = useState(null);
   const panelElement = useRef(null), inputElements = useRef(new Map());
   const submitting = useRef(false), dragPointer = useRef(null);
   const previewJob = useRef({ input: null, started: null, frame: null, controller: null });
   const locked = disabled || applying;
+  const [reviewedInput, setReviewedInput] = useState(null);
   const values = useMemo(() => Object.fromEntries(fields.map(field => [field.id,
     field.type === "number" || field.type === "integer" ? draft[field.id] === "" ? null : Number(draft[field.id]) : draft[field.id],
   ])), [draft, fields]);
   const previewInput = useMemo(() => ({ values, interactive: dragging }), [values, dragging]);
+  const current = reviewedInput === previewInput ? preview : null;
+  const checkFailed = current?.validation?.passed === false;
   const dirty = fields.some(field => values[field.id] !== initial[field.id]);
   const invalidField = fields.find(field => (field.type === "number" || field.type === "integer")
     && !validDimension(field, values[field.id]));
   const related = canvas?.selected && canvas.related.size > 0;
-  const primary = fields.filter(f => related ? canvas.related.has(f.id) : f.published || !panel);
+  const primary = fields.filter(f => !canvas?.tracing && (related ? canvas.related.has(f.id) : f.published || !panel));
   const term = search.trim().toLowerCase();
   const visible = fields.filter(f => invalidField === f || values[f.id] !== initial[f.id] || canvas?.focus === f.id ||
     (term ? [label(f.label), f.key, ...f.parameterIds].join(" ").toLowerCase().includes(term) : all || primary.includes(f)));
@@ -69,7 +75,7 @@ export function ParameterPanel({ project, canvas, commands, language, disabled, 
     const node = inputElements.current.get(canvas?.focus);
     if (node) { node.focus(); node.select(); }
   }, [canvas?.focus]);
-  useEffect(() => { setSearch(""); setAll(false); }, [canvas?.selected?.id]);
+  useEffect(() => { setSearch(""); setAll(false); }, [canvas?.selected?.id, canvas?.targets[0]?.reference]);
   useEffect(() => {
     const endDrag = event => {
       if (dragPointer.current === null || (event.type !== "blur" && event.pointerId !== dragPointer.current)) return;
@@ -110,12 +116,13 @@ export function ParameterPanel({ project, canvas, commands, language, disabled, 
         const design = await request(method, args, controller.signal);
         if (!controller.signal.aborted && job.input === input) {
           setError(null);
+          setReviewedInput(input);
           onPreview({ key: previewKey, design });
         }
       } catch (error) {
         if (!controller.signal.aborted && job.input === input) {
           onPreview(null);
-          setError({ key: error.uiKey || errorKey(error.message), detail: errorDetail(error) });
+          setError(failure(error));
         }
       } finally {
         job.controller = null;
@@ -139,7 +146,7 @@ export function ParameterPanel({ project, canvas, commands, language, disabled, 
     setDraft(current => current[key] === value ? current : { ...current, [key]: value }); setError(null); setNotice(null);
   };
   const apply = async () => {
-    if (locked || !dirty || submitting.current) return;
+    if (locked || !dirty || submitting.current || checkFailed) return;
     if (invalidField) {
       const value = values[invalidField.id];
       const { min, max, exclusiveMin, exclusiveMax } = invalidField;
@@ -163,7 +170,7 @@ export function ParameterPanel({ project, canvas, commands, language, disabled, 
       await onApplied(project);
     } catch (error) {
       if (!saved) onOperation({ phase: "error", error: errorDetail(error) });
-      setError({ key: error.uiKey || errorKey(error.message), detail: errorDetail(error) });
+      setError(failure(error));
     } finally {
       submitting.current = false;
       setApplying(false);
@@ -171,7 +178,7 @@ export function ParameterPanel({ project, canvas, commands, language, disabled, 
   };
   return <section ref={panelElement} id="mc-parameter-panel" className={"mc-parameter-panel mc-panel" + (canvas ? " mc-canvas-panel" : "")} aria-label={t("parameterPanel")} aria-busy={applying}>
     <header className="mc-view-header">
-      <strong>{related && !all ? canvas.selected.name : panel ? label(panel.title) : tr("调整尺寸","Adjust dimensions")}</strong><span className="mc-parameter-version" aria-live="polite">v{project.head}{autoPreview && (previewActive ? ` · ${t("previewParameters")}` : previewing ? ` · ${t("previewingParameters")}` : "")}</span>
+      <strong>{related && !all ? canvas.selected.name : panel ? label(panel.title) : tr("调整尺寸","Adjust dimensions")}</strong><span className="mc-parameter-version" aria-live="polite">v{project.head}{autoPreview && (current ? ` · ${t("previewParameters")}` : previewing ? ` · ${t("previewingParameters")}` : "")}</span>
       <Button variant="ghost" size="sm" icon={<IconCloseOutlineRegular size={14} />} disabled={applying} aria-label={t("close")} onClick={onClose} />
     </header>
     {canvas && <div className="mc-canvas-line">
@@ -180,7 +187,14 @@ export function ParameterPanel({ project, canvas, commands, language, disabled, 
         onClick={() => { setSearch(""); setAll(!all); }}>{all ? tr("常用尺寸","Main dimensions") : tr("全部尺寸","All dimensions")}</Button>}
       <Button size="sm" variant="ghost" aria-pressed={canvas.labels} onClick={() => canvas.setLabels(!canvas.labels)}>{tr("画布标注","Canvas labels")}</Button>
     </div>}
-    <div className="mc-panel-scroll"><form id="mc-dimension-form" noValidate onSubmit={event => { event.preventDefault(); apply(); }}>
+    <div className="mc-panel-scroll">
+    {canvas?.tracing && !all && !term && <StateDot state="ongoing" />}
+    {error && <div className="mc-geometry-error" role="alert">
+      <p>{t(error.key)}{failed && " · " + failed.name}</p><ErrorDetails detail={error.detail} t={t} />
+      {canvas && failed && <Button size="sm" variant="outline" disabled={locked}
+        onClick={() => commands("features", failed.id)}>{tr("放弃草稿并编辑特征","Discard draft and edit feature")}</Button>}
+    </div>}
+    <form id="mc-dimension-form" noValidate onSubmit={event => { event.preventDefault(); apply(); }}>
       <fieldset disabled={locked}>
         {visible.map((field, index) => {
           const id = `mc-parameter-${index}`, title = label(field.label);
@@ -232,7 +246,8 @@ export function ParameterPanel({ project, canvas, commands, language, disabled, 
           onClick={() => commands("parameters")}>{tr("参数与表达式","Parameters and expressions")}</Button>}
       </fieldset>
     </form>
-    {error && <div className="mc-geometry-error" role="alert"><p>{t(error.key)}</p><ErrorDetails detail={error.detail} t={t} /></div>}</div>
+    </div>
+    <PreviewReview preview={current} tr={tr} language={language} />
     <div className="mc-parameter-actions">
       <div className="mc-parameter-auto-preview">
         <Switch checked={autoPreview} disabled={locked} label={t("previewParameters")} onChange={enabled => {
@@ -243,7 +258,7 @@ export function ParameterPanel({ project, canvas, commands, language, disabled, 
         <span>{t("previewParameters")}</span>
       </div>
       <Button type="button" variant="ghost" size="sm" disabled={locked || !dirty} onClick={() => { setDraft({}); setError(null); setNotice(null); }}>{t("resetParameters")}</Button>
-      <Button type="submit" form="mc-dimension-form" variant="primary" size="sm" disabled={locked || !dirty}
+      <Button type="submit" form="mc-dimension-form" variant="primary" size="sm" disabled={locked || !dirty || checkFailed}
         icon={applying ? <StateDot state="ongoing" /> : undefined}>{t(applying ? "applyingParameters" : "applyParameters")}</Button>
     </div>
     {notice && <Toast key={notice.id} text={notice.text} icon={<IconWarningOutlineRegular />} anchor={panelElement.current} onDone={() => setNotice(null)} />}

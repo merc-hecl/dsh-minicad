@@ -6,6 +6,7 @@ import { DesignTree, ObjectProperties, Timeline } from "./design-controls.jsx";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Button, Input, Menu, Switch, SegmentedControl, DisclosureRow, IconPinOutlineRegular, IconCloseOutlineRegular, IconChevronDownOutlineRegular } from "@deepseek-ai/dsh-client-ui-primitives";
 import { downloadBlob } from "./download.js";
+import { PreviewReview } from "./change-review.jsx";
 
 const catalogs = new WeakMap();
 const fields = {
@@ -126,7 +127,7 @@ function convertFields(spec, values, editing) {
   return Object.fromEntries(spec.fields.map(field => [field.key, convert(field, values[field.key], editing)]).filter(([, v]) => v !== undefined));
 }
 
-export function CommandPanel({ tab, setTab, project, language, request, disabled, onApplied, onOperation, onClose, onPreview, workspace, commandKeys, splitTree, adjustDimensions, t }) {
+export function CommandPanel({ tab, setTab, project, language, request, disabled, onApplied, onOperation, onClose, preview, onPreview, workspace, commandKeys, splitTree, adjustDimensions, t }) {
   const tr = (zh, en) => language === "zh" ? zh : en;
   const [commands, setCommands] = useState(() => catalogs.get(request) ?? []);
   const active = useRef(false);
@@ -154,6 +155,7 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
   const { update, scene, setManipulator } = workspace;
   const picks = view.selection;
   const [details, setDetails] = useState(null);
+  const [repair, setRepair] = useState(null);
   const [component, setComponent] = useState("root");
   const [live, setLive] = useState(true);
   const [dimension, setDimension] = useState("");
@@ -175,7 +177,6 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
     parameters, files: project.referenceFiles ?? [] };
   const states = useMemo(() => new Map(commands.map(cmd =>
     [cmd.id, commandContext(cmd, view, features, null)])), [commands, view, model]);
-  const suggested = [...states.values()].filter(c => c.score && c.available).sort((a, b) => b.score - a.score).slice(0, 5);
   const featureById = id => features.find(f => f.id === id);
   const commandById = id => commands.find(cmd => cmd.id === id);
   const openFeature = feature => choose(commandById(feature.command), feature);
@@ -193,6 +194,7 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
   }, [request, onPreview]);
 
   function reset() {
+    setRepair(null);
     setDetails(null);
     setResult(null);
     setError("");
@@ -250,7 +252,10 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
       } else if (response.committed || method !== "execute") {
         if (active.current) onOperation({ phase: "done", revision: response.head });
         await onApplied(project);
-      } else if (active.current) onPreview(response);
+      } else if (active.current) {
+        if (payload.operations?.some(op => op.op === "repair")) setRepair({ operations: payload.operations, summary });
+        onPreview(response);
+      }
     } catch (failure) {
       const message = failure.localized?.[language] || failure.message;
       setDetails({ ...failure.details, operations: payload.operations });
@@ -289,9 +294,7 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
     return run({ operations: plan.operations, commit }, plan.summary);
   }
   function modify(patch) {
-    setError("");
-    setDetails(null);
-    setResult(null);
+    reset();
     setPaused(false);
     setDraft(previous => ({ ...previous, ...patch }));
   }
@@ -313,7 +316,7 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
       const controller = job.controller = new AbortController();
       try {
         const result = await request("execute", { ...target, operations: input.operations, commit: false, scene: true }, controller.signal);
-        if (!controller.signal.aborted && (!job.next || job.next.command === input.command)) {
+        if (!controller.signal.aborted && !job.next) {
           setError("");
           setDetails(null);
           onPreview(result);
@@ -362,10 +365,9 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
     }
     run({ operations: [{ op: "set_parameter", id: parameter.trim(), value }], commit }, parameter + " = " + expression);
   }
-  const recommendations = suggested.slice(0, 3);
   const filtered = commands.filter(item => search.trim()
     ? [item.id, item.label.zh, item.label.en].some(text => text.toLowerCase().includes(search.trim().toLowerCase()))
-    : item.id.startsWith(group + ".") && !recommendations.some(c => c.id === item.id));
+    : item.id.startsWith(group + "."));
   const write = spec?.mode === "feature" || editing;
   const selectedParameter = parameterPage === "detail" && parameters.find(item => item.id === parameter);
   const control = selectedParameter && binding(parameter);
@@ -453,7 +455,7 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
         onChange={setGroup} />}
     </fieldset>}
     <div className="mc-panel-scroll" id={"mc-command-tabs-" + tab + "-panel"} key={spec?.id || (tab === "catalog" ? group + search : tab)}>
-      <fieldset disabled={locked}>
+      <fieldset disabled={locked || !!repair}>
         {spec ? <>
           {write && <div className="mc-command-actions"><Button variant="ghost" size="sm" aria-pressed={workspace.snapping}
             onClick={() => workspace.setSnapping(!workspace.snapping)}>{tr("捕捉","Snap")}</Button></div>}
@@ -519,9 +521,6 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
           </DisclosureRow>}
         </> : tab === "catalog" ?
           <div className="mc-command-list">
-            {!search.trim() && !!suggested.length && <div className="mc-command-actions">
-              {recommendations.map(c => <Button size="sm" variant="outline" key={c.id} onClick={() => choose(commandById(c.id))}>{label(commandById(c.id))}</Button>)}
-            </div>}
             {!search.trim() && filtered.some(item => !states.get(item.id).available) &&
               <Button variant="ghost" size="sm" aria-pressed={showMissing} onClick={() => setShowMissing(!showMissing)}>
                 {showMissing ? tr("仅可用命令","Available commands") : tr("显示全部命令","Show all commands")}
@@ -582,6 +581,12 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
         </>}
       </fieldset>
     </div>
+    <PreviewReview preview={preview} tr={tr} language={language} />
+    {repair && <div className="mc-command-actions">
+      <Button size="sm" variant="ghost" disabled={locked} onClick={reset}>{tr("取消修复","Cancel repair")}</Button>
+      <Button size="sm" variant="primary" disabled={locked || !preview}
+        onClick={() => run({ operations: repair.operations }, repair.summary)}>{tr("应用修复","Apply repair")}</Button>
+    </div>}
     {error && <div role="alert">{error}</div>}
     {details?.featureId && featureById(details.featureId) && <Button size="sm" variant="outline"
       onClick={() => openFeature(featureById(details.featureId))}>{tr("编辑特征","Edit feature")} · {featureById(details.featureId).name}</Button>}
@@ -594,8 +599,8 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
           const value = structuredClone(previousRepair?.value ?? failed.inputs[field]);
           const ref = path.reduce((item, key) => item[key], value);
           ref.index = candidate.index;
-          run({ operations: [...details.operations, { op: "repair", id: failed.id, field, value }] }, tr("修复引用", "Repair reference"));
-        }}>{tr("修复引用", "Repair reference")} · {details.featureId} · {details.kind === "edges" ? "E" : "F"}-{candidate.index + 1} · {candidate.center.map(n => +n.toFixed(2)).join(", ")}</Button>)}
+          run({ operations: [...details.operations, { op: "repair", id: failed.id, field, value }], commit: false }, tr("修复引用", "Repair reference"));
+        }}>{tr("预览修复", "Preview repair")} · {details.featureId} · {details.kind === "edges" ? "E" : "F"}-{candidate.index + 1} · {candidate.center.map(n => +n.toFixed(2)).join(", ")}</Button>)}
     </div>}
   </section>
   </>;

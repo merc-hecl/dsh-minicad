@@ -2,7 +2,7 @@ import { adjustmentFields } from "../shared/parameter-panel.js";
 import { geometryReference, geometryLabel, defaultIdFormats } from "../shared/geometry-ids.js";
 
 export function outputTargets(design, context) {
-  const output = design.featureModel.output;
+  const output = design.featureModel?.output ?? "base";
   return context.selection.flatMap(pick => {
     if (pick.ref !== output) return [];
     const part = design.parts?.[pick.item ?? 0];
@@ -22,7 +22,7 @@ export function sourceFeature(item, features) {
 }
 
 export function canvasModel(project, language) {
-  const model = project.design.featureModel;
+  const model = project.design.featureModel ?? { output: "base", features: [] };
   const view = project.context;
   const features = new Map(model.features.map(f => [f.id, f]));
   const objects = view.objects.filter(o => !o.selection && (o.ref === model.output || view.shown.includes(o.id))).map(o => {
@@ -42,5 +42,5 @@ export function canvasModel(project, language) {
   const targets = outputTargets(project.design, view);
   const pair = view.selection.length === 2 && targets.length === 2 && targets[0].object !== targets[1].object &&
     targets.map(t => objects.find(o => o.id === t.object)?.partId);
-  return { fields, objects, selected, related, targets, pair: pair && pair.every(Boolean) ? pair : null };
+  return { model, fields, objects, selected, related, targets, pair: pair && pair.every(Boolean) ? pair : null };
 }
