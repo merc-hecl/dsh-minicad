@@ -1143,11 +1143,15 @@ export class Store {
           candidateBaseRevision: candidate.run.baseRevision, committed: false } : { committed: true });
         let regions;
         try {
-          if (summary) return { ...revisions, ...api.compareGeometry(...shapes) };
+          if (summary) {
+            const diff = api.compareGeometry(...shapes);
+            return { ...revisions, ...(diff.mode === "members" && metricComparison(base.state, target.state)), ...diff };
+          }
           regions = api.compareShapes(...shapes);
         } catch (error) {
-          if (!/manifold|boolean|\bcut\b|intersect/i.test(error.message)) throw error;
-          return { ...revisions, ...metricComparison(base.state, target.state) };
+          if (!api.booleanFailure(error)) throw error;
+          if (summary) return { ...revisions, ...metricComparison(base.state, target.state) };
+          return { ...revisions, ...metricComparison(target.state, base.state), ...api.compareMembers(shapes[1], shapes[0]) };
         }
         return {
           ...revisions,

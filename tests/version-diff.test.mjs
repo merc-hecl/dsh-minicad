@@ -60,6 +60,34 @@ test("member differences detect an insert moving inside an unchanged material un
   });
 });
 
+test("tangent assembly members retain per-part material results in the workbench and agent comparison directions", async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), "minicad-member-diff-"));
+  const worker = createWorker({ dataDir });
+  t.after(async () => {
+    await worker.dispose();
+    await rm(dataDir, { recursive: true, force: true });
+  });
+  const { id: projectId } = await worker.call("create");
+  const target = { projectId, modelFile: "model.smp" };
+  const source = `function build(p,cad) {
+    return cad.assembly([{id:"plate",name:"Plate",shape:cad.Box(20,15,10)},
+      {id:"pin",name:"Pin",shape:cad.Cylinder(p.radius,12).translate(0,10,0)}]);
+  }`;
+  for (const [expectedRevision, radius] of [2, 2.5].entries())
+    await worker.call("build", { ...target, expectedRevision, source, parameters: { radius } });
+  const workbench = await worker.call("compare", { ...target, baseRevision: 2, targetRevision: 1 });
+  const agent = await worker.call("compare_geometry", { ...target, baseRevision: 1, targetRevision: 2 });
+  assert.equal(workbench.mode, "metrics");
+  assert.equal(agent.mode, "members");
+  assert.deepEqual(workbench.changedParts, agent.changedParts);
+  assert.deepEqual(agent.unresolvedParts, []);
+  assert.equal(agent.changedParts.length, 1);
+  assert.equal(agent.changedParts[0].id, "pin");
+  near(agent.changedParts[0].added.volume, Math.PI * (2.5 ** 2 - 2 ** 2) * 12);
+  near(workbench.after.volume - workbench.before.volume, agent.changedParts[0].added.volume);
+  assert.equal(agent.changedParts[0].removed, null);
+});
+
 test("revision diff reads saved solids and preserves working files, head and process history", { timeout: 90000 }, async () => {
   const dataDir = await mkdtemp(join(tmpdir(), "minicad-diff-"));
   const worker = createWorker({ dataDir });

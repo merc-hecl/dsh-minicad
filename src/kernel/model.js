@@ -538,12 +538,10 @@ function describeRegion(shape) {
   return { volume: shape.volume, bounds: { min: vector(box.min), max: vector(box.max) } };
 }
 
-export function compareGeometry(base, target) {
-  const result = { lengthUnit: "mm", volumeUnit: "mm3", ...materialDiff(base, target, describeRegion) };
-  if (!(base instanceof Assembly) || !(target instanceof Assembly)) return result;
-
+export function compareMembers(base, target) {
+  if (!(base instanceof Assembly) || !(target instanceof Assembly)) return {};
   const previous = new Map(base.parts.map(part => [part.id, part]));
-  const changedParts = [];
+  const changedParts = [], unresolvedParts = [];
   for (const part of target.parts) {
     const before = previous.get(part.id);
     previous.delete(part.id);
@@ -551,13 +549,33 @@ export function compareGeometry(base, target) {
       changedParts.push({ id: part.id, name: part.name, change: "added", added: describeRegion(part.shape), removed: null });
       continue;
     }
-    const diff = materialDiff(before.shape, part.shape, describeRegion);
-    if (diff.added || diff.removed)
-      changedParts.push({ id: part.id, name: part.name, change: "modified", ...diff });
+    if (saveShape(before.shape).equals(saveShape(part.shape))) continue;
+    try {
+      const diff = materialDiff(before.shape, part.shape, describeRegion);
+      if (diff.added || diff.removed)
+        changedParts.push({ id: part.id, name: part.name, change: "modified", ...diff });
+    } catch (error) {
+      if (!booleanFailure(error)) throw error;
+      unresolvedParts.push({ id: part.id, name: part.name, error: error.message });
+    }
   }
   for (const part of previous.values())
     changedParts.push({ id: part.id, name: part.name, change: "removed", added: null, removed: describeRegion(part.shape) });
-  return { ...result, changedParts };
+  return { changedParts, unresolvedParts };
+}
+
+export function booleanFailure(error) {
+  return /manifold|boolean|\bcut\b|intersect/i.test(error.message);
+}
+
+export function compareGeometry(base, target) {
+  const result = { lengthUnit: "mm", volumeUnit: "mm3", ...compareMembers(base, target) };
+  try {
+    return { ...result, ...materialDiff(base, target, describeRegion) };
+  } catch (error) {
+    if (!result.changedParts || !booleanFailure(error)) throw error;
+    return { ...result, mode: "members", aggregateError: error.message };
+  }
 }
 
 export function previewShape(shape, { interactive = false } = {}) {

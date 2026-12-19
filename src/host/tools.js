@@ -289,7 +289,7 @@ export function createCadTools(dispatch, projectForSession, ctx) {
   );
   register(
     "cad_compare",
-    "Compare a saved base revision to a saved targetRevision (optionally in targetModelFile) or a pending runId in the same model. Supply exactly one of targetRevision and runId. Read-only. Reports the volume (mm3) and world-space bounds (mm) of material added to and removed from the base to reach the target, or null for an empty region. For two assemblies it also reports geometrically changed members by stable ID, including changes masked by overlapping parts.",
+    "Compare a saved base revision to a saved targetRevision (optionally in targetModelFile) or a pending runId in the same model. Supply exactly one of targetRevision and runId. Reports volume (mm3) and world-space bounds (mm) of material added and removed, null for empty. For assemblies changedParts and unresolvedParts report member results by ID independently of the union. Mode members indicates only member differences and metrics are available. Mode metrics indicates metrics only.",
     schema({ modelFile, baseRevision: savedRevision, targetRevision: savedRevision, targetModelFile: modelFile, runId: string }, ["modelFile", "baseRevision"]),
     call("compare_geometry"),
   );
