@@ -92,6 +92,12 @@ Enter a value in **Adjust dimensions** or drag a dimension label on the canvas. 
 
 For repeated changes, ask the agent to make a parametric plate with hole positions driven by its dimensions. Then ask to increase the length to 100 mm while keeping the 8 mm edge offsets, or request panel controls for length and offset. Each revision saves the formulas, profiles and features. For an existing standalone part, the agent can keep the current solid as a base and add parametric features on top.
 
+Agents can use `cad_read_project` to find each model file and its current revision. Call `cad_read_panel` with `modelFile` and the corresponding `expectedRevision` to read the published panel, values, bindings and checks. Pass the panel’s `id` as `panelId`, the complete updated `values` and the same target to `cad_preview_panel` for a trial or `cad_apply_panel` to save. Use the trial’s `runId` to measure, compare, fork or commit the candidate.
+
+In `cad_program`, use `workspace.build()` to create a model, `importModel()` to import a file and `open(modelFile)` to access another model. The workspace provides `readPanel()`, `previewPanel()` and `applyPanel()`. Continue editing with the new workspace returned by a saved edit. Query `cad_api` with the `workspace` topic for method signatures and `cad_feature_operations` for feature and object property schemas.
+
+Standalone Node.js scripts can import `withWorkspace` from `dsh-minicad/workspace` and call `withWorkspace({ projectId, modelFile }, async workspace => { ... })` on a registered design. Use the `id` returned by `cad_read_project` as `projectId`. For custom storage, include the plugin’s configured `dataDir` in the first argument. Standalone scripts use a separate modeling process. Avoid concurrent writes to the same design from DSH.
+
 Double-click the canvas to open the composer. Reading PDF drawings depends on available PDF tools and an image-capable model in DSH.
 
 With the design open in the MiniCAD workbench and an image-capable model selected, ask the agent to photograph the saved model or a candidate. A request defaults to a single isometric view. It can include any combination of isometric, front, top, and right views, with a separate image per view. You can keep using the workbench while the images are captured. The kernel measures dimensions and checks tolerances.

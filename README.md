@@ -92,6 +92,12 @@ npx @deepseek-ai/dsh@0.3.0-rc.4 plugin --profile web add dsh-minicad -w
 
 需要反复改尺寸时，可以要求 agent 将底板建成参数化零件，让孔位随外形尺寸变化。之后说「把长度改为 100 mm，保持孔边距 8 mm」，或让 agent 把长度和边距放到参数面板。每个版本保存对应的公式、轮廓和特征。对已有独立零件，可以保留当前实体为基础，从新增特征开始记录参数关系。
 
+Agent 可通过 `cad_read_project` 查询各模型的文件名和当前版本。用 `modelFile` 和对应的 `expectedRevision` 调用 `cad_read_panel` 可读取已发布的面板、参数值、绑定和检查条件。将面板的 `id` 作为 `panelId`，连同修改后的完整 `values` 和目标版本传给 `cad_preview_panel` 试算或 `cad_apply_panel` 保存。试算返回的 `runId` 可用于测量、对比、创建独立工作空间或提交候选版本。
+
+`cad_program` 提供 `workspace` 对象。脚本可用 `build()` 建模、`importModel()` 导入文件、`open(modelFile)` 打开其他模型，用 `readPanel()`、`previewPanel()` 和 `applyPanel()` 读写面板。保存后使用返回的新工作空间继续编辑。通过 `cad_api` 的 `workspace` 主题查询方法签名，通过 `cad_feature_operations` 查询特征编辑和对象属性的字段定义。
+
+独立 Node.js 脚本可从 `dsh-minicad/workspace` 导入 `withWorkspace`，调用 `withWorkspace({ projectId, modelFile }, async workspace => { ... })` 操作已登记的设计。`projectId` 取自 `cad_read_project` 返回的 `id`。自定义存储目录时，在第一个参数中传入插件配置的 `dataDir`。独立脚本使用单独的建模进程，运行期间请避免从 DSH 同时写入同一设计。
+
 双击画布打开输入框。PDF 图纸读取取决于 DSH 中可用的 PDF 工具与支持图片的模型。
 
 在 MiniCAD 工作台中打开设计，并选择支持图片输入的模型，就可以让 agent 为已保存版本或候选版拍照。默认拍一张等轴测图，也可在一次请求中选择等轴测、正视、俯视、右视中的多个视角，每个视角返回一张独立图片。拍照时可以继续操作工作台。尺寸和公差仍由内核测量和检查。
