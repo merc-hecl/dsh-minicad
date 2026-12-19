@@ -36,7 +36,7 @@ export async function changeWorkspace(store, key, args) {
     if (model.workspace.archived && task.modelFile === modelFile) task.modelFile = model.workspace.origin;
     task.updated = model.updated = Date.now() / 1000;
     store.saveWorkspace(directory, data);
-    return store.project(key);
+    return store.project(key, args.preserveSelection ? modelFile : undefined);
   }
   const fork = action === "fork";
   if (!fork && (action !== "adopt" || !model?.workspace || runId || revision != null))

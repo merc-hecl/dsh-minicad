@@ -309,8 +309,8 @@ export class Store {
     const working = paths(directory, task.modelFile, state);
     result.workspaceDirectory = directory;
     result.selectedModelFile = storedTask.modelFile;
-    result.workspace = task.models[task.modelFile]?.workspace;
-    result.models = Object.entries(task.models).map(([modelFile, model]) => ({ modelFile, head: model.head, workspace: model.workspace }));
+    result.workspace = task.models[task.modelFile]?.workspace ?? null;
+    result.models = Object.entries(task.models).map(([modelFile, model]) => ({ modelFile, head: model.head, workspace: model.workspace ?? null }));
     result.modelVersion = working.map(path => hashFile(path) || "missing").join(":");
     result.workingTreeChanged = Boolean(saved && working.some((path, index) =>
       hashFile(path) !== hashFile(join(saved.folder, [geometryFile(saved.state), "state.json"][index]))));

@@ -3,18 +3,13 @@ import fs from "node:fs";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 export const geometryFile = state => state?.geometryType === "mesh" ? "model.stl" : "model.smp";
-export const jsonBytes = (value) =>
-  Buffer.from(
-    JSON.stringify(
-      value,
-      (_key, v) => {
-        if (typeof v === "number" && !Number.isFinite(v))
-          throw localizedError("JSON 不能包含非有限数字", "JSON cannot contain non-finite numbers");
-        return v;
-      },
-      2,
-    ) + "\n",
-  );
+function finiteJson(_key, value) {
+  if (typeof value === "number" && !Number.isFinite(value))
+    throw localizedError("JSON 不能包含非有限数字", "JSON cannot contain non-finite numbers");
+  return value;
+}
+export const jsonBytes = value => Buffer.from(JSON.stringify(value, finiteJson, 2) + "\n");
+export const jsonValue = value => JSON.parse(JSON.stringify(value, finiteJson));
 export const fileBytes = (file) =>
   fs.existsSync(file) ? fs.readFileSync(file) : null;
 export const readJson = (file) => JSON.parse(fs.readFileSync(file, "utf8"));

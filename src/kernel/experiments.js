@@ -6,7 +6,7 @@ import { validate } from "../shared/cad-schema.js";
 import { editFeatures, queryObjects } from "./features.js";
 import { diagnostic } from "./engineering.js";
 import { checkShape, measureShape, solidMetrics, values } from "./model.js";
-import { jsonBytes } from "./files.js";
+import { jsonValue } from "./files.js";
 
 export function evaluateBatch(context, args) {
   const { modelFile, expectedRevision, cases, requests, checks, measurements } = args;
@@ -48,7 +48,7 @@ export async function runProgram(store, projectId, args) {
     { filename: "minicad-program.js", lineOffset: -1 }).runInThisContext();
   try {
     const result = await program(workspace, parameters);
-    return { modelFile, revision: expectedRevision, result: JSON.parse(jsonBytes(result ?? null)) };
+    return { modelFile, revision: expectedRevision, result: jsonValue(result ?? null) };
   } finally {
     await queue;
   }

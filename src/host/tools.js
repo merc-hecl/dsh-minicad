@@ -15,6 +15,7 @@ import {
   validate,
 } from "../shared/cad-schema.js";
 import { apiTopics } from "../kernel/api.js";
+import { jsonValue } from "../kernel/files.js";
 import { parameterPanelSchema } from "../shared/parameter-panel.js";
 import { relationshipKinds, relationshipOperationsSchema } from "../shared/relationships.js";
 import { buildingElementKinds, buildingOperationsSchema } from "../shared/building.js";
@@ -42,44 +43,38 @@ export function apply(ctx) {
     interpolate: false,
     text: modelingPrompt,
   });
+  for (const tool of createCadTools(ctx.minicad.call, ctx.minicad.projectForSession, ctx)) {
+    ctx.effect(() => ctx.tools.register(tool), `minicad: ${tool.name}`);
+  }
+}
+
+function toolFailure(error) {
+  if (error.name === "AbortError") return error;
+  const { stderr, ...diagnostics } = error.diagnostics ?? {};
+  const details = { code: error.code, status: error.status, phase: error.phase, operationIndex: error.operationIndex,
+    operation: error.operation, runId: error.runId, validation: error.validation, details: error.details,
+    diagnostics: Object.keys(diagnostics).length ? diagnostics : undefined };
+  const message = error.localized?.en ?? error.message ?? String(error);
+  const data = JSON.stringify(details);
+  return Object.assign(new Error(data === "{}" ? message : message + "\n" + data, { cause: error }), details);
+}
+
+export function createCadTools(dispatch, projectForSession, ctx) {
+  const tools = [];
   const register = (name, description, parameters, execute, output = textOutput) => {
-    ctx.effect(
-      () =>
-        ctx.tools.register({
-          name,
-          description,
-          parameters: toDshSchema(parameters),
-          output,
-          presentCall: () => ({
-            card: "generic",
-            title: name,
-            kind: "other",
-          }),
-          execute: async (args, exec) => {
-            try {
-              validate(args, parameters, name);
-              return await execute(
-                await ctx.minicad.projectForSession(exec.agent.id),
-                args,
-                exec.signal,
-                exec,
-              );
-            } catch (error) {
-              const details = { phase: error.phase, code: error.code, operationIndex: error.operationIndex,
-                operation: error.operation, runId: error.runId, diagnostics: error.diagnostics,
-                validation: error.validation, details: error.details };
-              const diagnostic = Object.values(details).some(value => value !== undefined)
-                ? `\n${JSON.stringify(details)}` : "";
-              if (error?.localized?.en !== undefined)
-                error.message = `${error.localized.en}${diagnostic}`;
-              else if (diagnostic)
-                error.message += diagnostic;
-              throw error;
-            }
-          },
-        }),
-      `minicad: ${name}`,
-    );
+    tools.push({
+      name, description, parameters: toDshSchema(parameters), output,
+      presentCall: () => ({ card: "generic", title: name, kind: "other" }),
+      async execute(args, exec) {
+        try {
+          validate(args, parameters, name);
+          const project = await projectForSession(exec.agent.id);
+          return jsonValue(await execute(project, args, exec.signal, exec));
+        } catch (error) {
+          throw toolFailure(error);
+        }
+      },
+    });
   };
   register(
     "cad_read_project",
@@ -89,7 +84,7 @@ export function apply(ctx) {
       const selected =
         args.modelFile === undefined
           ? project
-          : await ctx.minicad.call(
+          : await dispatch(
               "get",
               {
                 projectId: project.id,
@@ -101,7 +96,7 @@ export function apply(ctx) {
     },
   );
   const call = (method) => async (project, args, signal) => {
-    const result = await ctx.minicad.call(
+    const result = await dispatch(
       method,
       {
         ...args,
@@ -343,7 +338,7 @@ export function apply(ctx) {
       },
       ["topic"],
     ),
-    (_project, args, signal) => ctx.minicad.call("api", args, signal),
+    (_project, args, signal) => dispatch("api", args, signal),
   );
   register(
     "cad_import",
@@ -364,7 +359,7 @@ export function apply(ctx) {
       },
     }, ["modelFile", "revision", "format"]),
     async (project, args, signal) => {
-      const { name, revision, path, modelFile } = await ctx.minicad.call(
+      const { name, revision, path, modelFile } = await dispatch(
         "export",
         { ...args, projectId: project.id },
         signal,
@@ -400,4 +395,5 @@ export function apply(ctx) {
     schema({ ...target, revision: { type: "integer", minimum: 1 } }),
     call("restore"),
   );
+  return tools;
 }

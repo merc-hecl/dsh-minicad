@@ -70,7 +70,10 @@ function updateDefinitions(previous, operations) {
       if (!components.delete(id)) missing("component", id);
       continue;
     }
-    if (id === "base") invalid(id);
+    if (id === "base") throw Object.assign(localizedError("base 是基础模型的保留标识，请使用其他特征 ID",
+      "Feature ID 'base' is reserved for the input model. Choose a different feature ID."), {
+      code: "RESERVED_FEATURE_ID", details: { featureId: id },
+    });
     const index = features.findIndex(item => item.id === id);
     const old = features[index];
     if (op === "roll") {
