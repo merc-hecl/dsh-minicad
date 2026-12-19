@@ -17,7 +17,7 @@ Create geometry, edit features and export files directly in the workbench. Give 
 - **CAD commands** — Search and run part, sketch, curve, surface, sheet metal, deformation, selection, measurement, mold, picture and file commands covering the 213 examples in the [SMLibPy catalog](https://smlibpy.classcad.ch/).
 - **Model through conversation** — Create and revise exact solids from natural language or reference drawings, including sheet metal bends and flat pattern checks, independent parts, and part or face colors.
 - **Collaborative edits** — Select a part, drag parameter labels or enter values on the canvas. You and the agent share parameter definitions, dimensional constraints and design revisions.
-- **Multi-object design** — Organize solids, surfaces, curves, sketches and datums into components. Share the active object, selection and editing position with the agent. Snap to geometry, move, rotate and edit dimensions on the canvas.
+- **Multi-object design** — Organize solids, surfaces, curves, sketches and datums into components. The workbench and each agent session have separate active models, selections, visibility and edit contexts. Snap to geometry, move, rotate and edit dimensions on the canvas.
 - **Parametric design** — Rebuild dependent features, inspect the impact of edits and repair geometry references. Undo and redo edits, roll back to insert features, suppress or reorder features and switch outputs.
 - **Engineering workspaces** — Fork a revision, trace dependencies, evaluate parameter batches, track engineering requirements and compare or adopt results.
 - **Inspect and measure** — Solid, wireframe and transparent display, part visibility, sections and exploded views. Measure faces, edges and distances, reference selected geometry in requests, and check part clearance or interference.
@@ -80,6 +80,8 @@ Activate, hide or isolate objects in the design tree. Hold Ctrl to select multip
 
 Select a feature under **Steps** in the right panel and click **Roll back here** to insert features after that point. Click **Resume steps** to rebuild the remaining features. Saving a change after undo creates a branch. The previous branch stays in the version library. The active object supplies command inputs. **Set output** determines which geometry is saved and opened in external CAD applications.
 
+While an agent models, you can select, measure, preview, edit and switch models on the canvas. Intermediate steps remain in the process history. An idle canvas updates when a new revision is saved. During editing or selection, the canvas retains the current revision until you choose **Load v…** or finish the interaction. When two edits start at the same revision, the first save succeeds. A later save returns a revision conflict. Reload the latest revision before editing again.
+
 Select a revision in Version history and choose **Fork workspace**. Each workspace has a model file and revision history. Switch workspaces from the model menu or select another workspace’s current revision in the comparison target menu. **Adopt revision** adds a revision to the source model if it is still at the fork point. Archiving retains files and history. Select an archived workspace to reopen it.
 
 In **Params**, select a parameter and expand **Parameter properties** to set units, ranges and integer constraints or inspect dependencies. For an independent parameter on a solid, enter values separated by spaces or commas. **Evaluate batch** reports volume and the number of requirements met for each value. Each case starts from the same revision and leaves history unchanged.
@@ -92,11 +94,15 @@ Enter a value in **Adjust dimensions** or drag a dimension label on the canvas. 
 
 For repeated changes, ask the agent to make a parametric plate with hole positions driven by its dimensions. Then ask to increase the length to 100 mm while keeping the 8 mm edge offsets, or request panel controls for length and offset. Each revision saves the formulas, profiles and features. For an existing standalone part, the agent can keep the current solid as a base and add parametric features on top.
 
+Each new user request starts with the model selected in the workbench at that time. Use `cad_select_model` to change the session target and `cad_set_context` to adjust its selection, visibility and editing position. To read the user’s selection on a specific model, call `cad_context` with `workbench: true`.
+
 Agents can use `cad_read_project` to find each model file and its current revision. Call `cad_read_panel` with `modelFile` and the corresponding `expectedRevision` to read the published panel, values, bindings and checks. Pass the panel’s `id` as `panelId`, the complete updated `values` and the same target to `cad_preview_panel` for a trial or `cad_apply_panel` to save. Use the trial’s `runId` to measure, compare, fork or commit the candidate.
 
 In `cad_program`, use `workspace.build()` to create a model, `importModel()` to import a file and `open(modelFile)` to access another model. The workspace provides `readPanel()`, `previewPanel()` and `applyPanel()`. Continue editing with the new workspace returned by a saved edit. Query `cad_api` with the `workspace` topic for method signatures and `cad_feature_operations` for feature and object property schemas.
 
-Standalone Node.js scripts can import `withWorkspace` from `dsh-minicad/workspace` and call `withWorkspace({ projectId, modelFile }, async workspace => { ... })` on a registered design. Use the `id` returned by `cad_read_project` as `projectId`. For custom storage, include the plugin’s configured `dataDir` in the first argument. Standalone scripts use a separate modeling process. Avoid concurrent writes to the same design from DSH.
+Standalone Node.js scripts can import `withWorkspace` from `dsh-minicad/workspace` and call `withWorkspace({ projectId, modelFile }, async workspace => { ... })` on a registered design. Use the `id` returned by `cad_read_project` as `projectId`. For custom storage, include the plugin’s configured `dataDir` in the first argument. Scripts and DSH instances using the same storage directory share the file commit lock and revision checks.
+
+The plugin runs up to two background computations in parallel by default. Set `concurrency` to an integer from 1 to 16 in the plugin configuration to adjust this limit. Workbench operations and live previews have separate queues. Stopping a session cancels only its jobs.
 
 Double-click the canvas to open the composer. Reading PDF drawings depends on available PDF tools and an image-capable model in DSH.
 
