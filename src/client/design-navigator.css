@@ -227,8 +227,6 @@
 }
 .mc-design-navigator-root {
   --dsh-session-list-edge-inset:var(--dsh-sidebar-inline-padding);
-  --dsh-session-list-scrollbar-width:5px;
-  --dsh-session-list-scrollbar-offset:2px;
   box-sizing: border-box;
   min-height: 0;
   padding-right: var(--dsh-session-list-edge-inset);
@@ -454,10 +452,7 @@
 .mc-design-navigator-list {
   min-height: 0;
   margin-left: -4px;
-  margin-right: var(--dsh-session-list-scrollbar-offset);
   padding-left: 4px;
-  padding-right: calc(var(--dsh-session-list-edge-inset) - var(--dsh-session-list-scrollbar-width) - var(--dsh-session-list-scrollbar-offset));
-  scrollbar-gutter: stable;
   flex: 1;
   padding-bottom: 16px;
   overflow-y: auto;

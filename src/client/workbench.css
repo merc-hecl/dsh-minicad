@@ -47,6 +47,13 @@ html[data-platform="darwin"] .mc-workbench {
 .mc-workbench * {
   box-sizing: border-box;
 }
+:is(.mc-workbench, .mc-dialog) * {
+  scrollbar-width: none;
+  scrollbar-gutter: auto;
+}
+:is(.mc-workbench, .mc-dialog) *::-webkit-scrollbar {
+  display: none;
+}
 .mc-viewport {
   position: absolute;
   z-index: 0;
@@ -120,8 +127,6 @@ html[data-platform="darwin"] .mc-workbench {
 }
 .mc-geometry-note-field:focus-within { border-color: var(--dsw-alias-state-business-primary); }
 .mc-geometry-note-label textarea {
-  --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
-  --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);
   display: block;
   width: 100%;
   min-width: 0;
@@ -130,7 +135,6 @@ html[data-platform="darwin"] .mc-workbench {
   padding: 0;
   resize: none;
   overflow-y: auto;
-  scrollbar-gutter: stable;
   font: inherit;
   font-size: 14px;
   line-height: 22px;
@@ -552,8 +556,6 @@ body[data-ds-dark-theme] .mc-cube-axis[data-axis="z"] {
 }
 .mc-dialog {
   max-height: calc(100dvh - 48px);
-  --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
-  --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);
 }
 .mc-dialog-content {
   min-height: 0;
