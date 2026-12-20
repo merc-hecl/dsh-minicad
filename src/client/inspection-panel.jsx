@@ -1,13 +1,9 @@
-import React, { useLayoutEffect, useState } from "react";
+import React, { useState } from "react";
 import { Button, Menu, IconChevronDownOutlineRegular } from "@deepseek-ai/dsh-client-ui-primitives";
 
-export function ModelPicker({ project, busy, onModel, onMenuOpenChange, t }) {
+export function ModelPicker({ project, busy, onModel, t }) {
   const [modelMenu, setModelMenu] = useState(false);
   const menuVisible = modelMenu && !busy;
-  useLayoutEffect(() => {
-    onMenuOpenChange?.(menuVisible);
-    return () => onMenuOpenChange?.(false);
-  }, [menuVisible, onMenuOpenChange]);
   return project.models.length > 1 && <Menu portal dense autoFocus minWidthFromAnchor className="mc-inspection-model-menu" open={menuVisible}
         onClose={() => setModelMenu(false)} selectedIds={[project.modelFile]}
         anchor={<Button className="mc-inspection-model-picker" variant="outline"

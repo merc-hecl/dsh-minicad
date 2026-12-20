@@ -7,7 +7,7 @@ export const zh = {
   "revisionActor.agent": "Agent", "revisionActor.user": "用户", "revisionActor.unknown": "来源未知",
   userWorking: "正在应用用户调整", userSaved: "v{version} 已保存 · 用户", userDone: "用户调整已完成",
   "userStatus.error": "调整未能应用", "userStatus.stopped": "调整已停止",
-  modelSpecifications: "模型与规格", displayMode: "显示模式", transparentView: "透明",
+  modelSpecifications: "工作空间", displayMode: "显示模式", transparentView: "透明",
   switchDisplayMode: "切换为{mode}",
   sectionView: "剖切与爆炸", sectionAxis: "剖切轴", sectionPosition: "剖切位置", flipSection: "反向", explodeView: "爆炸视图", explodeRadial: "径向",
   workbenchTools: "工作台工具栏",
@@ -150,6 +150,7 @@ export const zh = {
   webglError: "无法创建 3D 视图，请检查图形加速设置。",
   projectMissing: "设计不存在",
   revisionConflict: "设计已更新，请重新读取当前版本后再修改",
+  workspaceConflict: "工作空间已切换，请在原工作空间重试",
   invalidSolid: "模型必须包含有效封闭实体。已保留上一版本。",
   unavailable: "操作不可用",
   workerStopped: "建模进程已停止。已保存的模型仍保留。",
@@ -164,7 +165,7 @@ export const en = {
   "revisionActor.agent": "Agent", "revisionActor.user": "You", "revisionActor.unknown": "Unknown",
   userWorking: "Applying your changes", userSaved: "v{version} saved · You", userDone: "Your changes are complete",
   "userStatus.error": "Changes could not be applied", "userStatus.stopped": "Changes stopped",
-  modelSpecifications: "Models and variants", displayMode: "Display mode", transparentView: "Transparent",
+  modelSpecifications: "Workspace", displayMode: "Display mode", transparentView: "Transparent",
   switchDisplayMode: "Switch to {mode}",
   sectionView: "Section and explode", sectionAxis: "Section axis", sectionPosition: "Section position", flipSection: "Flip", explodeView: "Exploded view", explodeRadial: "Radial",
   workbenchTools: "Workbench toolbar",
@@ -310,6 +311,7 @@ export const en = {
   projectMissing: "Design not found",
   revisionConflict:
     "The design has changed. Reload the current version before editing.",
+  workspaceConflict: "The workspace changed. Retry in the original workspace.",
   invalidSolid:
     "The model must contain valid closed solids. The previous version is preserved.",
   unavailable: "Operation unavailable",

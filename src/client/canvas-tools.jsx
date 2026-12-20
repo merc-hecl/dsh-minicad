@@ -158,7 +158,7 @@ function ObjectList({ canvas: c, commands, selectObject }) {
   </>;
 }
 
-export function CanvasPanel({ canvas: c, commands, modelPicker, selectObject }) {
+export function CanvasPanel({ canvas: c, commands, selectObject }) {
   const { tr, panel } = c;
   const title = { details: c.selected?.name, objects: tr("零件树","Parts tree"),
     measure: tr("包围盒尺寸","Bounding dimensions"), fit: tr("装配检查","Fit check") }[panel];
@@ -192,10 +192,7 @@ export function CanvasPanel({ canvas: c, commands, modelPicker, selectObject }) 
         </>}
         <Button variant="outline" size="sm" onClick={() => commands("properties")}>{tr("对象属性","Object properties")}</Button>
       </>}
-      {panel === "objects" && <>
-        {modelPicker}
-        <ObjectList canvas={c} commands={commands} selectObject={selectObject} />
-      </>}
+      {panel === "objects" && <ObjectList canvas={c} commands={commands} selectObject={selectObject} />}
     </div>
   </section>;
 }

@@ -4,7 +4,6 @@ import { CanvasBar, CanvasPanel } from "./canvas-tools.jsx";
 import { ToolMenu } from "./tool-menu.jsx";
 import { useCanvasEdit } from "./use-canvas-edit.js";
 import { useDesignScene } from "./design-scene.js";
-import { ModelPicker } from "./inspection-panel.jsx";
 import React, {
   useCallback,
   useMemo,
@@ -122,10 +121,15 @@ export function Workbench({
   const [section, setSection] = useState({ axis: null, position: 0.5, flip: false });
   const [explode, setExplode] = useState(0);
   const [explodeAxis, setExplodeAxis] = useState("radial");
-  const [modelMenu, setModelMenu] = useState(false), [appMenu, setAppMenu] = useState(false);
+  const [appMenu, setAppMenu] = useState(false);
   const wire = displayMode === "wire", transparent = displayMode === "transparent";
-  useEffect(() => { setDisplayMode(mode => mode === "transparent" ? "solid" : mode); }, [project?.id, project?.modelFile]);
-  useEffect(() => { setViewOpen(false); setSection({ axis: null, position: 0.5, flip: false }); setExplode(0); setExplodeAxis("radial"); }, [project?.id, project?.modelFile]);
+  useLayoutEffect(() => {
+    setDisplayMode("solid");
+    setViewOpen(false);
+    setSection({ axis: null, position: 0.5, flip: false });
+    setExplode(0);
+    setExplodeAxis("radial");
+  }, [project?.id, project?.modelFile]);
   const [resetView, setResetView] = useState(0);
   const [modal, setModal] = useState(null),
     [value, setValue] = useState("");
@@ -150,7 +154,7 @@ export function Workbench({
   const diffOpen = !!compareKey && diffWorkspace === compareKey;
   const [progress, setProgress] = useState(null);
   const [operationActor, setOperationActor] = useState(null), [userOperation, setUserOperation] = useState(null);
-  useEffect(() => { setUserOperation(null); setOperationActor(null); }, [project?.id, project?.modelFile, project?.activeSessionId]);
+  useLayoutEffect(() => { setUserOperation(null); setOperationActor(null); }, [project?.id, project?.modelFile, project?.activeSessionId]);
   useEffect(() => {
     if (running && userOperation && userOperation.phase !== "working") setUserOperation(null);
   }, [running, userOperation]);
@@ -158,11 +162,19 @@ export function Workbench({
   const [commandPicking, setCommandPicking] = useState(false);
   const [commandTab, setCommandTab] = useState("catalog");
   const [commandsOpen, setCommandsOpen] = useState(false), [commandPreview, setCommandPreview] = useState(null);
-  useEffect(() => { setCommandsOpen(false); }, [project?.id, project?.modelFile]);
+  const previewCommand = useCallback(design => {
+    if (design && (design.modelFile !== project.modelFile || design.head !== project.head)) return;
+    setCommandPreview(design && { key: measurementKey, design });
+  }, [measurementKey, project?.modelFile, project?.head]);
+  useLayoutEffect(() => { setCommandsOpen(false); setCommandPreview(null); }, [project?.id, project?.modelFile]);
   const [parameterPanelOpen, setParameterPanelOpen] = useState(false);
   const [parameterPreview, setParameterPreview] = useState(null);
   const [panelRequest, setPanelRequest] = useState(null);
-  useEffect(() => { setParameterPanelOpen(false); }, [project?.id, project?.modelFile, project?.parameterPanel?.id]);
+  useLayoutEffect(() => {
+    setParameterPanelOpen(false);
+    setParameterPreview(null);
+    setPanelRequest(null);
+  }, [project?.id, project?.modelFile, project?.parameterPanel?.id]);
   useEffect(() => {
     if (narrow && (versionLibraryOpen || diffOpen)) setPanelCollapsed(true);
   }, [narrow, versionLibraryOpen, diffOpen]);
@@ -175,13 +187,18 @@ export function Workbench({
   useLayoutEffect(() => { setRecordOpen(false); }, [project?.id, project?.activeSessionId, project?.modelFile]);
   const editing = useRef(false);
   const [incoming, setIncoming] = useState(null);
-  useEffect(() => { setIncoming(null); setProgress(null); }, [project?.id, project?.modelFile, project?.head]);
+  useLayoutEffect(() => { setIncoming(null); setProgress(null); }, [project?.id, project?.modelFile, project?.head]);
   const selection = useRef(""),
     projectRef = useRef(null),
     alive = useRef(true);
   const lastStatusError = useRef("");
   selection.current = selected;
   projectRef.current = project;
+  const reportOperation = useCallback(operation => {
+    const current = projectRef.current;
+    if (current?.id === project?.id && current?.modelFile === project?.modelFile && current?.activeSessionId === project?.activeSessionId)
+      setUserOperation(operation);
+  }, [project?.id, project?.modelFile, project?.activeSessionId]);
   const previewCache = useRef(null), previewRequest = useRef(null);
   const loadController = useRef(new AbortController());
   const showError = (e) => {
@@ -363,8 +380,10 @@ export function Workbench({
         const state = await api("status", { projectId: selected });
         if (disposed || selection.current !== selected) return;
         setRunning(state.running);
-        setOperationActor(state.operationActor);
-        setProgress(state.progress || null);
+        const current = projectRef.current;
+        const sameModel = current && state.modelFile === current.modelFile;
+        setOperationActor(sameModel ? state.operationActor : null);
+        setProgress(sameModel ? state.progress : null);
         if (state.projects) setProjects(state.projects);
         if (state.error && state.error !== lastStatusError.current)
           setError({ key: errorKey(state.errorDetail?.zh ?? state.error), detail: state.errorDetail ?? state.error });
@@ -372,10 +391,8 @@ export function Workbench({
         if (state.title && state.title !== projectRef.current?.title) {
           setProject((current) => current ? { ...current, title: state.title } : current);
         }
-        const current = projectRef.current;
         const changed = current && (state.parameterPanelId !== (current.parameterPanel?.id ?? null) ||
           state.head !== current.head || state.modelVersion !== current.modelVersion);
-        const sameModel = current && state.modelFile === current.modelFile;
         const defer = changed && sameModel && editing.current;
         setIncoming(defer ? { head: state.head } : null);
         if (current && !defer && (changed || !sameModel || state.activeSessionId !== current.activeSessionId ||
@@ -401,7 +418,7 @@ export function Workbench({
       disposed = true;
       clearTimeout(timer);
     };
-  }, [selected]);
+  }, [selected, project?.modelFile]);
   useEffect(() => {
     const id = selection.current;
     if (!id) return;
@@ -495,7 +512,7 @@ export function Workbench({
   }
   async function refreshAppliedModel(captured) {
     if (selection.current !== captured.id || projectRef.current?.modelFile !== captured.modelFile) return;
-    const data = await api("get", { projectId: captured.id });
+    const data = await api("get", { projectId: captured.id, modelFile: captured.modelFile });
     if (selection.current === captured.id && projectRef.current?.modelFile === captured.modelFile) setProject(data);
     await refreshList();
   }
@@ -510,7 +527,7 @@ export function Workbench({
   const canvas = useCanvasEdit({ project, workspace, language, request, preview: dimensionPreview,
     enabled: sceneVisible && !commandsVisible && !recordOpen,
     disabled: busy || project?.workingTreeChanged, onApplied: refreshAppliedModel,
-    onOperation: setUserOperation, showError });
+    onOperation: reportOperation, showError });
   const references = project?.activeSessionId && sessionReference?.sessionId === project.activeSessionId && selectionReferences(canvas);
   function clearGeometrySelection() {
     if (canvas?.panel !== "objects") canvas?.open(null);
@@ -648,7 +665,7 @@ export function Workbench({
     aria-expanded={item.panelId ? item.selected : undefined} aria-controls={item.selected ? item.panelId : undefined}
     aria-pressed={item.selected} disabled={item.disabled} onClick={item.run} />;
   const parameterPreviewDesign = parameterPanelVisible ? dimensionPreview : null;
-  const commandPreviewDesign = commandsVisible && commandPreview?.head === project.head && commandPreview.modelFile === project.modelFile ? commandPreview : null;
+  const commandPreviewDesign = commandsVisible && commandPreview?.key === measurementKey ? commandPreview.design : null;
   const displayedDesign = versionLibraryOpen ? libraryDesign : diffOpen ? design : commandPreviewDesign || parameterPreviewDesign || workspace.scene || design;
   const revision = versionLibraryOpen ? libraryDesign?.revision ?? project?.head : project?.head;
   const frameKey = project && JSON.stringify([project.id, project.modelFile, versionLibraryOpen ? revision : null, displayedDesign?.checkpoint]);
@@ -770,7 +787,7 @@ export function Workbench({
         explodeAxis={explodeAxis}
         followPreview={!parameterPreviewDesign && !commandPreviewDesign && !canvas?.hasChanges}
         canvasEdit={canvas}
-        selecting={scenePicking && !!workspace.scene && !canvas?.preview && !commandPreviewDesign && !modal && !appMenu && !modelMenu}
+        selecting={scenePicking && !!workspace.scene && !canvas?.preview && !commandPreviewDesign && !modal && !appMenu}
         manipulator={commandsVisible ? workspace.manipulator : null}
         snapRanges={commandsVisible && workspace.snapping ? workspace.scene?.ranges : null}
         targets={workspace.targets}
@@ -881,17 +898,17 @@ export function Workbench({
         reference={references ? referenceSelection : null} clear={clearGeometrySelection} exit={exitSelection} />}
       {canvas?.panel && !selectionTool && canvas.panel !== "parameters" && <CanvasPanel
         key={measurementKey + canvas.panel + (canvas.focus ?? "")} canvas={canvas} commands={openCommands}
-        selectObject={() => setSelecting(true)} modelPicker={<ModelPicker project={project} busy={busy} onModel={selectModelFile} onMenuOpenChange={setModelMenu} t={t} />} />}
+        selectObject={() => setSelecting(true)} />}
       {commandsVisible && <CommandPanel tab={activeTab} setTab={setCommandTab} key={measurementKey} project={project} language={language} request={request} t={t}
         disabled={busy || project.workingTreeChanged}
         workspace={workspace} commandKeys={commandKeys} onPicking={setCommandPicking} adjustDimensions={adjustDimensions}
-        onClose={closeCommands} onOperation={setUserOperation} preview={commandPreviewDesign} onPreview={setCommandPreview}
+        onClose={closeCommands} onOperation={reportOperation} preview={commandPreviewDesign} onPreview={previewCommand}
         onApplied={refreshAppliedModel} />}
       {parameterPanelVisible && <ParameterPanel
         key={parameterPanelKey} project={project} language={language} canvas={canvas} commands={openCommands}
         previewKey={parameterPanelKey} preview={parameterPreviewDesign} onPreview={setParameterPreview}
         disabled={busy || project.workingTreeChanged} request={request} t={t} onClose={closeDimensions}
-        onOperation={setUserOperation}
+        onOperation={reportOperation}
         onApplied={refreshAppliedModel} />}
       {viewOpen && project?.head > 0 && <ViewPanel section={section} explode={explode} explodeAxis={explodeAxis}
         explodeAvailable={(design?.parts?.length || 0) > 1} extent={viewExtent}
@@ -903,7 +920,7 @@ export function Workbench({
         request={request} language={language} disabled={busy} onModel={selectModelFile}
         onClose={dismissVersionLibrary} onSelect={selectRevision} onPreview={setLibraryDesign} t={t} />}
       <div id="mc-session-record-host" className="mc-session-record-host" ref={setRecordHost} />
-      <ConversationDock key={project?.activeSessionId || "none"} ref={dock} t={t} hidden={versionLibraryOpen}
+      <ConversationDock key={project?.activeSessionId || "none"} modelFile={project?.modelFile} ref={dock} t={t} hidden={versionLibraryOpen}
         embedded={recordOpen}
         running={running} operationActor={operationActor} userOperation={userOperation} statusTarget={statusTarget} revision={project?.head || 0} latestRevision={project?.revisions[0]?.revision || 0}
         onSessionRecord={() => openTask(openSessionRecord)} onReveal={closeSessionRecord}

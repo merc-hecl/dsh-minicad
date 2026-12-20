@@ -7,14 +7,14 @@ import { PluginIcon } from "./plugin-icon.jsx";
 import { useFloatingInput } from "./use-floating-input.js";
 
 const EMPTY = { running: false, waiting: false, pending: false, todos: [], activities: [] };
-export const ConversationDock = forwardRef(function ConversationDock({ children, running, operationActor, userOperation,
+export const ConversationDock = forwardRef(function ConversationDock({ children, modelFile, running, operationActor, userOperation,
   hidden, embedded, t, statusTarget, revision, latestRevision, onCancel, onStart, onSessionRecord, onReveal, onFocusComposer }, ref) {
   const [open, setOpen] = useState(true), [expanded, setExpanded] = useState(false);
   const [pinned, setPinned] = useState(true);
   const [native, setNative] = useState(EMPTY), [pending, setPending] = useState(false);
   const [feedback, setFeedback] = useState(null), [dismissed, setDismissed] = useState(false);
   const input = useRef(null), statusPanel = useRef(null), wasRunning = useRef(false);
-  const baseline = useRef(latestRevision), stopped = useRef(false);
+  const baseline = useRef({ modelFile, revision: latestRevision }), stopped = useRef(false);
   const lastActor = useRef("agent");
   const closeExpanded = useCallback(() => setExpanded(false), []);
   useDismissOnOutsidePointer(statusPanel, expanded, closeExpanded);
@@ -55,8 +55,14 @@ export const ConversationDock = forwardRef(function ConversationDock({ children,
     if (native.running || running || !native.pending) setPending(false);
   }, [native.running, native.pending, running]);
   useEffect(() => {
+    if (!direct && lastActor.current === "user" && baseline.current.modelFile !== modelFile) {
+      wasRunning.current = false;
+      lastActor.current = "agent";
+      setFeedback(null);
+      setExpanded(false);
+    }
     if (!wasRunning.current && alive) {
-      baseline.current = latestRevision; stopped.current = false;
+      baseline.current = { modelFile, revision: latestRevision }; stopped.current = false;
       lastActor.current = direct ? "user" : "agent";
       setFeedback(null); setDismissed(false);
     }
@@ -67,7 +73,7 @@ export const ConversationDock = forwardRef(function ConversationDock({ children,
       if (result !== "done") setExpanded(true);
     }
     wasRunning.current = alive;
-  }, [alive, native.terminal, native.failure, latestRevision]);
+  }, [alive, native.terminal, native.failure, latestRevision, modelFile]);
   useEffect(() => {
     if (phase !== "done" || expanded) return;
     const timer = setTimeout(() => { setDismissed(true); setFeedback(null); }, 3000);
@@ -75,7 +81,8 @@ export const ConversationDock = forwardRef(function ConversationDock({ children,
   }, [phase, expanded, latestRevision]);
   const completed = native.todos.filter(todo => todo.status === "completed").length;
   const savedRevision = direct?.revision ?? latestRevision;
-  const saved = savedRevision > baseline.current;
+  const sameWorkspace = baseline.current.modelFile === modelFile;
+  const saved = sameWorkspace && savedRevision > baseline.current.revision;
   const label = phase === "working" ? userAction ? t("userWorking") : native.activity || (native.modelName ? t("agentWorking", { model: native.modelName }) : t("working"))
     : phase === "waiting" ? t(native.interaction === "approval" ? "agentApproval" : native.interaction === "plan-review" ? "agentPlanReview" : "taskStatus.waiting")
       : phase === "done" ? saved ? t(userAction ? "userSaved" : "agentSaved", { version: savedRevision }) : t(userAction ? "userDone" : "agentDone")
@@ -103,7 +110,7 @@ export const ConversationDock = forwardRef(function ConversationDock({ children,
           icon={<IconCloseOutlineRegular size={14} />} onClick={closeExpanded} /></div>
         {!userAction && native.activityDetail && <p className="mc-status-current">{native.activityDetail}</p>}
         {failure && <p className="mc-task-status-error">{failure}</p>}
-        {(phase === "stopped" || phase === "error") && <p className="mc-muted">{t(revision > 0 ? "agentRetained" : "agentNoVersion", { version: revision })}</p>}
+        {sameWorkspace && (phase === "stopped" || phase === "error") && <p className="mc-muted">{t(revision > 0 ? "agentRetained" : "agentNoVersion", { version: revision })}</p>}
         {!userAction && native.todos.length > 0 && <><div className="mc-task-list-heading"><span>{t("agentTasks")}</span><span>{completed}/{native.todos.length}</span></div>
           <ol className="mc-agent-tasks">{native.todos.map((todo, index) => <li key={index} data-state={todo.status}>
             <span role="img" aria-label={t(`agentTask.${todo.status}`)}><StateDot state={todo.status === "completed" ? "done" : todo.status === "in_progress" ? "ongoing" : "idle"} /></span><span>{todo.content}</span>

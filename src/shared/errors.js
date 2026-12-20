@@ -21,6 +21,7 @@ const rules = [
   ["modelAppNotFound", /^未检测到 .+，请安装或配置应用路径/],
   ["modelAppLaunchFailed", /^.+ 启动失败 \/ Could not launch /],
   ["revisionConflict", /设计已更新/],
+  ["workspaceConflict", /工作空间已切换/],
   ["parameterPanelChanged", /参数面板已更新/],
   ["workingFilesChanged", /模型工作文件已修改/],
   ["geometryReferenceInvalid", /几何引用已过期|几何引用不存在/],

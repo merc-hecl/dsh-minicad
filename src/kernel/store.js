@@ -150,6 +150,11 @@ export class Conflict extends Error {
     this.status = 409;
   }
 }
+function expectWorkspace(current, requested) {
+  if (current !== requested)
+    throw Object.assign(new Conflict("工作空间已切换，请在原工作空间重试", "The workspace changed. Retry in the original workspace."),
+      { code: "WORKSPACE_CONFLICT" });
+}
 function modelPath(root, name) {
   if (
     typeof name !== "string" ||
@@ -445,6 +450,7 @@ export class Store {
   ) {
     const [root, data, task] = this.locate(key),
       directory = root;
+    if (actor === "user") expectWorkspace(task.modelFile, source?.inputModel ?? modelFile);
     const model = task.models[modelFile] || { head: 0, revisions: [] };
     this.expect(model.head, { expectedRevision: expected });
     if (inputs)
@@ -1057,8 +1063,12 @@ export class Store {
           }
       throw localizedError("当前会话未绑定 MiniCAD 设计任务", "This session is not bound to a MiniCAD design");
     });
-    if (method === "get") return this.project(String(args.projectId), args.modelFile, args.contextId);
-    const { key, task, directory, modelFile, row } = this.target(args);
+    if (method === "get") {
+      const project = this.project(String(args.projectId), args.modelFile, args.contextId);
+      if (args.fromWorkbench) expectWorkspace(project.selectedModelFile, project.modelFile);
+      return project;
+    }
+    const { key, task, directory, modelFile, row } = this.target(method, args);
     if (method === "workspace") return changeWorkspace(this, key, { ...args, modelFile });
     if (method === "evaluate" || method === "program") {
       this.expect(row.head, args);
@@ -1229,11 +1239,7 @@ export class Store {
       return this.build(key, { ...args, modelFile, relationshipOperations: args.operations });
     if (method === "edit_building")
       return this.build(key, { ...args, modelFile, buildingOperations: args.operations });
-    if (method === "validate_commands") {
-      const { preview, ...result } = await this.dispatch("execute", { ...args, commit: false, fromWorkbench: true });
-      return result;
-    }
-    if (method === "execute") {
+    if (method === "execute" || method === "validate_commands") {
       const { expectedRevision, requests, checks, summary, commit, fromWorkbench, preserveSelection } = args;
       let { operations } = args;
       this.expect(row.head, args);
@@ -1255,7 +1261,7 @@ export class Store {
         const existing = new Set(this.snapshot(key, row.head, modelFile)?.state.featureModel?.features.map(f => f.id));
         operations = operations.map(op => op.op === "upsert" && !existing.has(op.id) && !op.component ? { ...op, component } : op);
       }
-      if (fromWorkbench && commit === false) {
+      if (method === "validate_commands" || (fromWorkbench && commit === false)) {
         const base = this.snapshot(key, undefined, modelFile);
         const api = await this.kernel();
         const { shape, featureModel, featureChanges, scene, requirements } = await evaluateRecipe(api, { featureOperations: operations }, {
@@ -1265,11 +1271,12 @@ export class Store {
         const { preview, metrics, parts, geometryType } = api.describeShape(shape, true);
         const validation = buildValidation(api, shape, { checks, parameters: featureModel?.values ?? {} }, api.modelScope(key, modelFile), row.head);
         requirePassedChecks(validation);
-        return { head: row.head, modelFile, metrics, parts, geometryType, validation, ...savedMeasurements({ featureModel, requirements }), committed: false, featureChanges, output: featureModel?.output ?? "base",
+        const result = { head: row.head, modelFile, metrics, parts, geometryType, validation, ...savedMeasurements({ featureModel, requirements }), committed: false, featureChanges, output: featureModel?.output ?? "base",
           review: reviewChanges(base?.state, { metrics, parts, featureModel, requirements }, featureChanges),
           values: featureModel?.values ?? {}, ranges: scene?.ranges,
-          ...(args.pairs ? { fit: api.inspectFit(shape, args.pairs) } : {}),
-          preview: scene ? scene.preview : Buffer.from(encodePreview(preview)).toString("base64") };
+          ...(args.pairs ? { fit: api.inspectFit(shape, args.pairs) } : {}) };
+        if (method === "execute") result.preview = scene ? scene.preview : Buffer.from(encodePreview(preview)).toString("base64");
+        return result;
       }
       return this.build(key, { modelFile, expectedRevision, featureOperations: operations, checks, summary, commit, fromWorkbench, preserveSelection, contextId: args.contextId });
     }
@@ -1389,7 +1396,7 @@ export class Store {
     }
     throw localizedError("不支持的操作", "Unsupported operation");
   }
-  target(args) {
+  target(method, args) {
     const key = String(args.projectId),
       [root, data, task] = this.locate(key),
       directory = root,
@@ -1400,6 +1407,8 @@ export class Store {
               relative(directory, modelPath(directory, args.modelFile)),
             ),
       row = this.row(root, { ...task, modelFile });
+    const switching = method === "select_model" || (method === "workspace" && args.action === "reopen");
+    if (args.fromWorkbench && !switching && method !== "process_location") expectWorkspace(task.modelFile, modelFile);
     return { key, root, data, task, directory, modelFile, row };
   }
   mutate(method, args) {
@@ -1410,7 +1419,7 @@ export class Store {
       this.commit(new Map([[this.registry, jsonBytes({ version: 1, paths: this.registered().filter(path => path !== root) })]]));
       return { closed: true };
     }
-    const { key, root, data, task, directory, modelFile, row } = this.target(args);
+    const { key, root, data, task, directory, modelFile, row } = this.target(method, args);
     if (method === "workspace") return archiveWorkspace(this, key, { ...args, modelFile });
     if (method === "set_context") {
       this.expect(row.head, args);

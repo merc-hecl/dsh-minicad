@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { canvasModel, defaultVisibility } from "./canvas-model.js";
 import { dimensionNames } from "../shared/dimensions.js";
 
@@ -23,12 +23,14 @@ export function useCanvasEdit({ project, workspace, preview, enabled, disabled, 
   const pair = data && data.pair;
   const locked = busy || disabled;
   const tr = (zh, en) => language === "zh" ? zh : en;
-  useEffect(() => {
+  useLayoutEffect(() => {
     setPanel(null);
     setDirectPick(false);
-    setFocus(null);
+    setGeometry(null);
+    setFit(null);
+    setOrigin(null);
   }, [project?.id, project?.modelFile]);
-  useEffect(() => { setDraft({}); setFocus(null); }, [key]);
+  useLayoutEffect(() => { setDraft({}); setFocus(null); }, [key]);
   useEffect(() => { setFocus(null); }, [data?.selected?.id, reference]);
   useEffect(() => { if (panel !== "parameters") setDraft({}); }, [panel]);
   useEffect(() => { if (!data?.selected && ["measure", "details"].includes(panel)) setPanel(null); }, [data?.selected, panel]);

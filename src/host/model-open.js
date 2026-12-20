@@ -143,10 +143,10 @@ export function createModelOpener(ctx, config, call) {
       const [{ executable }] = await detect([app]);
       if (!executable) throw localizedError(`未检测到 ${app.name}，请安装或配置应用路径`,
         `${app.name} not found; install it or configure its executable`);
-      const project = await call("get", { projectId: args.projectId, modelFile: args.modelFile }, signal);
+      const project = await call("get", { projectId: args.projectId, modelFile: args.modelFile, fromWorkbench: true }, signal);
       if (!project.head) throw localizedError("请先完成建模", "Build a model first");
       const model = await call("export", { projectId: project.id, modelFile: project.modelFile,
-        revision: project.head, format: "step" }, signal);
+        revision: project.head, format: "step", fromWorkbench: true }, signal);
       signal?.throwIfAborted();
       await launch(app.name, executable, model.path);
       return { application: app.id, modelFile: model.modelFile, revision: model.revision, path: model.path };

@@ -68,6 +68,69 @@ test("two independent builds overlap and preserve foreground edits, selection an
   }
 });
 
+test("workbench operations follow the selected workspace while the design keeps its conversation", async t => {
+  const { worker, base } = await design(t);
+  const { projectId } = base;
+  const sessionId = "shared";
+  await worker.call("bind", { projectId, sessionId });
+  const work = { ...base, fromWorkbench: true, preserveSelection: true };
+  const built = await worker.call("execute", { ...work, operations: [
+    { op: "upsert", command: "part.box", id: "block", name: "Block", inputs: { length: 10, width: 6, height: 4 } },
+  ] });
+  const original = { ...work, expectedRevision: built.head };
+  const objectId = built.context.objects[0].id;
+  await worker.call("set_context", { ...original, patch: { focused: objectId } });
+  const fork = await worker.call("workspace", { ...original, action: "fork", name: "B", preserveSelection: false });
+  const branch = { ...original, modelFile: fork.modelFile };
+  assert.equal(fork.head, original.expectedRevision);
+  assert.equal(fork.activeSessionId, sessionId);
+  assert.equal(fork.context.focused, null);
+  for (const method of ["get", "scene", "process_history", "preview_file", "set_context", "undo", "compare",
+    "execute", "apply_panel", "geometry_annotation", "measure", "export"]) {
+    await assert.rejects(worker.call(method, { ...original, objectId, patch: { selection: [] } }),
+      { code: "WORKSPACE_CONFLICT", status: 409 });
+  }
+  const trial = await worker.call("validate_commands", { ...original, fromWorkbench: false,
+    operations: [{ op: "upsert", command: "part.translate", id: "move", name: "Move", inputs: { body: "@block", by: [2, 0, 0] } }] });
+  assert.equal(trial.modelFile, original.modelFile);
+  assert.equal((await worker.call("get", { projectId })).modelFile, branch.modelFile);
+  const restored = await worker.call("select_model", original);
+  assert.equal(restored.activeSessionId, sessionId);
+  assert.equal(restored.context.focused, objectId);
+  assert.equal(restored.head, 1);
+  await assert.rejects(worker.call("geometry_annotation", { ...branch, objectId }), { code: "WORKSPACE_CONFLICT" });
+  assert.equal((await worker.call("geometry_annotation", { ...original, objectId })).objectId, objectId);
+
+  const manage = action => worker.call("workspace", { ...branch, action, preserveSelection: false });
+  await assert.rejects(manage("archive"), { code: "WORKSPACE_CONFLICT" });
+  await worker.call("select_model", branch);
+  const archived = await manage("archive");
+  assert.equal(archived.modelFile, original.modelFile);
+  assert.equal(archived.models.find(model => model.modelFile === branch.modelFile).workspace.archived, true);
+  await manage("reopen");
+  const reopened = await worker.call("select_model", branch);
+  assert.equal(reopened.workspace.archived, false);
+  const adopted = await manage("adopt");
+  assert.equal(adopted.modelFile, original.modelFile);
+  assert.equal(adopted.head, 2);
+  assert.equal(adopted.activeSessionId, sessionId);
+  assert.equal((await worker.call("get", { ...branch, fromWorkbench: false })).head, 1);
+});
+
+test("a workbench build cannot publish after the user switches to another workspace", async t => {
+  const { worker, base, build, ready, release } = await design(t);
+  await worker.call("build", { ...base, modelFile: "other.smp", preserveSelection: true, source, parameters: { length: 8 } });
+  const rejected = assert.rejects(build({ ...base, fromWorkbench: true }, 20), { code: "WORKSPACE_CONFLICT" });
+  await ready(base);
+  await worker.call("select_model", { projectId: base.projectId, modelFile: "other.smp", fromWorkbench: true });
+  await release();
+  await rejected;
+  assert.equal((await worker.call("get", base)).head, 0);
+  const active = await worker.call("get", { projectId: base.projectId });
+  assert.equal(active.modelFile, "other.smp");
+  assert.equal(active.head, 1);
+});
+
 test("a foreground edit wins against a stale build on the same model", async t => {
   const { worker, base, build, ready, release } = await design(t);
   const rejected = assert.rejects(build(base, 10), error => error.code === "REVISION_CONFLICT" &&

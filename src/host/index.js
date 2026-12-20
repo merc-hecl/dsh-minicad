@@ -266,8 +266,8 @@ export async function apply(ctx, config = {}) {
     if (method === "status") {
       const p = await call("get", { projectId: args.projectId });
       await alignDirectory(p, signal);
-      const current = [...jobs].filter(job => job.projectId === p.id);
-      const userJob = current.some(job => job.actor === "user" && job.modelFile === p.modelFile);
+      const current = [...jobs].filter(job => job.projectId === p.id && job.modelFile === p.modelFile);
+      const userJob = current.some(job => job.actor === "user");
       const agentRunning = !!p.activeSessionId && (ctx.agents.get(p.activeSessionId)?.status === "running" ||
         current.some(job => job.contextId === "agent:" + p.activeSessionId));
       const error = lastError.get(p.activeSessionId);
@@ -293,6 +293,7 @@ export async function apply(ctx, config = {}) {
     }
     if (method === "cancel") {
       const project = await call("get", { projectId: args.projectId });
+      if (args.actor === "user" && args.modelFile !== project.modelFile) return { cancelled: false };
       if (args.actor !== "user" && !project.sessions.includes(args.sessionId))
         throw localizedError("会话不属于当前设计", "Session does not belong to this design");
       for (const job of jobs) {
@@ -384,7 +385,7 @@ export async function apply(ctx, config = {}) {
   });
   route("/api/minicad/checkpoint", ["GET"], async (request) => {
     const params = Object.fromEntries(new URL(request.url).searchParams);
-    const preview = await call("checkpoint_file", params, request.signal);
+    const preview = await call("checkpoint_file", { ...params, fromWorkbench: true }, request.signal);
     return new Response(Readable.toWeb(createReadStream(preview.path, { signal: request.signal })), { headers: {
       "content-type": "application/octet-stream", "content-length": String(preview.byteLength), "cache-control": "no-store",
     } });
