@@ -19,7 +19,7 @@ Create geometry, edit features and export files directly in the workbench. Give 
 - **Collaborative edits** — Select a part, face or edge to request a change or edit the related dimensions directly. You and the agent share geometry references, parameter constraints and design revisions.
 - **Multi-object design** — Organize solids, surfaces, curves, sketches and datums into components. The workbench and each agent session have separate active models, selections, visibility and edit contexts. Snap to geometry, move, rotate and edit dimensions on the canvas.
 - **Parametric design** — Rebuild dependent features, inspect the impact of edits and repair geometry references. Undo and redo edits, roll back to insert features, suppress or reorder features and switch outputs.
-- **Engineering workspaces** — Fork a revision, inspect part properties and dependencies, evaluate parameter batches and compare or adopt results.
+- **Engineering workspaces** — Fork a revision, inspect part properties and dependencies, evaluate parameter batches and compare revisions within a workspace.
 - **Inspect and measure** — Solid, wireframe and transparent display, part visibility, sections and exploded views. Measure faces, edges and distances, reference selected geometry in requests, and check part clearance or interference.
 - **Review revisions and processes** — Branch, switch and restore revisions in the version tree. Review modeling steps and geometry differences.
 - **Manage designs and conversations** — Share a design across conversations and read their history; save an independent copy or generate model variants.
@@ -87,7 +87,7 @@ While an agent models, you can select, measure, preview, edit and switch models 
 
 Select a revision in Version history and choose **Fork workspace**. Switch workspaces from the workspace menu in Version history. Each workspace keeps its own model, revision history, part visibility and selection. The parts tree, modeling commands, parameters, measurements, undo and redo operate only on the current workspace. Once it has at least two revisions, **Compare versions** lets you choose a base and target from its history.
 
-Workspaces in a design share conversations and message drafts. Geometry references in drafts remain tied to their original workspace. Switch back to send them or remove them and select geometry in the current workspace. Agents and scripts can explicitly compare geometry across workspaces. **Adopt revision** adds a revision to the source model if it is still at the fork point. Archiving retains files and history. Select an archived workspace to reopen it.
+Workspaces in a design share conversations and message drafts. Geometry references in drafts remain tied to their original workspace. Switch back to send them or remove them and select geometry in the current workspace. Agents and scripts can explicitly compare geometry across workspaces. Archiving retains files and history. Select an archived workspace to reopen it.
 
 In **More → Parameters and formulas**, select a parameter to see its value, limits and associated objects. Expand **Units and constraints** to change units, ranges and integer constraints. Open **Derived parameters** to edit expressions. **Dependencies and trials** shows the impact of a parameter change. For an independent parameter on a solid, enter values separated by spaces or commas. **Evaluate batch** reports the volume for each value. Each case starts from the same revision and leaves history unchanged.
 
