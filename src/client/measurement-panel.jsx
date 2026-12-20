@@ -21,7 +21,7 @@ function DistanceRow({ label, value, unit, approximate, title }) {
   </dd></>;
 }
 
-export function MeasurementPanel({ targets, onClose, project, request, onResult, t }) {
+export function MeasurementPanel({ targets, size, onClose, project, request, onResult, t }) {
   const [state, setState] = useState({});
   const key = targets.map(target => target.reference).join("|");
   useEffect(() => {
@@ -50,6 +50,13 @@ export function MeasurementPanel({ targets, onClose, project, request, onResult,
       if (!settled) void request("cancel_measurement", { measurementId }).catch(() => {});
     };
   }, [key, project.id, project.modelFile, project.head]);
+  if (!targets.length) return <GeometryPanel title={t("boundingDimensions")} onClose={onClose} t={t}>
+    <dl className="mc-measurement-values mc-measurement-properties">
+      {axes.map((axis, i) => <React.Fragment key={axis}>
+        <dt>{axis.toUpperCase()}</dt><dd>{number(size[i])} mm</dd>
+      </React.Fragment>)}
+    </dl>
+  </GeometryPanel>;
   const current = state.key === key ? state : { loading: true };
   const { geometry } = current;
   const [minimum, maximum] = current.items || [];

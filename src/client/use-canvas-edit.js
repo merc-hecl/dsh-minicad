@@ -107,6 +107,8 @@ export function useCanvasEdit({ project, workspace, preview, enabled, disabled, 
   if (!active) return null;
   const ranges = preview?.ranges ?? workspace.scene?.ranges ?? [];
   const measured = ranges.find(r => r.id === data.selected?.id);
+  const outputPicked = data.targets.length > 0 && data.targets.length === data.picks.length;
+  const canMeasure = data.picks.length ? outputPicked && data.picks.length <= 2 : !!measured;
   const selectedGeometry = geometry?.id === reference || geometry?.error ? geometry : null;
   const matched = trace?.status === "resolved" ? fields.filter(field =>
     field.parameterIds.some(id => trace.independent.includes(id))) : [];
@@ -128,7 +130,7 @@ export function useCanvasEdit({ project, workspace, preview, enabled, disabled, 
   }
   const hasChanges = fields.some(f => Object.hasOwn(draft, f.id) && (draft[f.id] === "" ||
     (typeof f.value === "number" ? Number(draft[f.id]) : draft[f.id]) !== f.value));
-  return { ...data, fields, measured, related, trace, tracing: inspect && !trace && !disabled, matched, geometry: selectedGeometry,
+  return { ...data, fields, measured, outputPicked, canMeasure, related, trace, tracing: inspect && !trace && !disabled, matched, geometry: selectedGeometry,
     view, tr, language, project, draft, setDraft, preview, locked, panel, focus, open, directPick, setDirectPick,
     dimensions, labels, setLabels, update, fit, hasChanges,
     travel: method => publish(method, {}),

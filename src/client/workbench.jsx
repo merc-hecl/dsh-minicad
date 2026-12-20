@@ -554,15 +554,16 @@ export function Workbench({
   const activeTab = commandTab === "history" && !design?.featureModel?.features.length ||
     commandTab === "properties" && !project?.context.active ? "catalog" : commandTab;
   const scenePicking = commandsVisible ? commandPicking : !!canvas && selecting && canvas.panel !== "parameters";
-  const outputPicked = selecting && canvas?.targets.length > 0 && canvas.targets.length === canvas.view.selection.length;
-  const selectionTool = outputPicked && (canvas.panel === "annotation" || canvas.panel === "measure" && canvas.targets.length <= 2)
+  const floatingPanel = canvas?.panel === "measure" || canvas?.panel === "annotation";
+  const sidePanel = floatingPanel ? null : canvas?.panel;
+  const selectionTool = selecting && floatingPanel && (canvas.panel === "measure" ? canvas.canMeasure : canvas.outputPicked)
     ? canvas.panel : null;
   useEffect(() => {
-    if (!selectionTool && (canvas?.panel === "annotation" || canvas?.panel === "measure" && canvas.view.selection.length)) canvas.open(null);
-  }, [selectionTool, canvas?.panel, canvas?.view.selection.length]);
+    if (floatingPanel && !selectionTool) canvas.open(null);
+  }, [floatingPanel, selectionTool]);
   useEffect(() => {
-    if (canvas?.panel && (narrow || selecting && layoutWidth === "medium")) setPanelCollapsed(true);
-  }, [canvas?.panel, layoutWidth, selecting]);
+    if (sidePanel && (narrow || selecting && layoutWidth === "medium")) setPanelCollapsed(true);
+  }, [sidePanel, layoutWidth, selecting]);
   function openCommands(tab, feature) {
     setParameterPanelOpen(false); setViewOpen(false); setRecordOpen(false);
     setSelecting(false);
@@ -689,7 +690,7 @@ export function Workbench({
       className="mc-workbench"
       data-layout-width={layoutWidth}
       data-selecting={selecting || undefined}
-      data-canvas-panel={!selectionTool && canvas?.panel || undefined}
+      data-canvas-panel={sidePanel || undefined}
       data-project-panel-collapsed={sidebarCollapsed || undefined}
       data-version-library-open={versionLibraryOpen || undefined}
       data-session-record-open={recordOpen || undefined}
@@ -801,7 +802,7 @@ export function Workbench({
         }}
         selectionTools={selectionTool && <div className="mc-selection-body">
           {selectionTool === "measure" ?
-            <MeasurementPanel targets={canvas.targets} onClose={() => canvas.open(null)} project={project}
+            <MeasurementPanel targets={canvas.targets} size={canvas.measured?.size} onClose={() => canvas.open(null)} project={project}
               request={request} onResult={setMeasurementResult} t={t} /> :
             <GeometryReferencePanel targets={canvas.targets} busy={busy} error={error} onClose={() => canvas.open(null)}
               onRemove={reference => workspace.update({ selection: canvas.view.selection.filter((_, i) => canvas.targets[i].reference !== reference) })}
@@ -896,8 +897,8 @@ export function Workbench({
       )}
       {canvas && selecting && !parameterPanelVisible && <CanvasBar canvas={canvas} commands={openCommands}
         reference={references ? referenceSelection : null} clear={clearGeometrySelection} exit={exitSelection} />}
-      {canvas?.panel && !selectionTool && canvas.panel !== "parameters" && <CanvasPanel
-        key={measurementKey + canvas.panel + (canvas.focus ?? "")} canvas={canvas} commands={openCommands}
+      {sidePanel && sidePanel !== "parameters" && <CanvasPanel
+        key={measurementKey + sidePanel + (canvas.focus ?? "")} canvas={canvas} commands={openCommands}
         selectObject={() => setSelecting(true)} />}
       {commandsVisible && <CommandPanel tab={activeTab} setTab={setCommandTab} key={measurementKey} project={project} language={language} request={request} t={t}
         disabled={busy || project.workingTreeChanged}

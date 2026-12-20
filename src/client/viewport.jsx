@@ -967,7 +967,7 @@ export function Viewport({ id, active = true, presentation = "workbench", sideba
   useEffect(() => { runtime.current?.setActive(active); }, [active]);
   useLayoutEffect(() => {
     runtime.current?.positionSelection();
-  }, [sidebarCollapsed, targets, selecting]);
+  }, [sidebarCollapsed, targets, selecting, !!selectionTools]);
   useEffect(() => {
     const s = runtime.current;
     if (!s) return;

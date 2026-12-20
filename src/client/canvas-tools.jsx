@@ -40,10 +40,9 @@ function Ruler({ size }) {
 }
 
 export function CanvasBar({ canvas: c, commands, reference, clear, exit }) {
-  const { tr, selected, picks, targets, view } = c;
+  const { tr, selected, picks, view } = c;
   const count = picks.length;
   const part = picks[0];
-  const output = count > 0 && targets.length === count;
   const parts = count > 1 ? [count + tr(" 项选择"," selected"), ...picks.map(p => p.label)]
     : selected ? selectionParts(c, part) : [];
   const title = parts.join(" · ");
@@ -56,12 +55,12 @@ export function CanvasBar({ canvas: c, commands, reference, clear, exit }) {
           <span key={i}>{i > 0 && " · "}{text}</span>) : title}</span>
       </Action>
       <Action icon={IconContextInjectionOutlineRegular} label={tr("引用到对话","Add to chat")} disabled={!reference} onClick={reference} />
-      {((output && count <= 2) || (!part && c.measured)) &&
+      {c.canMeasure &&
         <Action icon={Ruler} label={tr("测量","Measure")} pressed={c.panel === "measure"} onClick={() => toggle("measure")} />}
       {count < 2 && !!c.fields.length &&
         <Action icon={IconSlidersTwoOutlineRegular} label={tr("调整尺寸","Adjust dimensions")} onClick={() => c.open("parameters")} />}
       <ToolMenu label={tr("更多","More")} actions={[
-        output && { id: "annotation", label: tr("添加标注","Annotate"), selected: c.panel === "annotation", disabled: !reference, run: () => toggle("annotation") },
+        c.outputPicked && { id: "annotation", label: tr("添加标注","Annotate"), selected: c.panel === "annotation", disabled: !reference, run: () => toggle("annotation") },
         c.pair && { id: "fit", label: tr("装配检查","Fit check"), run: () => c.open("fit") },
         part && { id: "parent", label: tr("选中整个零件","Select whole part"), run: () => c.update({ focused: selected.id }) },
         { id: "properties", label: tr("对象属性","Object properties"), run: () => commands("properties") },
@@ -148,7 +147,7 @@ function ObjectList({ canvas: c, commands, selectObject }) {
 export function CanvasPanel({ canvas: c, commands, selectObject }) {
   const { tr, panel } = c;
   const title = { details: c.selected?.name, objects: tr("零件树","Parts tree"),
-    measure: tr("包围盒尺寸","Bounding dimensions"), fit: tr("装配检查","Fit check") }[panel];
+    fit: tr("装配检查","Fit check") }[panel];
   if (!title) return null;
   return <section className="mc-panel mc-parameter-panel mc-canvas-panel" aria-label={title}>
     <header className="mc-view-header">
@@ -159,9 +158,6 @@ export function CanvasPanel({ canvas: c, commands, selectObject }) {
     </header>
     <div className="mc-panel-scroll mc-canvas-list" key={panel}>
       {panel === "fit" && <Fit canvas={c} />}
-      {panel === "measure" && c.measured?.size.map((length,i) => <div key={i} className="mc-canvas-pair">
-        <span>{"XYZ"[i]}</span><span>{fmt(length)} mm</span>
-      </div>)}
       {panel === "details" && <>
         <GeometryDetails canvas={c} />
         {c.tracing && <StateDot state="ongoing" />}

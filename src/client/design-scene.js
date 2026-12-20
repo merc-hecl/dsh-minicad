@@ -24,8 +24,8 @@ export function selectionPatch(view, hit, extend, direct) {
 export function sceneTargets(ranges, view) {
   const focus = ranges.find(item => item.id === view.focused);
   if (focus) return [
-    { kind: "faces", index: focus.faceStart, count: focus.faceCount, whole: true },
-    { kind: "edges", index: focus.edgeStart, count: focus.edgeCount, whole: true },
+    { kind: "faces", index: focus.faceStart, count: focus.faceCount, whole: true, point: focus.center },
+    { kind: "edges", index: focus.edgeStart, count: focus.edgeCount, whole: true, point: focus.center },
   ].filter(target => target.count);
   return view.selection.flatMap(pick => {
     const range = ranges.find(item => item.id === pick.object);
