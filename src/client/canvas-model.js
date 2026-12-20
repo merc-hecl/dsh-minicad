@@ -1,16 +1,14 @@
 import { adjustmentFields } from "../shared/parameter-panel.js";
 import { geometryReference, geometryLabel, defaultIdFormats } from "../shared/geometry-ids.js";
 
-export function outputTargets(design, context) {
-  const output = design.featureModel?.output ?? "base";
-  return context.selection.flatMap(pick => {
-    if (pick.ref !== output) return [];
-    const part = design.parts?.[pick.item ?? 0];
-    const start = part?.[pick.kind === "faces" ? "faceStart" : "edgeStart"] ?? 0;
-    const index = start + pick.index;
-    return [{ ...pick, index, entityName: part?.name,
-      label: geometryLabel(pick.kind,index,design.geometryIds ?? defaultIdFormats), reference: geometryReference(design.geometryScope, design.revision, pick.kind, index) }];
-  });
+export function geometryTarget(design, pick) {
+  const output = pick.ref === (design.featureModel?.output ?? "base");
+  const part = output ? design.parts?.[pick.item ?? 0] : null;
+  const start = part?.[pick.kind === "faces" ? "faceStart" : "edgeStart"] ?? 0;
+  const index = start + pick.index;
+  return { ...pick, index, entityName: part?.name,
+    label: geometryLabel(pick.kind, index, design.geometryIds ?? defaultIdFormats),
+    reference: output ? geometryReference(design.geometryScope, design.revision, pick.kind, index) : null };
 }
 
 export function defaultVisibility(view) {
@@ -42,10 +40,11 @@ export function canvasModel(project, language) {
     return { ...field, step, partGroup, object: owner?.id, title: field.label[language] ?? field.label.en };
   });
   const related = new Set(fields.filter(f => selected && f.object === selected.id).map(f => f.id));
-  const targets = outputTargets(project.design, view);
+  const picks = view.selection.map(pick => geometryTarget(project.design, pick));
+  const targets = picks.filter(pick => pick.reference);
   const pair = view.selection.length === 2 && targets.length === 2 && targets[0].object !== targets[1].object &&
     targets.map(t => objects.find(o => o.id === t.object)?.partId);
-  return { model, fields, objects, selected, related, targets, pair: pair && pair.every(Boolean) ? pair : null };
+  return { model, fields, objects, selected, related, picks, targets, pair: pair && pair.every(Boolean) ? pair : null };
 }
 
 function geometryName(tr, geometry, part) {
@@ -56,13 +55,14 @@ function geometryName(tr, geometry, part) {
   return part.kind === "faces" ? tr("面","Face") : tr("边","Edge");
 }
 
-export function selectionLabel(c, part) {
-  if (!part) return c.selected.name;
+export function selectionParts(c, part) {
+  if (!part) return [c.selected.name];
   const geometry = c.view.selection.length === 1 ? c.geometry : null;
   const diameter = geometry?.radius != null && ["cylinder", "circle", "sphere"].includes(geometry.type)
     ? "Ø" + +(geometry.radius * 2).toFixed(4) + " mm" : null;
   const name = c.objects.find(o => o.id === part.object)?.name;
-  return [name, geometryName(c.tr, geometry, part), diameter].filter(Boolean).join(" · ");
+  const detail = [geometryName(c.tr, geometry, part), diameter].filter(Boolean).join(" · ");
+  return [name, detail, part.label].filter(Boolean);
 }
 
 export function selectionReferences(canvas) {
@@ -73,6 +73,6 @@ export function selectionReferences(canvas) {
   if (!targets.length) return [{ ...base, kind: "object", objectId: selected.id, label: selected.name }];
   return targets.map(part => ({
     ...base, kind: part.kind, reference: part.reference,
-    label: selectionLabel(canvas, part) + (targets.length > 1 ? " " + part.label : ""),
+    label: selectionParts(canvas, part).join(" · "),
   }));
 }

@@ -9,6 +9,7 @@ import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { pointerModality } from "@deepseek-ai/dsh-client-ui-primitives";
 import { ViewCube } from "./view-cube.jsx";
 import { sceneHit } from "./design-scene.js";
+import { geometryTarget } from "./canvas-model.js";
 import { addHighlights, clearHighlights } from "./selection-highlight.js";
 import { addGroundShadow, addModelLights, defaultSurfaceColor, edgeColor, edgeOpacity, modelSurface, surfaceColorUpdater, surfaceGeometry } from "./model-surface.js";
 
@@ -26,7 +27,7 @@ const diffColors = {
   added: [0x16834a, 0x61d994], removed: [0xc33a48, 0xff7b86], unchanged: [0x94a0b0, 0x8f9caf],
 };
 
-export function Viewport({ id, active = true, presentation = "workbench", sidebarCollapsed = false, frameKey, design, diff, wire, transparent = false, resetToken, targets = [], measurementResult, selectionTools, selectionInstant, canvasEdit, manipulator, snapRanges, pickingDisabled, onPick, selecting = false, section = null, explode = 0, explodeAxis = "radial", followPreview = true, onError, t }) {
+export function Viewport({ id, active = true, presentation = "workbench", sidebarCollapsed = false, frameKey, design, sourceDesign, diff, wire, transparent = false, resetToken, targets = [], measurementResult, selectionTools, selectionInstant, canvasEdit, manipulator, snapRanges, pickingDisabled, onPick, selecting = false, section = null, explode = 0, explodeAxis = "radial", followPreview = true, onError, t }) {
   const mount = useRef(null);
   const runtime = useRef(null);
   const cube = useRef(null);
@@ -35,7 +36,7 @@ export function Viewport({ id, active = true, presentation = "workbench", sideba
   const [scale, setScale] = useState(null);
   const floating = useRef(null);
   const selectionProps = useRef(null), snapMarker = useRef(null);
-  selectionProps.current = { design, browsing: !!canvasEdit, directPick: canvasEdit?.directPick, snapRanges, selecting, targets, onPick, pickingDisabled };
+  selectionProps.current = { design, sourceDesign, browsing: !!canvasEdit, directPick: canvasEdit?.directPick, snapRanges, selecting, targets, onPick, pickingDisabled, t };
   useEffect(() => {
     const el = mount.current;
     const contained = presentation === "record";
@@ -387,13 +388,13 @@ export function Viewport({ id, active = true, presentation = "workbench", sideba
       const element = partHover.current;
       if (!element) return;
       const hit = hoverAllowed && !state.diffActive ? pickTarget(surfaceHit, rect) : null;
-      const { browsing, directPick, targets } = selectionProps.current;
+      const { sourceDesign, browsing, directPick, targets, t } = selectionProps.current;
       if (!hit || !browsing || targets.length) setHover(null);
       else if (directPick || directModifier || !hit.range.faceCount) setHover({ kind: hit.kind, index: hit.sceneIndex, hover: true });
       else setHover({ kind: "faces", index: hit.range.faceStart, count: hit.range.faceCount, hover: true });
       element.hidden = !hit;
       if (!hit) return;
-      const name = hit.range.name;
+      const name = [hit.range.name, t(hit.kind), geometryTarget(sourceDesign, hit).label].filter(Boolean).join(" · ");
       if (element.textContent !== name) element.textContent = name;
       const viewport = el.getBoundingClientRect();
       const width = element.offsetWidth, height = element.offsetHeight;

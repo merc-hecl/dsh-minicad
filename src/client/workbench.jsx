@@ -761,6 +761,7 @@ export function Workbench({
         frameKey={frameKey}
         sidebarCollapsed={sidebarCollapsed}
         design={displayedDesign}
+        sourceDesign={project?.design}
         diff={displayedDiff}
         wire={wire}
         transparent={!diffOpen && transparent}

@@ -226,7 +226,11 @@ html[data-input-modality="keyboard"] :is(.mc-native-input, .mc-version-library, 
   }
 }
 .mc-canvas-bar button { flex: none; white-space: nowrap; }
-.mc-canvas-bar .mc-object-name { max-width: 260px; font-size: 13px; }
+.mc-canvas-bar .mc-object-name { max-width: 340px; min-width: 0; font-size: 13px; }
+.mc-canvas-bar .mc-object-name:has(> span) { display: flex; }
+.mc-canvas-bar .mc-object-name > span { overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+.mc-canvas-bar .mc-object-name > span:first-child { flex: 1 1 0; }
+.mc-canvas-bar .mc-object-name > span:last-child { flex: none; }
 .mc-object-name { display: block; overflow: hidden; max-width: 124px; text-overflow: ellipsis; white-space: nowrap; }
 .mc-canvas-panel { transition: opacity var(--mc-motion-fast) var(--mc-ease-out), transform var(--mc-motion-panel) var(--mc-ease-out); }
 @starting-style {

@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import { Button, Input, Tooltip, StateDot, IconCloseOutlineRegular,
   IconEyeOutlineRegular, IconEyeOffOutlineRegular, IconLayersOutlineRegular, IconContextInjectionOutlineRegular, IconSlidersTwoOutlineRegular,
   DisclosureRow, IconRefreshOutlineRegular } from "@deepseek-ai/dsh-client-ui-primitives";
-import { selectionLabel } from "./canvas-model.js";
+import { selectionParts } from "./canvas-model.js";
 import { ToolMenu } from "./tool-menu.jsx";
 const fmt = n => Number(n.toFixed(4));
 const vector = v => v.map(fmt).join(", ");
@@ -40,12 +40,14 @@ function Ruler({ size }) {
 }
 
 export function CanvasBar({ canvas: c, commands, reference, clear, exit }) {
-  const { tr, selected, targets, view } = c;
-  const count = view.selection.length;
-  const part = view.selection[0];
+  const { tr, selected, picks, targets, view } = c;
+  const count = picks.length;
+  const part = picks[0];
   const output = count > 0 && targets.length === count;
   const direct = tr("直选面与边","Pick faces and edges directly");
-  const title = count > 1 ? count + tr(" 项选择"," selected") : selected && selectionLabel(c, part);
+  const parts = count > 1 ? [count + tr(" 项选择"," selected"), ...picks.map(p => p.label)]
+    : selected ? selectionParts(c, part) : [];
+  const title = parts.join(" · ");
   const measure = tr("测量","Measure");
   const adjust = tr("调整尺寸","Adjust dimensions");
   const add = tr("引用到对话","Add to chat");
@@ -54,7 +56,8 @@ export function CanvasBar({ canvas: c, commands, reference, clear, exit }) {
     {!selected ? <Action icon={IconLayersOutlineRegular} label={direct} pressed={c.directPick}
       onClick={() => c.setDirectPick(!c.directPick)}>{direct}</Action> : <>
       <Action icon={IconLayersOutlineRegular} label={title} pressed={c.panel === "details"} onClick={() => toggle("details")}>
-        <span className="mc-object-name">{title}</span>
+        <span className="mc-object-name">{count === 1 ? parts.map((text, i) =>
+          <span key={i}>{i > 0 && " · "}{text}</span>) : title}</span>
       </Action>
       <Action icon={IconContextInjectionOutlineRegular} label={add} disabled={!reference} onClick={reference}>
         <span className="mc-action-label">{add}</span>

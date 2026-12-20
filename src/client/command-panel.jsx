@@ -513,7 +513,7 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
             {activeObject && <ObjectMetadata key={project.head + ":" + activeObject.id} model={model} object={activeObject}
               run={run} tr={tr} openFeature={openFeature} locked={locked} language={language}
               controls={controls} adjustDimensions={adjustDimensions} openParameter={openParameter} />}
-            <ObjectProperties view={view} scene={scene} features={features} openFeature={openFeature} update={update} tr={tr} />
+            <ObjectProperties view={view} scene={scene} design={project.design} features={features} openFeature={openFeature} update={update} tr={tr} />
             {activeObject?.type === "Part" && <ObjectMeasurements key={activeObject.id} design={project.design}
               object={activeObject} run={run} tr={tr} Picker={Picker} locked={locked} />}
         </> : tab === "catalog" ?

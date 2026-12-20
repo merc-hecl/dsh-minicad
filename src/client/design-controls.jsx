@@ -1,4 +1,4 @@
-import { sourceFeature } from "./canvas-model.js";
+import { geometryTarget, sourceFeature } from "./canvas-model.js";
 import React, { useLayoutEffect, useRef, useState } from "react";
 import { Button, DisclosureRow, IconFolderOpenRegular, IconFolderCloseRegular, Input, Switch } from "@deepseek-ai/dsh-client-ui-primitives";
 
@@ -92,7 +92,7 @@ export function DesignTree({ components, features, view, openFeature, update, ru
   </div>;
 }
 
-export function ObjectProperties({ view, scene, features, openFeature, tr, update }) {
+export function ObjectProperties({ view, scene, design, features, openFeature, tr, update }) {
   const active = view.objects.find(obj => obj.id === view.active);
   if (!active) return null;
   const object = scene?.ranges.find(obj => obj.id === active.id);
@@ -111,7 +111,7 @@ export function ObjectProperties({ view, scene, features, openFeature, tr, updat
     {!!view.selection.length && <div className="mc-command-actions">
       {view.selection.map((pick, index) =>
         <Button variant="outline" size="sm" key={index} onClick={() => update({ selection: view.selection.filter(p => p !== pick) })}>
-          {pick.ref} · {pick.kind === "faces" ? "F" : "E"}-{pick.index + 1} ×
+          {pick.ref} · {geometryTarget(design, pick).label} ×
         </Button>)}
     </div>}
   </div>;
