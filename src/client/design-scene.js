@@ -2,6 +2,18 @@ import { useEffect, useMemo, useState } from "react";
 
 const offset = kind => kind === "faces" ? "face" : "edge";
 
+export function sceneTargets(ranges, view) {
+  const focus = ranges.find(item => item.id === view.focused);
+  if (focus) return [
+    { kind: "faces", index: focus.faceStart, count: focus.faceCount, whole: true },
+    { kind: "edges", index: focus.edgeStart, count: focus.edgeCount, whole: true },
+  ].filter(target => target.count);
+  return view.selection.flatMap(pick => {
+    const range = ranges.find(item => item.id === pick.object);
+    return range ? [{ ...pick, index: pick.index + range[offset(pick.kind) + "Start"] }] : [];
+  });
+}
+
 export function useDesignScene(project, setProject, enabled, request, showError) {
   const [scene, setScene] = useState(null);
   const [snapping, setSnapping] = useState(true);
@@ -18,15 +30,7 @@ export function useDesignScene(project, setProject, enabled, request, showError)
     return () => controller.abort();
   }, [request, key]);
   const current = key && scene?.key === key ? scene : null;
-  const focus = current?.ranges.find(item => item.id === view.focused);
-  const targets = useMemo(() => !current ? [] : focus?.faceCount
-    ? [focus.edgeCount
-      ? { kind: "edges", index: focus.edgeStart, count: focus.edgeCount, whole: true }
-      : { kind: "faces", index: focus.faceStart, count: focus.faceCount, whole: true }]
-    : view.selection.flatMap(pick => {
-    const range = current.ranges.find(item => item.id === pick.object);
-    return range ? [{ ...pick, index: pick.index + range[offset(pick.kind) + "Start"] }] : [];
-  }), [current, view, focus]);
+  const targets = useMemo(() => current ? sceneTargets(current.ranges, view) : [], [current, view]);
   async function update(patch) {
     try {
       const { viewVersion, ...context } = await request("set_context", { ...target, patch });

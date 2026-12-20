@@ -8,6 +8,7 @@ import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { pointerModality } from "@deepseek-ai/dsh-client-ui-primitives";
 import { ViewCube } from "./view-cube.jsx";
+import { addHighlights, clearHighlights } from "./selection-highlight.js";
 import { addGroundShadow, addModelLights, defaultSurfaceColor, edgeColor, edgeOpacity, modelSurface, surfaceColorUpdater, surfaceGeometry } from "./model-surface.js";
 
 function scaleStep(value) {
@@ -142,10 +143,7 @@ export function Viewport({ id, active = true, presentation = "workbench", sideba
     }
     state.invalidate = invalidate;
     state.clearPick = () => {
-      for (const item of [...selectionOverlay.children]) {
-        if (item.userData.sharedPosition) item.geometry.deleteAttribute("position");
-        item.geometry.dispose(); item.material.dispose(); selectionOverlay.remove(item);
-      }
+      clearHighlights(selectionOverlay);
       invalidate();
     };
     state.clipTest = point => !state.sectionActive || state.clipping[0].distanceToPoint(point) >= 0;
@@ -324,16 +322,14 @@ export function Viewport({ id, active = true, presentation = "workbench", sideba
         if (element.textContent !== label) element.textContent = label;
       });
     }
-    let hoverRange = null;
-    function hoverPart(range) {
-      if (range === hoverRange) return;
-      hoverRange = range;
-      const { targets, selecting } = selectionProps.current;
-      if (targets.length) return;
-      state.highlightPicks(range && selecting ? [{ kind: "faces", index: range.faceStart, count: range.faceCount, whole: true }] : []);
+    let hoverTarget = null;
+    function setHover(target) {
+      if (target?.kind === hoverTarget?.kind && target?.index === hoverTarget?.index && target?.count === hoverTarget?.count) return;
+      hoverTarget = target;
+      if (!selectionProps.current.targets.length) state.highlightPicks();
     }
     function clearCoordinates() {
-      hoverPart(null);
+      setHover(null);
       cursorOnCanvas = false;
       if (snapMarker.current) snapMarker.current.hidden = true;
       showCoordinates(null);
@@ -397,7 +393,7 @@ export function Viewport({ id, active = true, presentation = "workbench", sideba
       const prefix = hit?.kind === "faces" ? "face" : "edge";
       const range = hit && browsing && selecting && !targets.length && design?.ranges?.find(item =>
         hit.index >= item[prefix + "Start"] && hit.index < item[prefix + "Start"] + item[prefix + "Count"]);
-      hoverPart(range || null);
+      setHover(range ? { kind: "faces", index: range.faceStart, count: range.faceCount, hover: true } : null);
       const name = hit?.entityName;
       element.hidden = !name;
       if (!name) return;
@@ -444,7 +440,7 @@ export function Viewport({ id, active = true, presentation = "workbench", sideba
     let clickStart = null;
     const startPick = (event) => {
       hoverAllowed = false;
-      hoverPart(null);
+      setHover(null);
       if (partHover.current) partHover.current.hidden = true;
       const { selecting, pickingDisabled } = selectionProps.current;
       if (event.button === 0 && selecting && !pickingDisabled)
@@ -461,38 +457,12 @@ export function Viewport({ id, active = true, presentation = "workbench", sideba
       const surfaceHit = raycaster.intersectObject(state.surface, false).find(hit => state.clipTest(hit.point));
       onPick(pickTarget(surfaceHit, rect), start.extend);
     };
-    state.highlightPicks = targets => {
+    state.highlightPicks = () => {
       state.clearPick();
-      const preview = selectionProps.current.design?.previewData;
-      if (!preview || !state.surface) return;
-      for (const { kind, index, count: length = 1, whole } of targets) {
-        let highlight;
-        if (kind === "faces") {
-          let count = 0;
-          for (const owner of preview.faceIndices) if (owner >= index && owner < index + length) count++;
-          const triangles = new Uint32Array(count * 3);
-          let offset = 0;
-          for (let i=0; i<preview.faceIndices.length; i++) if (preview.faceIndices[i] >= index && preview.faceIndices[i] < index + length) {
-            triangles.set(preview.indices.subarray(i*3, i*3+3), offset); offset += 3;
-          }
-          const geometry = new THREE.BufferGeometry();
-          geometry.setAttribute("position", state.surface.geometry.getAttribute("position"));
-          geometry.setIndex(new THREE.BufferAttribute(triangles, 1));
-          highlight = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ color: state.dark ? 0x8fb8ff : 0x518cff, transparent: true, opacity: whole ? 0.12 : 0.62, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1, clippingPlanes: state.clipping }));
-          highlight.userData.sharedPosition = true;
-        } else {
-          const lines = [];
-          for (let i=0; i<preview.edgeIndices.length; i++) if (preview.edgeIndices[i] >= index && preview.edgeIndices[i] < index + length)
-            for (let j=0;j<6;j++) lines.push(preview.edges[i*6+j]);
-          if (!lines.length) continue;
-          const geometry = new LineSegmentsGeometry();
-          geometry.setPositions(lines);
-          highlight = new LineSegments2(geometry, new LineMaterial({ color: state.dark ? 0x8fb8ff : 0x295eae,
-            transparent: true, opacity: whole ? 0.64 : 1, linewidth: whole ? 1.2 : 3, depthWrite: false, clippingPlanes: state.clipping }));
-        }
-        selectionOverlay.add(highlight);
-      }
-      invalidate();
+      const { design, targets, selecting } = selectionProps.current;
+      if (!selecting || !design?.previewData || !state.surface) return;
+      const highlights = !targets.length && hoverTarget ? [hoverTarget] : targets;
+      addHighlights(selectionOverlay, design.previewData, highlights, state, diffColors.added[state.dark ? 1 : 0]);
     };
     state.showMeasurement = items => {
       for (const item of [...measurementOverlay.children]) {
@@ -808,7 +778,11 @@ export function Viewport({ id, active = true, presentation = "workbench", sideba
     const sidebarElement = el.closest(".mc-workbench")?.querySelector(".mc-sidebar");
     if (sidebarElement) selectionObserver.observe(sidebarElement);
     function theme() {
-      state.dark = document.body.hasAttribute("data-ds-dark-theme");
+      const dark = document.body.hasAttribute("data-ds-dark-theme");
+      if (state.dark !== dark) {
+        state.dark = dark;
+        if (selectionOverlay.children.length) state.highlightPicks();
+      }
       model.traverse((o) => {
         if (o.isLineSegments2) {
           o.material.color.set(state.wire
@@ -825,9 +799,6 @@ export function Viewport({ id, active = true, presentation = "workbench", sideba
       });
       model.visible = !state.diffActive;
       gridTheme();
-      selectionOverlay.traverse(item => {
-        if (item.material) item.material.color.set(state.dark ? 0x8fb8ff : item.isLineSegments2 ? 0x295eae : 0x518cff);
-      });
       invalidate();
     }
     state.theme = theme;
@@ -896,9 +867,9 @@ export function Viewport({ id, active = true, presentation = "workbench", sideba
       renderer.domElement.removeEventListener("pointermove", movePointer);
       renderer.domElement.removeEventListener("pointerleave", clearCoordinates);
       renderer.domElement.removeEventListener("pointercancel", cancelPointer);
+      clearHighlights(selectionOverlay);
       for (const root of [scene, gridScene]) {
         root.traverse((o) => {
-          if (o.userData.sharedPosition) o.geometry.deleteAttribute("position");
           o.geometry?.dispose();
           if (Array.isArray(o.material)) o.material.forEach((m) => m.dispose());
           else o.material?.dispose();
@@ -997,7 +968,7 @@ export function Viewport({ id, active = true, presentation = "workbench", sideba
   useEffect(() => { runtime.current?.setActive(active); }, [active]);
   useLayoutEffect(() => {
     runtime.current?.positionSelection();
-  }, [sidebarCollapsed]);
+  }, [sidebarCollapsed, targets, selecting]);
   useEffect(() => {
     const s = runtime.current;
     if (!s) return;
@@ -1042,13 +1013,6 @@ export function Viewport({ id, active = true, presentation = "workbench", sideba
       s.invalidate();
     };
   }, [diff]);
-  useLayoutEffect(() => {
-    const state = runtime.current;
-    if (!state) return;
-    if (!selecting) state.clearCursor();
-    state.highlightPicks(selecting ? targets : []);
-    state.positionSelection();
-  }, [targets, selecting, design?.previewData]);
   useEffect(() => { runtime.current?.showMeasurement(measurementResult); }, [measurementResult]);
   useEffect(() => {
     if (resetToken > 0) runtime.current?.resetView();
@@ -1065,6 +1029,12 @@ export function Viewport({ id, active = true, presentation = "workbench", sideba
     s.applyExplode();
     s.theme();
   }, [wire, design?.previewData]);
+  useEffect(() => {
+    const state = runtime.current;
+    if (!state) return;
+    if (!selecting) state.clearCursor();
+    state.highlightPicks();
+  }, [targets, selecting, design?.previewData, wire, transparent]);
   return (
     <div id={id} ref={mount} aria-hidden={!active} className={`mc-viewport ${selecting ? "mc-selecting" : ""}`} aria-label="3D">
       {!!canvasEdit?.dimensions.length && <CanvasDimensions runtime={runtime} canvas={canvasEdit} />}
