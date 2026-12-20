@@ -140,7 +140,9 @@ test("direct panel adjustments preview without saving, use a fixed baseline, ret
     assert.deepEqual((await readdir(project.directory, { recursive: true })).sort(), entries);
     for (let i = 0; i < files.length; i++) assert.deepEqual(await readFile(join(project.directory, files[i])), before[i]);
     await assert.rejects(worker.call("apply_panel", { ...panelTarget, values: { thickness: 4 } }), error => error.validation?.passed === false);
-    for (const values of [{ thickness: 20 }, { thickness: 8, extra: 1 }])
+    const beyondSlider = await worker.call("preview_panel", { ...panelTarget, values: { thickness: 20 } });
+    near(beyondSlider.review.size[2], 20);
+    for (const values of [{ thickness: "20" }, { thickness: 8, extra: 1 }])
       await assert.rejects(worker.call("apply_panel", { ...target, expectedRevision: 3, panelId, values }));
     await assert.rejects(worker.call("apply_panel", { ...target, expectedRevision: 1, panelId, values: { thickness: 7 } }), error => error.status === 409);
     const unchanged = await worker.call("apply_panel", { ...target, expectedRevision: 3, panelId, values: { thickness: 9 } });

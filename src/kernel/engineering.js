@@ -53,7 +53,7 @@ export function designGraph(model, root, state) {
   if (model.baseRevision) add("feature", "base", model.baseUid, "base");
   for (const p of model.parameters) {
     const key = add("parameter", p.id, p.uid, p.id);
-    Object.assign(nodes.at(-1), { value: p.value, unit: p.unit, definition: p.definition, constraints: p.constraints });
+    Object.assign(nodes.at(-1), { value: p.value, unit: p.unit, definition: p.definition });
     for (const ref of p.dependencies) link("parameter:" + ref, key, "expression");
   }
   for (const item of model.components) add("component", item.id, item.uid, item.name);

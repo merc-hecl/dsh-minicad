@@ -101,6 +101,8 @@ test("public tools read a session, inspect properties and change an independent 
   ] }), error => error.code === "RESERVED_FEATURE_ID" && error.message.includes("base") && !error.message.includes("stderr"));
   assert.ok((await call("cad_feature_operations", {})).operations.includes("properties"));
   assert.ok((await call("cad_feature_operations", { op: "properties" })).schema.required.includes("object"));
+  const { schema } = await call("cad_feature_operations", { op: "set_parameter" });
+  assert.equal(schema.properties.constraints, undefined);
   const graph = await call("cad_graph", { modelFile, root: "parameter:width" });
   assert.equal(graph.nodes.find(n => n.key === "feature:plate").properties.material, "40Cr");
   const face = (await call("cad_query", { ...target, kind: "faces" })).items[0];
@@ -114,6 +116,8 @@ test("public tools read a session, inspect properties and change an independent 
   const { parameterPanel } = await call("cad_read_panel", scope);
   assert.deepEqual(parameterPanel.values, { w: 12 });
   assert.deepEqual(parameterPanel.featureOperations, panel.featureOperations);
+  assert.equal(parameterPanel.fields[0].min, 5);
+  assert.equal(parameterPanel.fields[0].max, 50);
   assert.equal(parameterPanel.id, pub.parameterPanel.id);
   const change = { ...scope, panelId: parameterPanel.id, values: { w: 18 } };
   await assert.rejects(call("cad_preview_panel", { ...change, values: {} }), /values.w: required/);

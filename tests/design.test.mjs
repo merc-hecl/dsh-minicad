@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { createWorker } from "../src/host/worker.js";
 import { decodePreview } from "../src/shared/preview.js";
 import { adjustmentFields, adjustmentRequest } from "../src/shared/parameter-panel.js";
+import { inputBounds, sliderBounds, stepValue } from "../src/client/dimension-input.js";
 import { Store } from "../src/kernel/store.js";
 
 const feature = (id, command, inputs) => ({ op: "upsert", id, name: id, command, inputs });
@@ -136,32 +137,31 @@ test("workbench previews and agent edits share dimension expressions across revi
   assert.equal(restored.design.featureModel.values.h, 4);
 });
 
-test("command bindings and declared limits constrain edits and derived dimensions without a panel", async t => {
+test("command bindings constrain edits and derived dimensions without a panel", async t => {
   const call = await workspace(t);
   const set = (id, value) => ({ op: "set_parameter", id, value });
   const bind = parameter => ({ parameter });
-  const constraints = { exclusiveMin: 0, max: 25 };
   const result = await call("execute", 0, { operations: [
-    { ...set("a", 8), constraints }, set("b", 6), set("c", -4), set("x", 0),
+    set("a", 8), set("b", 6), set("c", -4), set("x", 0),
     set("r", { expression: "a + x" }),
     feature("profile", "sketch.regularPolygon", { radius: bind("r"), sides: bind("b") }),
     feature("solid", "part.extrude", { profile: "@profile", height: bind("c") }),
     feature("moved", "part.translate", { body: "@solid", by: [bind("x"), 0, bind("a")] }),
   ] });
   const fields = new Map(result.dimensionFields.map(field => [field.id, field]));
-  assert.deepEqual(fields.get("a"), { id: "a", ...constraints });
+  assert.equal(fields.has("a"), false);
   assert.equal(fields.get("r").exclusiveMin, 0);
   assert.equal(fields.get("b").integer, true);
   assert.equal(fields.get("b").min, 3);
   assert.equal(fields.get("c").nonzero, true);
   const saved = await call("execute", 1, { operations: [set("a", 25), set("x", -2)] });
   assert.equal(saved.design.featureModel.values.r, 23);
-  assert.deepEqual(saved.design.featureModel.parameters.find(p => p.id === "a").constraints, constraints);
-  for (const [id, value] of [["a", 0], ["a", 26], ["a", { expression: "x" }], ["b", 2], ["b", 3.5], ["c", 0], ["x", -25]]) {
+  await assert.rejects(call("execute", 2, { operations: [{ ...set("a", 26), constraints: { max: 30 } }] }));
+  for (const [id, value] of [["a", 0], ["a", { expression: "x" }], ["b", 2], ["b", 3.5], ["c", 0], ["x", -25]]) {
     await assert.rejects(call("execute", 2, { operations: [set(id, value)], fromWorkbench: true, commit: false }),
       e => ["INVALID_PARAMETER_VALUE", "INVALID_COMMAND_INPUT"].includes(e.code));
   }
-  await assert.rejects(call("execute", 2, { operations: [set("a", -1)] }), /positive number/);
+  await assert.rejects(call("execute", 2, { operations: [set("a", -1)] }), e => e.code === "INVALID_COMMAND_INPUT");
   await assert.rejects(call("validate_commands", 2, { operations: [set("x", -26)] }), e => e.details.featureId === "profile" && e.details.issues[0].key === "radius");
   const current = await call("get", 2);
   assert.equal(current.head, 2);
@@ -173,34 +173,36 @@ test("native dimensions are independent of panel widget bounds across revisions 
   const call = await workspace(t);
   const set = (id, value) => ({ op: "set_parameter", id, value });
   const bind = parameter => ({ parameter });
-  const label = { zh: "高度", en: "Height" };
+  const label = { zh: "半径", en: "Radius" };
   await call("execute", 0, { operations: [
-    { ...set("height", 10), constraints: { exclusiveMin: 0 } }, { ...set("count", 4), constraints: { min: 1, integer: true } }, set("offset", 0), box,
-    feature("position", "part.translate", { body: "@box", by: [bind("offset"), 0, bind("height")] }),
+    set("radius", 10), set("count", 4), set("offset", 0),
+    feature("profile", "sketch.regularPolygon", { radius: bind("radius"), sides: bind("count") }),
+    feature("solid", "part.extrude", { profile: "@profile", height: 5 }),
+    feature("position", "part.translate", { body: "@solid", by: [bind("offset"), 0, 0] }),
   ] });
   await call("publish_panel", 1, { panel: {
     title: label,
     fields: [
       { key: "z", type: "number", label, value: 10, min: 5, max: 15, step: 0.5 },
-      { key: "n", type: "integer", label: { zh: "孔数", en: "Holes" }, value: 4, min: 1, max: 8 },
+      { key: "n", type: "integer", label: { zh: "边数", en: "Sides" }, value: 4, min: 1, max: 8 },
       { key: "x", type: "number", label: { zh: "偏移", en: "Offset" }, value: 0, min: -10 },
     ],
-    featureOperations: [set("height", bind("z")), set("count", bind("n")), set("offset", bind("x"))],
+    featureOperations: [set("radius", bind("z")), set("count", bind("n")), set("offset", bind("x"))],
     checks: [{ measurement: { kind: "count", entityKind: "solids" }, expected: 1 }],
   } });
-  const changed = await call("execute", 1, { operations: [set("height", 20.5), set("count", 20), set("offset", -3)] });
+  const changed = await call("execute", 1, { operations: [set("radius", 20.5), set("count", 20), set("offset", -3)] });
   assert.equal(changed.head, 2);
-  assert.deepEqual(changed.dimensionFields, [{ id: "height", exclusiveMin: 0 }, { id: "count", min: 1, integer: true }]);
+  assert.deepEqual(changed.dimensionFields, [{ id: "radius", exclusiveMin: 0 }, { id: "count", min: 3, integer: true }]);
   for (const value of [0, -1]) {
-    await assert.rejects(call("execute", 2, { operations: [set("height", value)], fromWorkbench: true, commit: false }), /positive number/);
-    await assert.rejects(call("validate_commands", 2, { operations: [set("count", value)] }), /positive integer/);
+    await assert.rejects(call("execute", 2, { operations: [set("radius", value)], fromWorkbench: true, commit: false }), e => e.code === "INVALID_COMMAND_INPUT");
+    await assert.rejects(call("validate_commands", 2, { operations: [set("count", value)] }), e => e.code === "INVALID_COMMAND_INPUT");
   }
-  await assert.rejects(call("execute", 2, { operations: [set("height", { expression: "offset * 2" })] }), /positive number/);
-  await assert.rejects(call("execute", 2, { operations: [set("height", 22), set("count", 2.5)] }), /positive integer/);
+  await assert.rejects(call("execute", 2, { operations: [set("radius", { expression: "offset * 2" })] }), e => e.code === "INVALID_COMMAND_INPUT");
+  await assert.rejects(call("execute", 2, { operations: [set("radius", 22), set("count", 2.5)] }), e => e.code === "INVALID_COMMAND_INPUT");
   const current = await call("get", 2);
   assert.equal(current.head, 2);
   assert.equal(current.workingTreeChanged, false);
-  assert.equal(current.design.featureModel.values.height, 20.5);
+  assert.equal(current.design.featureModel.values.radius, 20.5);
 });
 
 test("transform hides the consumed original in preview and after saving an explicitly shown body", async t => {
@@ -223,7 +225,7 @@ test("dimension edits share bindings, scene previews, checks and revision guards
   const label = { zh: "边长", en: "Side" };
   const bind = parameter => ({ parameter });
   const first = await call("execute", 0, { operations: [
-    { ...set("x", 12), unit: "mm", constraints: { max: 20 }, properties: { label } },
+    { ...set("x", 12), unit: "mm", properties: { label } },
     set("y", 12), set("h", 5), set("double", { expression: "h * 2" }),
     feature("part", "part.box", { length: bind("x"), width: bind("y"), height: bind("double") }),
   ] });
@@ -244,7 +246,9 @@ test("dimension edits share bindings, scene previews, checks and revision guards
   const current = await call("get", 1);
   const [side, height] = adjustmentFields(current);
   assert.deepEqual(side.parameterIds, ["x", "y"]);
-  assert.equal(side.max, 20);
+  assert.deepEqual(inputBounds(side), { min: 0, max: undefined });
+  assert.deepEqual(sliderBounds(side), { min: 5, max: 25 });
+  assert.equal(stepValue(25, side, 1), 25.5);
   assert.equal(side.unit, "mm");
   assert.equal(height.key, "h");
   const preview = await send(current, { side: 14, h: 6 }, false);
@@ -260,13 +264,9 @@ test("dimension edits share bindings, scene previews, checks and revision guards
   const next = await send(changed, { side: 16 }, true);
   assert.deepEqual(next.design.featureModel.values, { x: 16, y: 16, h: 6, double: 12 });
   assert.equal(next.parameterPanel.id, current.parameterPanel.id);
-  const constrained = await call("execute", 3, { operations: [{ ...set("x", 16), constraints: { max: 18 } }] });
-  assert.equal(constrained.parameterPanel.id, current.parameterPanel.id);
-  assert.equal(adjustmentFields(constrained)[0].max, 18);
-  await assert.rejects(send(constrained, { side: 19 }, true));
-  const final = await send(constrained, { side: 17 }, true);
-  assert.equal(final.design.featureModel.values.x, 17);
-  assert.equal(final.design.featureModel.values.h, 6);
+  const final = await send(next, { side: 30 }, true);
+  assert.deepEqual(final.design.featureModel.values, { x: 30, y: 30, h: 6, double: 12 });
+  assert.deepEqual(sliderBounds(adjustmentFields(final)[0]), { min: 5, max: 25 });
 });
 
 test("a replacement assembly hides its pinned input by default and respects explicit visibility", async t => {

@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Button, DisclosureRow, Input, Switch } from "@deepseek-ai/dsh-client-ui-primitives";
+import { Button, DisclosureRow, Input } from "@deepseek-ai/dsh-client-ui-primitives";
 
 function Section({ title, children }) {
   const [open, setOpen] = useState(false);
@@ -41,10 +41,7 @@ export function ObjectMetadata({ model, object, run, tr, openFeature, locked, co
 }
 
 export function ParameterTools({ parameter, target, request, run, tr, language }) {
-  const { id, constraints = {}, definition } = parameter;
-  const [min, setMin] = useState(String(constraints.min ?? ""));
-  const [max, setMax] = useState(String(constraints.max ?? ""));
-  const [integer, setInteger] = useState(!!constraints.integer);
+  const { id, definition } = parameter;
   const [unit, setUnit] = useState(parameter.unit ?? "");
   const [samples, setSamples] = useState("");
   const [items, setItems] = useState([]);
@@ -52,8 +49,6 @@ export function ParameterTools({ parameter, target, request, run, tr, language }
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const numbers = samples.trim().split(/[,，\s]+/).map(Number);
-  const limits = { ...constraints, integer, min: min.trim() ? Number(min) : undefined, max: max.trim() ? Number(max) : undefined };
-  const invalid = [limits.min, limits.max].some(x => x != null && !Number.isFinite(x)) || limits.min > limits.max;
   async function read(method) {
     setError("");
     setBusy(true);
@@ -70,17 +65,12 @@ export function ParameterTools({ parameter, target, request, run, tr, language }
     finally { setBusy(false); }
   }
   return <>
-    <Section title={tr("单位与约束", "Units and constraints")}>
-      <div className="mc-command-field"><span>{tr("单位", "Unit")}</span><Input value={unit} onChange={e => setUnit(e.target.value)} /></div>
-      <div className="mc-command-field"><span>≥</span><Input value={min} onChange={e => setMin(e.target.value)} /></div>
-      <div className="mc-command-field"><span>≤</span><Input value={max} onChange={e => setMax(e.target.value)} /></div>
-      <Switch label={tr("整数", "Integer")} checked={integer} onChange={setInteger} />
-      <div className="mc-command-actions">
-        <Button size="sm" variant="outline" disabled={invalid || busy} onClick={() => run({ operations: [
-          { op: "set_parameter", id, value: definition, unit: unit.trim(), constraints: limits },
-        ] }, tr("参数属性", "Parameter properties") + " · " + id)}>{tr("保存属性", "Save properties")}</Button>
-      </div>
-    </Section>
+    <div className="mc-command-actions">
+      <Input aria-label={tr("单位", "Unit")} placeholder={tr("单位", "Unit")} value={unit} onChange={e => setUnit(e.target.value)} />
+      <Button size="sm" variant="outline" disabled={busy || unit.trim() === (parameter.unit ?? "")} onClick={() => run({ operations: [
+        { op: "set_parameter", id, value: definition, unit: unit.trim() },
+      ] }, tr("参数单位", "Parameter unit") + " · " + id)}>{tr("保存单位", "Save unit")}</Button>
+    </div>
     <Section title={tr("依赖与试算", "Dependencies and trials")}>
       <Button size="sm" variant="ghost" disabled={busy} onClick={() => read("graph")}>{tr("依赖项", "Dependencies")}</Button>
       {impact.map(item => <span key={item.key}>{item.name}</span>)}

@@ -8,7 +8,6 @@ import { localizedError } from "../shared/errors.js";
 import { featureOperationsSchema, requestsSchema } from "../shared/features.js";
 import { dependencies, executeCommand, invalid } from "./command-inputs.js";
 import { designContext, rebuiltView } from "../shared/design.js";
-import { dimensionFields, requireDimensions } from "../shared/dimensions.js";
 import { datumShape, documentObjects, scenePreview } from "./design-scene.js";
 import { lookup } from "./commands.js";
 import { resolveParameters } from "./parameters.js";
@@ -28,7 +27,6 @@ function updateDefinitions(previous, operations) {
   const parameters = new Map(previous?.parameters.map(item => [item.id, item.definition]));
   const metadata = new Map(previous?.parameters.map(({ id, uid, unit }) => [id, { uid, unit }]));
   const properties = { ...previous?.properties };
-  const constraints = new Map(previous?.parameters.map(item => [item.id, item.constraints]));
   const features = previous?.features.map(({ id, name, command, inputs, bindings, suppressed, asset, uid, component, outputs, evolution }) =>
     ({ id, name, command, inputs, bindings: structuredClone(bindings), suppressed, asset, uid, component, outputs, evolution })) ?? [];
   const components = new Map(previous?.components.map(c => [c.id, c]));
@@ -41,12 +39,10 @@ function updateDefinitions(previous, operations) {
       const uid = meta.uid ?? randomUUID();
       metadata.set(id, { uid, unit: change.unit ?? meta.unit });
       if (change.properties) properties[uid] = patchProperties(properties[uid], change.properties);
-      if (change.constraints) constraints.set(id, change.constraints);
       continue;
     }
     if (op === "remove_parameter") {
       if (!parameters.delete(id)) missing("parameter", id);
-      constraints.delete(id);
       metadata.delete(id);
       continue;
     }
@@ -112,8 +108,6 @@ function updateDefinitions(previous, operations) {
   for (const item of resolved) {
     Object.assign(item, metadata.get(item.id));
     item.uid ??= randomUUID();
-    const rules = constraints.get(item.id);
-    if (rules && Object.keys(rules).length) item.constraints = rules;
   }
   for (const item of components.values()) item.uid ??= randomUUID();
   return { properties, parameters: resolved, values: Object.fromEntries(resolved.map(p => [p.id, p.value])), features, active, components: [...components.values()], rollback };
@@ -171,7 +165,6 @@ function evaluate(options) {
   const { base, current, operations, materials, checkpoint, snapshot, requests } = options;
   const previous = base?.state.featureModel;
   const model = updateDefinitions(previous, operations);
-  if (operations.length) requireDimensions(dimensionFields(model.parameters, []), model.values);
   model.version = 4;
   model.baseRevision = previous ? previous.baseRevision : base?.state.revision ?? 0;
   if (model.baseRevision) {

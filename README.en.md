@@ -16,7 +16,7 @@ Create geometry, edit features and export files directly in the workbench. Give 
 
 - **CAD commands** — Search and run part, sketch, curve, surface, sheet metal, deformation, selection, measurement, mold, picture and file commands covering the 213 examples in the [SMLibPy catalog](https://smlibpy.classcad.ch/).
 - **Model through conversation** — Create and revise exact solids from natural language or reference drawings, including sheet metal bends and flat pattern checks, independent parts, and part or face colors.
-- **Collaborative edits** — Select a part, face or edge to request a change or edit the related dimensions directly. You and the agent share geometry references, parameter constraints and design revisions.
+- **Collaborative edits** — Select a part, face or edge to request a change or edit the related dimensions directly. You and the agent share geometry references, parameters, formulas and design revisions.
 - **Multi-object design** — Organize solids, surfaces, curves, sketches and datums into components. The workbench and each agent session have separate active models, selections, visibility and edit contexts. Snap to geometry, move and rotate objects on the canvas.
 - **Parametric design** — Rebuild dependent features, inspect the impact of edits and repair geometry references. Undo and redo edits, roll back to insert features, suppress or reorder features and switch outputs.
 - **Engineering workspaces** — Fork a revision, inspect part properties and dependencies, evaluate parameter batches and compare revisions within a workspace.
@@ -89,7 +89,7 @@ Select a revision in Version history and choose **Fork workspace**. Switch works
 
 Workspaces in a design share conversations and message drafts. Geometry references in drafts remain tied to their original workspace. Switch back to send them or remove them and select geometry in the current workspace. Agents and scripts can explicitly compare geometry across workspaces. Archiving retains files and history. Select an archived workspace to reopen it.
 
-In **More → Parameters and formulas**, select a parameter to see its value, limits and associated objects. Expand **Units and constraints** to change units, ranges and integer constraints. Open **Derived parameters** to edit expressions. **Dependencies and trials** shows the impact of a parameter change. For an independent parameter on a solid, enter values separated by spaces or commas. **Evaluate batch** reports the volume for each value. Each case starts from the same revision and leaves history unchanged.
+In **More → Parameters and formulas**, select a parameter to see its value, command input limits and associated objects, or to edit its unit. Open **Derived parameters** to edit expressions. **Dependencies and trials** shows the impact of a parameter change. For an independent parameter on a solid, enter values separated by spaces or commas. **Evaluate batch** reports the volume for each value. Each case starts from the same revision and leaves history unchanged.
 
 The **Parts tree** groups output objects by component. Search by name, code or material. Choose **More → Object properties** next to a part to edit these fields or inspect related features and parameters. Choose **Restore visibility** to return to the default view. Both direct and parametric models store properties by object ID. Assembly members keep their properties when reordered.
 
@@ -127,7 +127,7 @@ Once an assembly is saved, ask the agent to define fixed or revolute joints. For
 
 To model an editable single-story building, attach a dimensioned floor plan in an empty design. Ask the agent to verify the scale and dimensions, then build the level, straight walls, slab, and wall-hosted openings. Supply missing wall heights and sill elevations or set provisional values for review. Doors and windows use simplified solids, and wall ends follow the supplied centerline endpoints to form butt joints. Ask the agent to move an opening or adjust a wall by ID to rebuild the affected geometry. Restoring a revision restores the earlier building parameters too.
 
-Independent numeric parameters are adjustable directly. When an agent publishes a panel, bound parameters use its labels, increments and ranges. A single control can drive multiple parameters. Applying edits enforces model constraints and any checks specified by the panel. Other models can use published controls for dimensions, colors or joint angles.
+Independent numeric parameters are adjustable directly. When an agent publishes a panel, a single control can drive multiple parameters. The slider range only affects dragging. You can enter values outside that range. Applying edits enforces command input rules and any checks specified by the panel. Other models can use published controls for dimensions, colors or joint angles.
 
 For a saved building revision, ask the agent for controls such as wall height, sill height, or opening position. Preview recalculates the affected walls and openings. Apply saves the element parameters with the solids in a new revision when the checks pass.
 

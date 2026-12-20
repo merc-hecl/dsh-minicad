@@ -4,7 +4,7 @@ import { ErrorDetails } from "./workbench-dialog.jsx";
 import { errorDetail, errorKey } from "../shared/errors.js";
 import { validDimension } from "../shared/dimensions.js";
 import { adjustmentFields, adjustmentRequest } from "../shared/parameter-panel.js";
-import { inputBounds, stepValue } from "./dimension-input.js";
+import { inputBounds, sliderBounds, stepValue } from "./dimension-input.js";
 import { PreviewReview } from "./change-review.jsx";
 
 function sliderTicks(min, max, integer) {
@@ -41,7 +41,7 @@ export function ParameterPanel({ project, canvas, commands, language, disabled, 
   const initial = useMemo(() => Object.fromEntries(fields.map(field => [field.id, field.value])), [fields]);
   const fieldRanges = useMemo(() => new Map(fields.map(field => {
     const integer = field.type === "integer";
-    const { min, max } = inputBounds(field);
+    const { min, max } = sliderBounds(field);
     const ticks = Number.isFinite(min) && Number.isFinite(max) && min < max ? sliderTicks(min, max, integer) : null;
     return [field.id, { integer, min, max, ticks }];
   })), [fields]);
@@ -220,7 +220,7 @@ export function ParameterPanel({ project, canvas, commands, language, disabled, 
                   value={String(field.options.findIndex(option => option.value === draft[field.id]))}
                   options={field.options.map((option, i) => ({ value: String(i), label: label(option.label) }))}
                   onChange={value => change(field.id, field.options[Number(value)].value)} /></div>
-                  : <div className="mc-parameter-number"><Input id={id} type="number" required min={min} max={max}
+                  : <div className="mc-parameter-number"><Input id={id} type="number" required {...inputBounds(field)}
                     ref={element => { if (element) inputElements.current.set(field.id, element); else inputElements.current.delete(field.id); }}
                     aria-invalid={invalidField?.id === field.id || undefined}
                     step={inputStep} value={draft[field.id]} aria-label={title}

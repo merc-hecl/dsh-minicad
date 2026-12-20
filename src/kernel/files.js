@@ -17,6 +17,7 @@ export function readModelState(file) {
   const state = readJson(file);
   delete state.requirements;
   delete state.featureModel?.requirements;
+  for (const parameter of state.featureModel?.parameters ?? []) delete parameter.constraints;
   delete state.review?.measurements;
   return state;
 }

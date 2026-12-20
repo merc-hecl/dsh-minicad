@@ -44,7 +44,7 @@ export function panelValues(panel, values) {
   validate(values, object(Object.fromEntries(panel.fields.map(field => [field.key,
     field.type === "choice" ? { enum: field.options.map(option => option.value) }
       : field.type === "toggle" ? { type: "boolean" }
-        : { type: field.type, minimum: field.min, maximum: field.max },
+        : { type: field.type },
   ]))), "values");
   return { ...values };
 }
@@ -72,8 +72,8 @@ export function panelView(panel, revision, dimensions) {
     (field.parameterIds ??= []).push(operation.id);
     if (!limits || !["number", "integer"].includes(field.type)) continue;
     if (limits.unit) field.unit = limits.unit;
-    intersectLimits(field, limits);
-    if (field.integer) field.type = "integer";
+    intersectLimits(field.commandBounds ??= {}, limits);
+    if (field.commandBounds.integer) field.type = "integer";
   }
   return { id: panel.id, revision, title: panel.title, fields };
 }
@@ -85,8 +85,8 @@ function localized(value, fallback) {
 
 export function adjustmentFields(project) {
   const model = project.design?.featureModel;
-  const fields = (project.parameterPanel?.fields ?? []).map(field => ({
-    ...field, id: "panel:" + field.key, parameterIds: field.parameterIds ?? [], published: true,
+  const fields = (project.parameterPanel?.fields ?? []).map(({ min, max, commandBounds, ...field }) => ({
+    ...field, ...commandBounds, slider: { min, max }, id: "panel:" + field.key, parameterIds: field.parameterIds ?? [], published: true,
   }));
   if (!model) return fields;
   const bound = new Set(fields.flatMap(field => field.parameterIds));

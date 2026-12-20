@@ -1,4 +1,4 @@
-import { validDimension } from "../shared/dimensions.js";
+import { intersectLimits, validDimension } from "../shared/dimensions.js";
 
 export function inputBounds(field) {
   const integer = field.integer || field.type === "integer";
@@ -7,6 +7,12 @@ export function inputBounds(field) {
   const min = !integer ? lower : lower === field.exclusiveMin ? Math.floor(lower) + 1 : Math.ceil(lower);
   const max = !integer ? upper : upper === field.exclusiveMax ? Math.ceil(upper) - 1 : Math.floor(upper);
   return { min: Number.isFinite(min) ? min : undefined, max: Number.isFinite(max) ? max : undefined };
+}
+
+export function sliderBounds(field) {
+  const limits = { ...field };
+  if (field.slider) intersectLimits(limits, field.slider);
+  return inputBounds(limits);
 }
 
 export function stepValue(value, field, ticks) {

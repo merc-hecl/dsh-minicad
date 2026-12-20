@@ -1,10 +1,6 @@
 import { checksSchema, measurementsSchema, object, text } from "./cad-schema.js";
 import { localizedError } from "./errors.js";
 
-const bound = { type: "number" };
-const constraints = object({
-  min: bound, max: bound, exclusiveMin: bound, exclusiveMax: bound, integer: { type: "boolean" }, nonzero: { type: "boolean" },
-}, []);
 const properties = { type: "object", additionalProperties: true };
 const setParameter = value => ({ op: { const: "set_parameter" }, id: text, value });
 const byId = op => object({ op: { const: op }, id: text });
@@ -14,7 +10,7 @@ const call = { command: text, inputs };
 export const featureOperationsSchema = {
   type: "array", minItems: 1,
   items: { anyOf: [
-    object({ ...setParameter({ anyOf: [{ type: "number" }, object({ expression: text })] }), constraints, unit: { type: "string" }, properties }, ["op", "id", "value"]),
+    object({ ...setParameter({ anyOf: [{ type: "number" }, object({ expression: text })] }), unit: { type: "string" }, properties }, ["op", "id", "value"]),
     byId("remove_parameter"),
     object({ op: { const: "properties" }, object: { ...text, description: "Object ID from cad_document.objects, part:<id>, or graph key or UID of an object, feature, component or parameter." },
       properties: { ...properties, description: "Patch fields by key. Use null to remove an override. name, material and code are nonempty strings. Example: {name:'Guide',material:'40Cr',code:'GR-01'}." } }),

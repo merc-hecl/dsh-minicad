@@ -33,13 +33,7 @@ export function intersectLimits(field, rules) {
 
 export function dimensionFields(parameters, features) {
   const fields = new Map();
-  for (const { id, constraints, unit } of parameters) {
-    if (unit) fields.set(id, { id, unit });
-    if (!constraints) continue;
-    const field = fields.get(id) ?? { id };
-    intersectLimits(field, constraints);
-    fields.set(id, field);
-  }
+  for (const { id, unit } of parameters) if (unit) fields.set(id, { id, unit });
   for (const feature of features) {
     if (feature.suppressed || feature.deferred || feature.blockedBy?.length) continue;
     for (const [key, input] of Object.entries(feature.inputs)) {

@@ -14,7 +14,7 @@ const feature = (id, command, inputs) => ({ op: "upsert", id, name: id, command,
 const block = feature("block", "part.box", { length: { parameter: "length" }, width: 15, height: 10 });
 const measurement = { kind: "size", axis: "x" };
 const initial = [
-  { ...set("width", 10), unit: "mm", constraints: { exclusiveMin: 0 } },
+  { ...set("width", 10), unit: "mm" },
   set("length", { expression: "width * 2" }), block,
 ];
 async function fixture(t) {
@@ -90,11 +90,12 @@ test("direct solids support object references without attributing features", asy
   assert.equal(ref.label, "底板");
 });
 
-test("old measurement limits are ignored on load and omitted from trials and new revisions", async t => {
+test("old measurement and parameter limits are ignored on load and omitted from trials and new revisions", async t => {
   const { base, dir, project } = await fixture(t);
   const first = await base.edit(initial, "板");
   const { folder, state } = new Store(dir).snapshot(project.id, 1);
   const rule = { id: "limit", target: "block", check: { measurement, max: 10 } };
+  state.featureModel.parameters.find(p => p.id === "width").constraints = { max: 10 };
   state.featureModel.requirements = [{ ...rule, status: "failed" }];
   state.review.measurements = [{ id: rule.id, status: "failed" }];
   const original = JSON.stringify(state);
@@ -108,6 +109,7 @@ test("old measurement limits are ignored on load and omitted from trials and new
   }
   const { featureModel } = await first.document();
   assert.equal(featureModel.requirements, undefined);
+  assert.equal(featureModel.parameters.find(p => p.id === "width").constraints, undefined);
   assert.equal((await first.project()).design.review.measurements, undefined);
   assert.ok(!(await first.graph()).nodes.some(node => node.kind === "requirement"));
   const trial = await first.trial([set("width", 16)]);
@@ -117,6 +119,7 @@ test("old measurement limits are ignored on load and omitted from trials and new
   assert.equal((await second.measure([measurement])).items[0].value, 32);
   const current = JSON.parse(await readFile(working, "utf8"));
   assert.equal(current.featureModel.requirements, undefined);
+  assert.equal(current.featureModel.parameters.find(p => p.id === "width").constraints, undefined);
   assert.equal(current.review.measurements, undefined);
   assert.equal(await readFile(history, "utf8"), original);
 });
@@ -176,7 +179,7 @@ test("batch evaluation and worker programs isolate failures and preserve the sou
   const options = { requests: [{ command: "measure.volume", inputs: { body: "@block" } }], measurements: [measurement], checks: [{ measurement, max: 25 }] };
   const batch = await first.evaluate([8, -1, 16, 8].map(width => ({ parameters: { width } })), options);
   assert.ok(Math.abs(batch.items[0].results[0].value - 2400) < 1e-6);
-  assert.equal(batch.items[1].error.code, "INVALID_PARAMETER_VALUE");
+  assert.equal(batch.items[1].error.code, "INVALID_COMMAND_INPUT");
   assert.equal(batch.items[2].measurements[0].value, 32);
   assert.equal(batch.items[2].validation.passed, false);
   assert.ok(batch.items[3].featureChanges.reusedFeatureIds.includes("block"));
