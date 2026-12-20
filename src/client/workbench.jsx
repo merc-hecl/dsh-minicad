@@ -671,7 +671,6 @@ export function Workbench({
       data-layout-width={layoutWidth}
       data-selecting={selecting || undefined}
       data-canvas-panel={!selectionTool && canvas?.panel || undefined}
-      data-command-panel={commandsVisible || undefined}
       data-project-panel-collapsed={sidebarCollapsed || undefined}
       data-version-library-open={versionLibraryOpen || undefined}
       data-session-record-open={recordOpen || undefined}

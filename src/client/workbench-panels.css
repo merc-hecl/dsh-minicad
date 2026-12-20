@@ -191,24 +191,21 @@ html[data-input-modality="keyboard"] :is(.mc-native-input, .mc-version-library, 
 .mc-object-properties dt { color: var(--mc-muted); }
 .mc-object-properties dd { text-align: right; margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 
-.mc-workbench {
-  --mc-edit-left: var(--mc-canvas-left);
-  --mc-edit-right: var(--mc-gutter);
-}
-.mc-workbench:is([data-canvas-panel],[data-command-panel]) {
-  --mc-edit-right: calc(var(--mc-tool-panel-width) + 2 * var(--mc-gutter));
-}
 .mc-workbench .mc-native-input {
-  width: min(600px, calc(100% - var(--mc-edit-left) - var(--mc-edit-right)));
+  width: min(600px, calc(100% - var(--mc-canvas-left) - var(--mc-gutter)));
+}
+.mc-workbench[data-canvas-panel] .mc-canvas-bar {
+  --mc-bar-right: calc(var(--mc-tool-panel-width) + 2 * var(--mc-gutter));
 }
 .mc-canvas-bar {
+  --mc-bar-right: var(--mc-gutter);
   position: absolute;
   z-index: 5;
   top: var(--mc-tool-panel-top);
-  left: calc((100% + var(--mc-edit-left) - var(--mc-edit-right)) / 2);
+  left: calc((100% + var(--mc-canvas-left) - var(--mc-bar-right)) / 2);
   transform: translateX(-50%);
   width: max-content;
-  max-width: calc(100% - var(--mc-edit-left) - var(--mc-edit-right));
+  max-width: calc(100% - var(--mc-canvas-left) - var(--mc-bar-right));
   padding: 4px;
   border-radius: var(--dsw-radius-lg);
   display: flex;

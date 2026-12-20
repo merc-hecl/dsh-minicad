@@ -14,9 +14,8 @@ export function useFloatingInput(input, visible, waiting, statusTarget, onGripCl
     const rect = workspace.getBoundingClientRect();
     const header = (workspace.querySelector(".mc-canvas-bar") ?? workspace.querySelector(".mc-header")).getBoundingClientRect();
     const library = workspace.querySelector(".mc-sidebar");
-    const panel = workspace.querySelector(".mc-canvas-panel");
     const left = !workspace.hasAttribute("data-project-panel-collapsed") && library ? library.getBoundingClientRect().right - rect.left + 16 : 16;
-    const right = panel && rect.width > 960 ? panel.getBoundingClientRect().left - rect.left - 16 : rect.width - 16;
+    const right = rect.width - 16;
     return { left, right, rect, width: element.offsetWidth, height: element.offsetHeight,
       minTop: Math.max(64, header.bottom - rect.top + 12),
       maxLeft: rect.width - element.offsetWidth - 16, maxTop: rect.height - element.offsetHeight - 16 };
@@ -61,7 +60,7 @@ export function useFloatingInput(input, visible, waiting, statusTarget, onGripCl
     place();
     const observer = new ResizeObserver(place); observer.observe(element); observer.observe(workspace);
     const layout = new MutationObserver(place);
-    layout.observe(workspace, { attributes: true, attributeFilter: ["data-canvas-panel", "data-project-panel-collapsed", "data-selecting"] });
+    layout.observe(workspace, { attributes: true, attributeFilter: ["data-project-panel-collapsed", "data-selecting"] });
     workspace.addEventListener("transitionend", place);
     if (focusRequested.current && !waiting) { focusComposer?.(); focusRequested.current = false; }
     return () => { observer.disconnect(); layout.disconnect(); workspace.removeEventListener("transitionend", place); finish(false); };
