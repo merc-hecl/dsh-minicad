@@ -13,6 +13,13 @@ export const jsonValue = value => JSON.parse(JSON.stringify(value, finiteJson));
 export const fileBytes = (file) =>
   fs.existsSync(file) ? fs.readFileSync(file) : null;
 export const readJson = (file) => JSON.parse(fs.readFileSync(file, "utf8"));
+export function readModelState(file) {
+  const state = readJson(file);
+  delete state.requirements;
+  delete state.featureModel?.requirements;
+  delete state.review?.measurements;
+  return state;
+}
 export function hashFile(file) {
   const hash = createHash("sha256");
   let descriptor;

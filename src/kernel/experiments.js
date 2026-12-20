@@ -23,7 +23,6 @@ export function evaluateBatch(context, args) {
         });
         const scope = "experiment:" + index;
         return { index, id, metrics: solidMetrics(shape), featureChanges,
-          ...(featureModel.requirements.length ? { requirements: featureModel.requirements } : {}),
           results: requests && queryObjects(requests, objects, featureModel),
           measurements: measurements && measureShape(shape, values(measurements, featureModel.values), scope, expectedRevision),
           validation: checks && checkShape(shape, values(checks, featureModel.values), scope, expectedRevision) };

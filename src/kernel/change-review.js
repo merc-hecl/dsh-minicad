@@ -54,12 +54,8 @@ export function reviewChanges(before, after, changes, adjustments) {
     const unit = p.unit ?? names.get(p.id)?.unit;
     parameters.push({ id: p.id, from, to: p.value, ...(unit && { unit }), ...(label && { label }) });
   }
-  const measurements = (model?.requirements ?? after.requirements ?? []).map(r => ({
-    id: r.id, name: r.name ?? r.id, status: r.status,
-    ...(r.evidence?.result && { value: r.evidence.result.value, unit: r.evidence.result.unit }),
-  }));
   return {
-    baseRevision: before?.revision ?? 0, parameters, measurements, patterns: holePatterns(model),
+    baseRevision: before?.revision ?? 0, parameters, patterns: holePatterns(model),
     ...(adjustments?.length && { adjustments }),
     parts: changedMetrics(before?.parts, after.parts),
     ...(before?.metrics && { previousSize: [before.metrics.sizeX, before.metrics.sizeY, before.metrics.sizeZ] }),

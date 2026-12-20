@@ -18,18 +18,17 @@ export type ChangeReview = {
     baseRevision: number; size?: number[]; previousSize?: number[]; volume?: number | null; volumeDelta?: number; rebuilt?: number; reused?: number;
     adjustments?: { key: string; label: { zh: string; en: string }; from: number | string | boolean; to: number | string | boolean; unit?: string }[];
     parameters: { id: string; label?: string | { zh: string; en: string }; unit?: string; from: number; to: number }[];
-    measurements: { id: string; name: string; status: string; value?: number; unit?: string }[];
     parts: { id: string; name: string; change: "added" | "modified" | "removed"; before: PartMetrics | null; after: PartMetrics | null }[];
     patterns: { featureId: string; name: string; diameter: number; pitch: number; clearance: number }[];
 };
-export type Trial = { modelFile: string; head: number; runId: string; committed: false; metrics: Metrics; review: ChangeReview; validation: { passed: boolean | null; results: object[] }; requirements?: object[] };
+export type Trial = { modelFile: string; head: number; runId: string; committed: false; metrics: Metrics; review: ChangeReview; validation: { passed: boolean | null; results: object[] } };
 export type BuildOptions = { parameters?: Record<string, unknown>; inputs?: string[]; part?: string; checks?: Check[] };
 export interface Workspace {
     readonly modelFile: string;
     readonly revision: number;
     project(): Promise<{ id: string; modelFile: string; head: number; selectedModelFile: string; workspace: object | null; models: { modelFile: string; head: number; workspace: object | null }[]; revisions: object[]; parameterPanel: Panel | null; parameterPanelRecipes: string[]; design: { metrics: Metrics; review: ChangeReview; [field: string]: unknown } | null }>;
     open(modelFile: string): Promise<Workspace>;
-    document(runId?: string): Promise<{ objects: DesignObject[]; featureModel: object | null; requirements?: object[]; revision: number }>;
+    document(runId?: string): Promise<{ objects: DesignObject[]; featureModel: object | null; revision: number }>;
     graph(root?: string, runId?: string): Promise<{ nodes: object[]; edges: object[]; upstream?: string[]; downstream?: string[]; dependentParts?: string[] }>;
     relationships(runId?: string): Promise<{ relationships: object[] }>;
     building(runId?: string): Promise<{ building: object | null }>;

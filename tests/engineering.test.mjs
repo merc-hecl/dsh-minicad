@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm, readFile } from "node:fs/promises";
+import { mkdtemp, rm, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as cad from "@classcad/smlibwasm";
@@ -16,7 +16,6 @@ const measurement = { kind: "size", axis: "x" };
 const initial = [
   { ...set("width", 10), unit: "mm", constraints: { exclusiveMin: 0 } },
   set("length", { expression: "width * 2" }), block,
-  { op: "requirement", id: "limit", source: "drawing", target: "block", check: { measurement, max: 25 } },
 ];
 async function fixture(t) {
   const dir = await mkdtemp(join(tmpdir(), "minicad-engineering-"));
@@ -62,7 +61,8 @@ test("geometry references, source features and measured changes stay scoped to t
   assert.deepEqual(preview.review, trial.review);
   assert.equal(trial.review.baseRevision, 1);
   assert.equal(trial.review.parameters[0].to, 4.5);
-  assert.equal(trial.review.measurements[0].value, 20);
+  const width = { ...measurement, target: { part: plate.id, one: true } };
+  assert.equal((await first.measure([width], trial.runId)).items[0].value, 20);
   assert.ok(Math.abs(trial.review.patterns[0].clearance - (Math.sqrt(50) - 4.5)) < 1e-6);
   assert.deepEqual(trial.review.parts.map(p => p.id), [plate.id]);
   const candidate = (await first.geometry("faces", {}, trial.runId)).items.find(item => item.part === plate.id && item.type === "cylinder");
@@ -90,25 +90,57 @@ test("direct solids support object references without attributing features", asy
   assert.equal(ref.label, "底板");
 });
 
-test("engineering graph and requirements retain identity, values and failures through rebuilds", async t => {
+test("old measurement limits are ignored on load and omitted from trials and new revisions", async t => {
+  const { base, dir, project } = await fixture(t);
+  const first = await base.edit(initial, "板");
+  const { folder, state } = new Store(dir).snapshot(project.id, 1);
+  const rule = { id: "limit", target: "block", check: { measurement, max: 10 } };
+  state.featureModel.requirements = [{ ...rule, status: "failed" }];
+  state.review.measurements = [{ id: rule.id, status: "failed" }];
+  const original = JSON.stringify(state);
+  const history = join(folder, "state.json");
+  const working = join(project.directory, "model.state.json");
+  await writeFile(history, original);
+  await writeFile(working, original);
+  for (const op of ["requirement", "remove_requirement"]) {
+    assert.ok(!first.featureOperations().operations.includes(op));
+    await assert.rejects(first.validate([op === "requirement" ? { op, ...rule } : { op, id: rule.id }]));
+  }
+  const { featureModel } = await first.document();
+  assert.equal(featureModel.requirements, undefined);
+  assert.equal((await first.project()).design.review.measurements, undefined);
+  assert.ok(!(await first.graph()).nodes.some(node => node.kind === "requirement"));
+  const trial = await first.trial([set("width", 16)]);
+  assert.equal(trial.review.measurements, undefined);
+  assert.equal(trial.requirements, undefined);
+  const second = await first.commit(trial.runId, "调整宽度");
+  assert.equal((await second.measure([measurement])).items[0].value, 32);
+  const current = JSON.parse(await readFile(working, "utf8"));
+  assert.equal(current.featureModel.requirements, undefined);
+  assert.equal(current.review.measurements, undefined);
+  assert.equal(await readFile(history, "utf8"), original);
+});
+
+test("engineering graph preserves identities and on-demand checks use the requested revision", async t => {
   const { base, call } = await fixture(t);
   const first = await base.edit(initial, "板");
   const graph = await first.graph("parameter:width");
-  assert.ok(graph.downstream.includes("requirement:limit"));
   assert.ok(graph.downstream.includes("feature:block"));
   const a = (await first.document()).featureModel;
-  assert.equal(a.requirements[0].status, "passed");
+  const checks = [{ measurement, max: 25 }];
+  assert.equal((await first.measure([measurement])).items[0].value, 20);
+  assert.equal((await first.check(checks)).passed, true);
   const second = await first.edit([set("width", 16), { op: "properties", object: "feature:block", properties: { material: "Al" } }], "加宽");
   const b = (await second.document()).featureModel;
-  assert.equal(b.requirements[0].status, "failed");
-  assert.equal(b.requirements[0].evidence.result.value, 32);
+  assert.equal((await second.check(checks)).passed, false);
+  assert.equal((await second.check([{ measurement, max: 32 }])).passed, true);
   assert.equal(b.parameters[0].unit, "mm");
   assert.equal(b.parameters[0].uid, a.parameters[0].uid);
   assert.equal(b.objects[0].id, a.objects[0].id);
   assert.equal((await second.graph(a.features[0].uid)).nodes.find(n => n.key === "feature:block").properties.material, "Al");
   const third = await second.edit([{ op: "remove_feature", id: "block" }, block], "重建对象");
-  assert.equal((await third.document()).featureModel.requirements[0].status, "unresolved");
-  assert.equal((await first.document()).featureModel.requirements[0].status, "passed");
+  assert.equal((await third.measure([measurement])).items[0].value, 32);
+  await assert.rejects(first.measure([measurement]), { code: "REVISION_CONFLICT" });
   assert.equal((await call("get")).head, 3);
 });
 
@@ -141,12 +173,12 @@ test("trial workspaces, historical forks, isolated edits, adoption conflicts, ar
 test("batch evaluation and worker programs isolate failures and preserve the source", async t => {
   const { base, call, project, dir } = await fixture(t);
   const first = await base.edit(initial, "原版");
-  const options = { requests: [{ command: "measure.volume", inputs: { body: "@block" } }], measurements: [measurement] };
+  const options = { requests: [{ command: "measure.volume", inputs: { body: "@block" } }], measurements: [measurement], checks: [{ measurement, max: 25 }] };
   const batch = await first.evaluate([8, -1, 16, 8].map(width => ({ parameters: { width } })), options);
   assert.ok(Math.abs(batch.items[0].results[0].value - 2400) < 1e-6);
   assert.equal(batch.items[1].error.code, "INVALID_PARAMETER_VALUE");
   assert.equal(batch.items[2].measurements[0].value, 32);
-  assert.equal(batch.items[2].requirements[0].status, "failed");
+  assert.equal(batch.items[2].validation.passed, false);
   assert.ok(batch.items[3].featureChanges.reusedFeatureIds.includes("block"));
   const worker = createWorker({ dataDir: dir });
   t.after(() => worker.dispose());
@@ -187,7 +219,6 @@ test("component identity and property names follow members across reorder", asyn
   const second = await first.edit([
     { op: "properties", object: "feature:block", properties: { material: "40Cr" } },
     { op: "properties", object: "part:" + uid, properties: { name: "左侧", code: "GR-01" } },
-    { op: "requirement", id: "width", target: "part:" + uid, check: { measurement } },
     group(["@other", "@block"]),
   ], "换序");
   const result = await call("get");
@@ -211,13 +242,11 @@ test("component identity and property names follow members across reorder", asyn
   assert.deepEqual(member.properties, { ...left.properties, code: "GR-02" });
   const graph = await fourth.graph("part:" + uid);
   assert.deepEqual(graph.nodes.find(n => n.key === graph.focus).properties, member.properties);
-  assert.equal(doc.featureModel.requirements[0].status, "failed");
-  assert.equal(doc.featureModel.requirements[1].status, "measured");
-  assert.equal(doc.featureModel.requirements[1].evidence.result.value, 30);
+  assert.equal((await fourth.measure([{ ...measurement, target: { part: uid, one: true } }])).items[0].value, 30);
   await assert.rejects(fourth.edit([{ op: "properties", object: uid, properties: { code: 12 } }], "无效代号"));
 });
 
-test("direct properties and live measurements survive panel and direct edits without creating a feature document", async t => {
+test("direct properties survive panel and direct edits without creating a feature document", async t => {
   const { base } = await fixture(t);
   const first = await base.build(`function build(p,cad) {
     return cad.assembly([{id:"rail",name:"导轨",properties:{code:"GR-01"},shape:cad.Box(10,8,4)}]);
@@ -228,32 +257,28 @@ test("direct properties and live measurements survive panel and direct edits wit
     source: "function build(p,cad) { return cad.Box(p.length,8,4).named('导轨') }" });
   const second = await first.edit([
     { op: "properties", object: "part:rail", properties: { name: "左导轨", material: "40Cr" } },
-    { op: "requirement", id: "length", target: "base:rail", check: { measurement } },
   ], "设置材料");
   const third = await second.applyPanel(parameterPanel.id, { length: 20 }, "改长");
   const fourth = await third.editDirect([{ op: "translate", part: "rail", by: [1, 0, 0] }], "移动");
   const doc = await fourth.document();
   assert.equal(doc.featureModel, null);
-  assert.equal(doc.requirements[0].evidence.result.value, 20);
+  assert.equal((await fourth.measure([measurement])).items[0].value, 20);
   assert.deepEqual(doc.objects[0].properties, { name: "左导轨", material: "40Cr", code: "GR-01" });
   assert.deepEqual((await fourth.geometry("parts")).items[0].properties, doc.objects[0].properties);
-  const fifth = await fourth.edit([{ op: "properties", object: "base:rail", properties: { material: null } },
-    { op: "remove_requirement", id: "length" }], "清除材料和测量");
+  const fifth = await fourth.edit([{ op: "properties", object: "base:rail", properties: { material: null } }], "清除材料");
   const cleared = await fifth.document();
-  assert.equal(cleared.requirements, undefined);
   assert.deepEqual(cleared.objects[0].properties, { name: "左导轨", code: "GR-01" });
 });
 
-test("a standalone direct solid retains object fields and measurements across edits and rejects explicit check failures", async t => {
+test("a standalone direct solid retains object fields and only enforces checks requested for the edit", async t => {
   const { base } = await fixture(t);
   const first = await base.build("function build(p,cad) { return cad.Box(10,8,4).named('板') }", "板");
   const [{ id }] = (await first.document()).objects;
   const edits = [
     { op: "properties", object: id, properties: { name: "底板", material: "45 钢", code: "BP-01" } },
-    { op: "requirement", id: "length", target: id, check: { measurement, max: 9 } },
   ];
   const preview = await first.validate(edits);
-  assert.equal(preview.requirements[0].status, "failed");
+  assert.equal(preview.committed, false);
   const second = await first.edit(edits, "标注底板");
   const move = [{ op: "translate", by: [1, 0, 0] }];
   await assert.rejects(second.editDirect(move, "限制长度", [{ measurement, max: 9 }]), error => !error.validation.passed);
@@ -261,7 +286,7 @@ test("a standalone direct solid retains object fields and measurements across ed
   const doc = await next.document();
   assert.equal(doc.objects[0].name, "底板");
   assert.equal(doc.objects[0].properties.code, "BP-01");
-  assert.equal(doc.requirements[0].status, "failed");
+  assert.equal((await next.measure([measurement])).items[0].value, 10);
   assert.equal((await next.graph(id)).nodes.find(node => node.uid === id).properties.material, "45 钢");
 });
 

@@ -1,4 +1,4 @@
-import { directModel, directProperties, applyProperties, designGraph, evaluateRequirements, lifecycle, outputIdentity, topologyChanges } from "./engineering.js";
+import { directModel, directProperties, applyProperties, designGraph, lifecycle, outputIdentity, topologyChanges } from "./engineering.js";
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { extname, join } from "node:path";
@@ -24,11 +24,10 @@ function missing(kind, id) {
     { code: "FEATURE_REFERENCE_MISSING", details: { kind, id } });
 }
 
-function updateDefinitions(previous, operations, savedMeasurements) {
+function updateDefinitions(previous, operations) {
   const parameters = new Map(previous?.parameters.map(item => [item.id, item.definition]));
   const metadata = new Map(previous?.parameters.map(({ id, uid, unit }) => [id, { uid, unit }]));
   const properties = { ...previous?.properties };
-  const requirements = new Map((previous?.requirements ?? savedMeasurements)?.map(rule => [rule.id, structuredClone(rule)]));
   const constraints = new Map(previous?.parameters.map(item => [item.id, item.constraints]));
   const features = previous?.features.map(({ id, name, command, inputs, bindings, suppressed, asset, uid, component, outputs, evolution }) =>
     ({ id, name, command, inputs, bindings: structuredClone(bindings), suppressed, asset, uid, component, outputs, evolution })) ?? [];
@@ -52,15 +51,6 @@ function updateDefinitions(previous, operations, savedMeasurements) {
       continue;
     }
     if (op === "rebuild" || op === "properties") continue;
-    if (op === "requirement") {
-      const { check, target, name, source } = change;
-      requirements.set(id, { id, uid: requirements.get(id)?.uid ?? randomUUID(), check, target, name, source });
-      continue;
-    }
-    if (op === "remove_requirement") {
-      if (!requirements.delete(id)) missing("requirement", id);
-      continue;
-    }
     if (op === "component") {
       if (id === "root") invalid(id);
       components.set(id, { id, uid: components.get(id)?.uid ?? randomUUID(), name: change.name });
@@ -126,7 +116,7 @@ function updateDefinitions(previous, operations, savedMeasurements) {
     if (rules && Object.keys(rules).length) item.constraints = rules;
   }
   for (const item of components.values()) item.uid ??= randomUUID();
-  return { requirements: [...requirements.values()], properties, parameters: resolved, values: Object.fromEntries(resolved.map(p => [p.id, p.value])), features, active, components: [...components.values()], rollback };
+  return { properties, parameters: resolved, values: Object.fromEntries(resolved.map(p => [p.id, p.value])), features, active, components: [...components.values()], rollback };
 }
 
 function featureError(error, feature, index) {
@@ -180,7 +170,7 @@ function historyInputs(features, requests) {
 function evaluate(options) {
   const { base, current, operations, materials, checkpoint, snapshot, requests } = options;
   const previous = base?.state.featureModel;
-  const model = updateDefinitions(previous, operations, base?.state.requirements);
+  const model = updateDefinitions(previous, operations);
   if (operations.length) requireDimensions(dimensionFields(model.parameters, []), model.values);
   model.version = 4;
   model.baseRevision = previous ? previous.baseRevision : base?.state.revision ?? 0;
@@ -273,16 +263,13 @@ function evaluate(options) {
 export function editDirectMetadata(state, shape, operations) {
   validate(operations, featureOperationsSchema, "operations");
   const model = directModel(state);
-  model.requirements = updateDefinitions(model, operations).requirements;
   model.objects = model.objects.map(item => {
     model.properties[item.id] = item.properties;
     return { ...item, properties: {} };
   });
   model.objects = applyProperties(model, operations);
   const result = directProperties(shape, model.objects, true);
-  evaluateRequirements(model, result, new Map([["base", result.parts?.map(p => p.shape) ?? result]]));
-  return { shape: result, properties: state.parts ? undefined : model.objects[0].properties,
-    requirements: model.requirements };
+  return { shape: result, properties: state.parts ? undefined : model.objects[0].properties };
 }
 
 export function editFeatures(options) {
@@ -293,7 +280,6 @@ export function editFeatures(options) {
   const output = objects.get(model.output);
   const members = model.objects.filter(item => item.ref === model.output);
   const shape = presentation(output, members[0]?.name ?? active?.name ?? "base", members);
-  evaluateRequirements(model, shape, objects);
   featureChanges.lifecycle = lifecycle(options.base?.state.featureModel, model);
   featureChanges.topology = topologyChanges(options.base?.state.featureModel, model);
   const state = { featureModel: model };

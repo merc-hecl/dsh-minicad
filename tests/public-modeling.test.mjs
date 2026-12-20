@@ -52,6 +52,20 @@ async function design(t) {
   return invoke;
 }
 
+test("agent measurements and limits apply to a single request without changing the design", async t => {
+  const call = await design(t);
+  const measurement = { kind: "size", axis: "y" };
+  const { operations } = await call("cad_feature_operations", {});
+  assert.ok(!operations.includes("requirement") && !operations.includes("remove_requirement"));
+  const before = await call("cad_document", { modelFile });
+  assert.equal((await call("cad_measure", { ...target, measurements: [measurement] })).items[0].value, 12);
+  const check = max => call("cad_check", { ...target, checks: [{ measurement, max }] });
+  assert.equal((await check(10)).passed, false);
+  assert.equal((await check(14)).passed, true);
+  assert.deepEqual(await call("cad_document", { modelFile }), before);
+  assert.equal((await call("cad_read_project", {})).head, 1);
+});
+
 test("a workspace program builds from scratch, previews direct edits and round trips an exact model", async t => {
   const call = await emptyDesign(t);
   const start = { modelFile, expectedRevision: 0 };

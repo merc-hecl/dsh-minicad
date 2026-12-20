@@ -16,10 +16,6 @@ export const featureOperationsSchema = {
   items: { anyOf: [
     object({ ...setParameter({ anyOf: [{ type: "number" }, object({ expression: text })] }), constraints, unit: { type: "string" }, properties }, ["op", "id", "value"]),
     byId("remove_parameter"),
-    object({ op: { const: "requirement" }, id: text, name: text, source: text, target: { ...text, description: "Object UID, object:<uid>, part:<id> or feature ID. Omit for the whole output." },
-      check: { anyOf: [object({ measurement: measurementsSchema.items }), ...checksSchema.items.anyOf],
-        description: "Save a live measurement. Optional limits report deviations without blocking edits." } }, ["op", "id", "check"]),
-    byId("remove_requirement"),
     object({ op: { const: "properties" }, object: { ...text, description: "Object ID from cad_document.objects, part:<id>, or graph key or UID of an object, feature, component or parameter." },
       properties: { ...properties, description: "Patch fields by key. Use null to remove an override. name, material and code are nonempty strings. Example: {name:'Guide',material:'40Cr',code:'GR-01'}." } }),
     object({ op: { const: "upsert" }, id: text, name: text, before: text, component: text, ...call }, ["op", "id", "name", "command", "inputs"]),

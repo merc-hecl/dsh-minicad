@@ -117,7 +117,6 @@ export function createCadTools(dispatch, projectForSession, ctx) {
       ...(result.design.building ? { building: result.design.building } : {}),
       ...(result.design.featureModel ? { featureModel: result.design.featureModel } : {}),
       ...(result.design.properties ? { properties: result.design.properties } : {}),
-      ...(result.design.requirements ? { requirements: result.design.requirements } : {}),
       diagnostics: result.diagnostics };
   };
   const readRelationships = call("relationships");
@@ -208,7 +207,7 @@ export function createCadTools(dispatch, projectForSession, ctx) {
   );
   register(
     "cad_feature_operations",
-    "List persistent cad_execute operation names or get the exact input schema for op. Includes set_parameter, properties (name, material, code and custom fields), upsert and requirement (saved measurement with optional limits). Use cad_command_schema for command-specific upsert inputs.",
+    "List persistent cad_execute operation names or get the exact input schema for op. Includes set_parameter, properties (name, material, code and custom fields) and upsert. Use cad_command_schema for command-specific upsert inputs.",
     schema({ op: string }, []), (_project, args) => readFeatureOperations(args.op),
   );
   register(
@@ -227,7 +226,7 @@ export function createCadTools(dispatch, projectForSession, ctx) {
     schema({ modelFile, revision: savedRevision, runId: string }, ["modelFile"]), call("document"),
   );
   register("cad_graph",
-    "Query engineering nodes and dependency edges. Optional root is a UID or parameter:id, component:id, feature:id, object:id, part:id or requirement:id. Returns upstream and downstream closure. For parameter roots, dependentParts lists assembly members using that parameter. Trial review.parts lists changes to measured part properties.",
+    "Query engineering nodes and dependency edges. Optional root is a UID or parameter:id, component:id, feature:id, object:id or part:id. Returns upstream and downstream closure. For parameter roots, dependentParts lists assembly members using that parameter. Trial review.parts lists changes to measured part properties.",
     schema({ modelFile, revision: savedRevision, runId: string, root: string }, ["modelFile"]), call("graph"));
   register("cad_workspace",
     "Fork an editable independent model from the head, revision or pending runId. Use its modelFile for all CAD commands. Adopt copies its head into its unchanged origin as a new revision. Archive and reopen retain history.",
@@ -256,7 +255,7 @@ export function createCadTools(dispatch, projectForSession, ctx) {
   register("cad_redo", "Reapply the last undone revision.", schema(target), call("redo"));
   register(
     "cad_execute",
-    "Execute shared commands atomically. Supply operations for modeling OR requests for queries and exports (optional candidate runId). Use set_parameter with a number or {expression:'width / 2'}. Optional constraints (min, max, exclusiveMin, exclusiveMax, integer, nonzero) persist across edits. Omit to retain, supply {} to clear declared limits. Command bounds still apply. set_parameter accepts unit and properties. Patch direct or parametric objects with {op:'properties',object:'part:rail',properties:{material:'40Cr',code:'GR-01'}}. Use an id from cad_document.objects or a graph key. Null clears a field. Save a nonblocking measurement with {op:'requirement',id:'length',target:'part:rail',check:{measurement:{kind:'size',axis:'x'}}}. Optional limits: min/max or expected and tolerance. Omit target for the whole output. remove_requirement deletes it. Topology inputs support {ref,kind,derivedFrom:source} or newSince:source; source is a feature or topology reference. An array instance may be addressed by object UID instead of item index. Example operations: [{op:'upsert',id:'rim',name:'Rim',command:'sketch.circle',inputs:{radius:8}},{op:'upsert',id:'boss',name:'Boss',command:'part.extrude',inputs:{profile:'@rim',height:4}}]. Features reference earlier objects, @base references the pinned input model. New features become active unless inserted before another. Use activate to change output. Suppress blocks dependents. Use repair with id, field and value to replace a failed reference. Use component to create or rename a group, assign to move a feature, roll with id to pause after a feature and insert there, roll without id to resume. Include summary for writes. Use commit:false for a candidate, cad_commit to publish. Example requests: [{command:'measure.volume',inputs:{body:'@boss'}}].",
+    "Execute shared commands atomically. Supply operations for modeling OR requests for queries and exports (optional candidate runId). Use set_parameter with a number or {expression:'width / 2'}. Optional constraints (min, max, exclusiveMin, exclusiveMax, integer, nonzero) persist across edits. Omit to retain, supply {} to clear declared limits. Command bounds still apply. set_parameter accepts unit and properties. Patch direct or parametric objects with {op:'properties',object:'part:rail',properties:{material:'40Cr',code:'GR-01'}}. Use an id from cad_document.objects or a graph key. Null clears a field. Topology inputs support {ref,kind,derivedFrom:source} or newSince:source; source is a feature or topology reference. An array instance may be addressed by object UID instead of item index. Example operations: [{op:'upsert',id:'rim',name:'Rim',command:'sketch.circle',inputs:{radius:8}},{op:'upsert',id:'boss',name:'Boss',command:'part.extrude',inputs:{profile:'@rim',height:4}}]. Features reference earlier objects, @base references the pinned input model. New features become active unless inserted before another. Use activate to change output. Suppress blocks dependents. Use repair with id, field and value to replace a failed reference. Use component to create or rename a group, assign to move a feature, roll with id to pause after a feature and insert there, roll without id to resume. Include summary for writes. Use commit:false for a candidate, cad_commit to publish. Example requests: [{command:'measure.volume',inputs:{body:'@boss'}}].",
     schema({ ...readTarget, ...buildOptions, operations: featureOperationsSchema, requests: requestsSchema, summary }, ["modelFile", "expectedRevision"]),
     call("execute"),
   );

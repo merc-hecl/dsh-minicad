@@ -2,7 +2,7 @@ import { localizedError } from "../shared/errors.js";
 import fs from "node:fs";
 import { join, relative, sep, extname } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
-import { atomicWrite, jsonBytes, readJson, inside, geometryFile } from "./files.js";
+import { atomicWrite, jsonBytes, readJson, readModelState, inside, geometryFile } from "./files.js";
 import { encodePreview, previewInfo } from "../shared/preview.js";
 import { panelChanges } from "../shared/parameter-panel.js";
 
@@ -121,7 +121,7 @@ export class ProcessJournal {
   }
   candidateSnapshot(runId) {
     const { run, folder } = this.pendingCandidate(runId);
-    return { run, folder, state: readJson(join(folder, "state.json")) };
+    return { run, folder, state: readModelState(join(folder, "state.json")) };
   }
   candidate(runId) {
     const snapshot = this.candidateSnapshot(runId);

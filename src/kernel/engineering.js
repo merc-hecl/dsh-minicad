@@ -4,7 +4,6 @@ import { localizedError } from "../shared/errors.js";
 import { designObjects, resolveObjects } from "../shared/design.js";
 import { assembly, patchProperties } from "./assembly.js";
 import { setSolidNames } from "./naming.js";
-import { values, checkShape, measureShape } from "./model.js";
 
 export function outputIdentity(feature, features, resolved) {
   const inputs = feature.inputs;
@@ -34,15 +33,9 @@ export function outputIdentity(feature, features, resolved) {
   });
 }
 
-function parametersIn(value, result) {
-  if (!value || typeof value !== "object") return;
-  if (typeof value.parameter === "string") result.add(value.parameter);
-  for (const field of Object.values(value)) parametersIn(field, result);
-}
-
 export function directModel(state) {
   return { baseRevision: state.revision, baseUid: "base", output: "base", parameters: [], components: [], features: [],
-    requirements: state.requirements ?? [], properties: {}, values: {}, objects: designObjects(state) };
+    properties: {}, values: {}, objects: designObjects(state) };
 }
 
 export function stateGraph(state, root) {
@@ -94,15 +87,6 @@ export function designGraph(model, root, state) {
     link("feature:" + item.ref, key, "output");
     if (item.source) link("object:" + item.source, key, "instance");
   }
-  for (const rule of model.requirements ?? []) {
-    const key = add("requirement", rule.id, rule.uid, rule.name ?? rule.id, rule.status);
-    const params = new Set();
-    parametersIn(rule.check, params);
-    for (const id of params) link("parameter:" + id, key, "limit");
-    const target = rule.target ?? model.output;
-    const object = findObject(objects, target);
-    if (target) link(object ? "object:" + object.id : "feature:" + target, key, "measures");
-  }
   for (const part of state?.parts ?? []) {
     const key = add("part", part.id, "part:" + part.id, part.name);
     const output = objects.find(o => o.ref === model.output && (o.id === part.id || o.partId === part.id));
@@ -137,11 +121,6 @@ export function designGraph(model, root, state) {
     node.kind === "part" && node.parameterIds?.includes(focus.slice("parameter:".length))).map(node => node.id) : undefined;
   return { focus, upstream, downstream, dependentParts, nodes: nodes.filter(n => selected.has(n.key)),
     edges: edges.filter(e => selected.has(e.from) && selected.has(e.to)) };
-}
-
-function findObject(objects, target) {
-  return objects.find(item => item.id === target || "object:" + item.id === target ||
-    item.partId != null && "part:" + item.partId === target);
 }
 
 export function applyProperties(model, operations) {
@@ -206,34 +185,4 @@ export function topologyChanges(before, after) {
 export function diagnostic(error) {
   return { code: error.code ?? "EVALUATION_FAILED", message: error.localized ?? error.message,
     operation: error.operation, index: error.operationIndex, details: error.details, validation: error.validation };
-}
-
-export function evaluateRequirements(model, shape, objects) {
-  for (const rule of model.requirements) {
-    const item = findObject(model.objects, rule.target);
-    const ref = item?.ref ?? rule.target ?? model.output;
-    const feature = model.features.find(f => f.id === ref);
-    const uid = item?.id ?? feature?.uid ?? (ref === "base" ? model.baseUid : undefined);
-    rule.evidence = { feature: ref, uid: rule.targetUid ?? uid, fingerprint: feature?.fingerprint };
-    try {
-      if (rule.target && (!objects.has(ref) || rule.targetUid && uid !== rule.targetUid))
-        throw Object.assign(localizedError("测量对象已失效", "Measurement target unavailable"), { code: "TARGET_UNAVAILABLE" });
-      if (rule.target) rule.targetUid = uid;
-      const output = rule.target ? objects.get(ref) : shape;
-      const body = item?.item != null ? output[item.item] : output;
-      const [check] = values([rule.check], model.values);
-      const scope = "measurement:" + rule.uid;
-      if (check.expected == null && check.min == null && check.max == null) {
-        [rule.evidence.result] = measureShape(body, [check.measurement], scope, 0);
-        rule.status = "measured";
-        continue;
-      }
-      const { results: [result] } = checkShape(body, [check], scope, 0);
-      rule.evidence.result = result;
-      rule.status = result.passed ? "passed" : "failed";
-    } catch (error) {
-      rule.status = "unresolved";
-      rule.evidence.error = diagnostic(error);
-    }
-  }
 }

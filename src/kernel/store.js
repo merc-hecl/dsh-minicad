@@ -26,6 +26,7 @@ import {
   inside,
   jsonBytes,
   readJson,
+  readModelState,
 } from "./files.js";
 import { encodePreview, decodePreview, previewInfo, PREVIEW_VERSION } from "../shared/preview.js";
 import { ProcessJournal } from "./process.js";
@@ -48,14 +49,9 @@ const cleanName = (name) =>
 const equalBytes = (a, b) =>
   a === null ? b === null : b !== null && a.equals(b);
 
-function savedMeasurements(state) {
-  const requirements = state.featureModel?.requirements ?? state.requirements;
-  return requirements?.length ? { requirements } : {};
-}
-
 function metadataOnly(operations) {
   return Array.isArray(operations) && operations.length > 0 &&
-    operations.every(item => ["properties", "requirement", "remove_requirement"].includes(item?.op));
+    operations.every(item => item?.op === "properties");
 }
 
 function preservesPanel(operations, model) {
@@ -342,7 +338,7 @@ export class Store {
     );
     if (!entry) throw localizedError("版本不存在", "Version not found");
     const folder = inside(root, entry.folder);
-    return { folder, state: readJson(join(folder, "state.json")) };
+    return { folder, state: readModelState(join(folder, "state.json")) };
   }
   project(key, modelFile, contextId) {
     if (!this.locked) return this.exclusive(() => this.project(key, modelFile, contextId));
@@ -626,7 +622,7 @@ export class Store {
     const native = nativePanelChanges(project, args.nativeValues);
     if (method === "apply_panel" && !native.length && isDeepStrictEqual(values, panel.values)) return { ...project, committed: false };
     const base = panel.featureOperations ? this.snapshot(key, panel.baseRevision, project.modelFile)
-      : { folder: join(saved.folder, "panel"), state: readJson(join(saved.folder, "panel/state.json")) };
+      : { folder: join(saved.folder, "panel"), state: readModelState(join(saved.folder, "panel/state.json")) };
     const recipe = { ...this.panelRecipe(panel), parameters: values };
     if (native.length) recipe.featureOperations = [...panel.featureOperations,
       ...native.map(change => ({ op: "set_parameter", id: change.key, value: change.to }))];
@@ -646,13 +642,8 @@ export class Store {
       }
       const parts = api.partInfo(shape);
       const metrics = shape.solids?.().length ? api.solidMetrics(shape) : undefined;
-      const requirements = featureModel ? undefined : structuredClone(saved.state.requirements);
-      if (requirements?.length) {
-        const { directModel, evaluateRequirements } = await import("./engineering.js");
-        evaluateRequirements(directModel({ parts, requirements }), shape, new Map([["base", shape.parts?.map(p => p.shape) ?? shape]]));
-      }
       const validation = buildValidation(api, shape, { ...recipe, parameters: { ...featureModel?.values, ...values } }, scope, project.head);
-      const review = reviewChanges(saved.state, { parts, featureModel, metrics, requirements }, featureChanges, changes);
+      const review = reviewChanges(saved.state, { parts, featureModel, metrics }, featureChanges, changes);
       if (scene) return { parts, preview: scene.preview, ranges: scene.ranges, values: featureModel.values, review, validation };
       const mesh = api.previewShape(shape, { interactive: args.interactive === true });
       return { parts, preview: Buffer.from(encodePreview(mesh)).toString("base64"), review, validation };
@@ -761,7 +752,7 @@ export class Store {
       return part;
     } : undefined;
     const baseShape = base ? await this.shape(base) : null;
-    let properties, requirements;
+    let properties;
     let shape = baseShape, relationships = base?.state.relationships ?? [], metadata, building, buildingChanges, featureModel, featureChanges;
     if (args.file) {
       const bytes = fs.readFileSync(inside(directory, args.file));
@@ -774,7 +765,7 @@ export class Store {
       shape = api.readShape(bytes, args.file, metadata?.parts, metadata?.entities);
       if (metadata?.geometryIds) run.geometryIds = metadata.geometryIds;
     } else {
-      ({ shape, relationships, building, changes: buildingChanges, featureModel, featureChanges, properties, requirements } = await evaluateRecipe(api, recipe, {
+      ({ shape, relationships, building, changes: buildingChanges, featureModel, featureChanges, properties } = await evaluateRecipe(api, recipe, {
         directory, shape, relationships, building: base?.state.building, edit, revision: base?.state.revision || 0,
         featureContext: { ...this.featureContext(key, modelFile, base, materials) },
         scope: panelExecution?.scope || api.modelScope(key, args.baseModelFile || modelFile),
@@ -790,7 +781,6 @@ export class Store {
     if (!featureModel) {
       const previous = args.file ? metadata : panelExecution ? saved.state : base?.state;
       properties ??= previous?.properties;
-      requirements ??= structuredClone(previous?.requirements);
       const rebuilding = buildingEdit || args.source && !args.part;
       if (panelExecution || rebuilding && previous?.parts?.some(part => part.properties)) {
         const { directProperties } = await import("./engineering.js");
@@ -811,13 +801,6 @@ export class Store {
       state.properties = { ...properties };
       if (properties.name && state.entities?.length === 1) state.properties.name = state.entities[0].name;
     }
-    if (requirements?.length) {
-      state.requirements = requirements;
-      if (!featureEdit) {
-        const { directModel, evaluateRequirements } = await import("./engineering.js");
-        evaluateRequirements(directModel(state), shape, new Map([["base", shape.parts?.map(p => p.shape) ?? shape]]));
-      }
-    }
     if (args.commit !== false) api.requireNames(shape);
     journal.capture(run, state, "", run.purpose === "panel_apply" ? "panel_apply" : "result");
     journal.finish(run, "validating");
@@ -830,7 +813,7 @@ export class Store {
     if (args.commit === false) {
       journal.saveCandidate(run, state, api.saveShape(shape), inputs);
       return { modelFile, head, committed: false, runId: run.id, metrics: state.metrics,
-        validation: state.validation, ...savedMeasurements(state), diagnostics, review: state.review,
+        validation: state.validation, diagnostics, review: state.review,
         ...(relationshipEdit || relationships.length ? { relationships } : {}) };
     }
     requirePassedChecks(state.validation);
@@ -1122,7 +1105,6 @@ export class Store {
         return { ...target, ...stateGraph(saved.state, args.root) };
       }
       if (method === "document") return { ...target, unit: "mm", angleUnit: "deg", objects: designObjects(saved?.state),
-        ...(!saved?.state.featureModel && saved?.state.requirements ? { requirements: saved.state.requirements } : {}),
         featureModel: saved?.state.featureModel ?? null };
       const building = saved?.state.building;
       return { ...target, unit: "mm", building: building ? { ...building, elements: building.elements.filter(element =>
@@ -1264,15 +1246,15 @@ export class Store {
       if (method === "validate_commands" || (fromWorkbench && commit === false)) {
         const base = this.snapshot(key, undefined, modelFile);
         const api = await this.kernel();
-        const { shape, featureModel, featureChanges, scene, requirements } = await evaluateRecipe(api, { featureOperations: operations }, {
+        const { shape, featureModel, featureChanges, scene } = await evaluateRecipe(api, { featureOperations: operations }, {
           directory, shape: base && !base.state.featureModel ? await this.shape(base) : null,
           featureContext: { ...this.featureContext(key, modelFile, base), scene: args.scene ? view ?? {} : undefined },
         });
         const { preview, metrics, parts, geometryType } = api.describeShape(shape, true);
         const validation = buildValidation(api, shape, { checks, parameters: featureModel?.values ?? {} }, api.modelScope(key, modelFile), row.head);
         requirePassedChecks(validation);
-        const result = { head: row.head, modelFile, metrics, parts, geometryType, validation, ...savedMeasurements({ featureModel, requirements }), committed: false, featureChanges, output: featureModel?.output ?? "base",
-          review: reviewChanges(base?.state, { metrics, parts, featureModel, requirements }, featureChanges),
+        const result = { head: row.head, modelFile, metrics, parts, geometryType, validation, committed: false, featureChanges, output: featureModel?.output ?? "base",
+          review: reviewChanges(base?.state, { metrics, parts, featureModel }, featureChanges),
           values: featureModel?.values ?? {}, ranges: scene?.ranges,
           ...(args.pairs ? { fit: api.inspectFit(shape, args.pairs) } : {}) };
         if (method === "execute") result.preview = scene ? scene.preview : Buffer.from(encodePreview(preview)).toString("base64");

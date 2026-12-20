@@ -27,15 +27,14 @@ function PartChange({ part, tr }) {
 
 function ChangeReview({ review, validation, tr, language }) {
   if (!review) return null;
-  const { parameters, parts, volumeDelta, measurements, patterns, rebuilt, reused } = review;
+  const { parameters, parts, volumeDelta, patterns, rebuilt, reused } = review;
   const local = label => typeof label === "string" ? label : label?.[language];
   const display = (value, label) => local(label) ?? (typeof value === "boolean" ? value ? tr("开","On") : tr("关","Off") :
     typeof value === "number" ? fmt(value) : value);
-  const checks = [...measurements, ...(validation?.results ?? []).map((r, i) => ({
-    name: r.name ?? tr("检查 ","Check ") + (i + 1), value: r.value, unit: r.unit, status: r.passed ? "passed" : "failed",
+  const checks = (validation?.results ?? []).map((r, i) => ({
+    name: r.name ?? tr("检查 ","Check ") + (i + 1), value: r.value, unit: r.unit, passed: r.passed,
     limit: r.expected != null ? "= " + fmt(r.expected) : [r.min != null && "≥ " + fmt(r.min), r.max != null && "≤ " + fmt(r.max)].filter(Boolean).join(" / "),
-  }))];
-  const status = { measured: "", passed: tr("通过","Passed"), failed: tr("未通过","Failed"), unresolved: tr("无法测量","Unresolved") };
+  }));
   return <div className="mc-review">
     {(review.adjustments ?? parameters).map(p => <Row key={p.id ?? p.key} label={local(p.label) ?? p.id ?? p.key}
       value={display(p.from, p.fromLabel) + " → " + display(p.to, p.toLabel) + (p.unit ? " " + p.unit : "")} />)}
@@ -48,8 +47,8 @@ function ChangeReview({ review, validation, tr, language }) {
       {parts.map(part => <PartChange key={part.id} part={part} tr={tr} />)}</section>}
     {(checks.length > 0 || patterns.length > 0) && <section>
       <strong>{tr("检查结果","Checks")}</strong>
-      {checks.map((r, i) => <Row key={i} label={r.name} warning={["failed","unresolved"].includes(r.status)}
-        value={[Number.isFinite(r.value) && fmt(r.value) + (r.unit ? " " + r.unit : ""), r.status === "failed" && r.limit, status[r.status]].filter(Boolean).join(" · ")} />)}
+      {checks.map((r, i) => <Row key={i} label={r.name} warning={!r.passed}
+        value={[Number.isFinite(r.value) && fmt(r.value) + (r.unit ? " " + r.unit : ""), !r.passed && r.limit, r.passed ? tr("通过","Passed") : tr("未通过","Failed")].filter(Boolean).join(" · ")} />)}
       {patterns.map(p => <div key={p.featureId} className="mc-command-stack">
         <span>{p.name}</span>
         <Row label={tr("相邻孔中心距","Hole pitch")} value={fmt(p.pitch) + " mm"} />
@@ -67,8 +66,7 @@ export function PreviewReview({ preview, tr, language }) {
   const review = preview?.review;
   if (!review) return null;
   const count = (preview.validation?.results?.filter(r => !r.passed).length ?? 0) +
-    review.patterns.filter(p => p.clearance < -1e-7).length +
-    review.measurements.filter(r => ["failed","unresolved"].includes(r.status)).length;
+    review.patterns.filter(p => p.clearance < -1e-7).length;
   const title = [tr("预览结果","Preview"), review.parts.length > 0 && review.parts.length + tr(" 个零件变化"," part changes"),
     count > 0 && count + tr(" 项需关注"," warnings")].filter(Boolean).join(" · ");
   return <div className="mc-panel-scroll mc-preview-results">
