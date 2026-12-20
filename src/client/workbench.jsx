@@ -72,7 +72,6 @@ export function Workbench({
   const workbench = useRef(null);
   const dock = useRef(null);
   const canvasPress = useRef(null);
-  const [picked, setPicked] = useState(null);
   const initialProject = useRef(null);
   const [statusTarget, setStatusTarget] = useState(null);
   useLayoutEffect(() => {
@@ -565,13 +564,7 @@ export function Workbench({
     disabled: busy || project?.workingTreeChanged, onApplied: refreshAppliedModel,
     onOperation: setUserOperation, showError });
   const references = project?.activeSessionId && sessionReference?.sessionId === project.activeSessionId && selectionReferences(canvas);
-  const autoReference = references && picked?.view === canvas.view && picked.sessionId === project.activeSessionId &&
-    (!canvas.panel || canvas.panel === "details");
-  useEffect(() => {
-    if (picked && !autoReference) setPicked(null);
-  }, [picked, autoReference]);
   function referenceSelection() {
-    setPicked(null);
     if (!addGeometryReference(project.activeSessionId, references)) {
       setError({ key: "referenceInputBusy" });
       return;
@@ -851,11 +844,9 @@ export function Workbench({
         selectionInstant={selectionInstant}
         pickingDisabled={busy || versionLibraryOpen}
         measurementResult={!commandsVisible && pickingActive && activeTool === "measure" && selectionTargets.length === 2 ? measurementResult : null}
-        onPick={scenePicking ? async (hit, extend) => {
+        onPick={scenePicking ? (hit, extend) => {
           if (!hit && canvas && !["objects", "parameters"].includes(canvas.panel)) canvas.open(null);
-          setPicked(null);
-          const view = await workspace.pick(hit, extend, canvas?.pickMode);
-          if (hit && canvas && view) setPicked({ view, sessionId: project.activeSessionId });
+          workspace.pick(hit, extend, canvas?.pickMode);
         } : pickGeometry}
         selectionTools={!scenePicking && project && <SelectionTools targets={selectionTargets} tool={pickingActive ? activeTool : null}
           onToolChange={selectTool} onClear={clearGeometrySelection}
@@ -984,7 +975,6 @@ export function Workbench({
         embedded={recordOpen}
         toolbar={canvas && <CanvasBar canvas={canvas} commands={openCommands} measure={measureSelection}
           reference={references && (() => { if (referenceSelection()) dock.current?.reveal(); })} />}
-        onEnterComposer={autoReference ? referenceSelection : null}
         running={running} operationActor={operationActor} userOperation={userOperation} statusTarget={statusTarget} revision={project?.head || 0} latestRevision={project?.revisions[0]?.revision || 0}
         onSessionRecord={openSessionRecord} onReveal={closeSessionRecord}
         reviewAction={reviewAction.disabled ? null : reviewAction}

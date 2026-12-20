@@ -1,4 +1,4 @@
-import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
+import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Button, StateDot, TextShimmer, Tooltip, IconChevronDownOutlineRegular, IconCloseOutlineRegular,
   IconCheckOutlineRegular, IconQuestionOutlineRegular, IconWarningOutlineRegular, IconStopFillRegular,
@@ -8,10 +8,9 @@ import { useFloatingInput } from "./use-floating-input.js";
 
 const EMPTY = { running: false, waiting: false, pending: false, todos: [], activities: [] };
 export const ConversationDock = forwardRef(function ConversationDock({ children, toolbar, running, operationActor, userOperation,
-  hidden, embedded, t, statusTarget, revision, latestRevision, onCancel, onStart, onSessionRecord, onReveal, onFocusComposer, onEnterComposer, reviewAction }, ref) {
+  hidden, embedded, t, statusTarget, revision, latestRevision, onCancel, onStart, onSessionRecord, onReveal, onFocusComposer, reviewAction }, ref) {
   const [open, setOpen] = useState(true), [expanded, setExpanded] = useState(false);
   const [pinned, setPinned] = useState(true);
-  const [typing, setTyping] = useState(false);
   const [native, setNative] = useState(EMPTY), [pending, setPending] = useState(false);
   const [feedback, setFeedback] = useState(null), [dismissed, setDismissed] = useState(false);
   const input = useRef(null), statusPanel = useRef(null), wasRunning = useRef(false);
@@ -29,9 +28,6 @@ export const ConversationDock = forwardRef(function ConversationDock({ children,
     : native.waiting ? "waiting" : alive ? "working" : !userAction && !dismissed && native.failure ? "error"
     : feedback ? terminalPhase || feedback : null;
   const visible = !hidden && !embedded && (open || native.waiting);
-  useLayoutEffect(() => {
-    if (typing && visible && !native.waiting) onEnterComposer?.();
-  }, [typing, visible, native.waiting, onEnterComposer]);
   const togglePinned = () => setPinned(value => !value);
   const floating = useFloatingInput(input, visible, native.waiting, statusTarget, togglePinned, onFocusComposer);
   const reveal = point => {
@@ -127,8 +123,6 @@ export const ConversationDock = forwardRef(function ConversationDock({ children,
   </div>;
   return <>
     <section ref={input} className="mc-bottom mc-native-input" {...floating.handlers}
-      onFocus={event => setTyping(event.target.matches('[data-composer-input][contenteditable="true"]'))}
-      onBlur={() => setTyping(false)}
       data-compact={native.inputEmpty && !alive && !native.waiting || undefined} data-open={visible || undefined} data-waiting={native.waiting || undefined} data-instant={!pointerModality() || undefined}
       inert={!visible ? "" : undefined} aria-hidden={!visible} aria-label={t(native.waiting ? "answer" : "openInput")}>
       {visible && !native.waiting && toolbar}
