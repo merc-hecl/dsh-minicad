@@ -4,10 +4,7 @@ import { ErrorDetails } from "./workbench-dialog.jsx";
 import { errorDetail } from "../shared/errors.js";
 
 export function VersionDiff({ project, request, onResult, onClose, t, language }) {
-  const versions = [...project.revisions].sort((a, b) => b.revision - a.revision);
-  const others = project.models.filter(m => m.head && m.modelFile !== project.modelFile);
-  const [beforeFile, setBeforeFile] = useState(versions.length === 1 ? others[0]?.modelFile : undefined);
-  const externalModel = others.find(m => m.modelFile === beforeFile);
+  const versions = project.revisions;
   const [afterRevision, setAfterRevision] = useState(project.head);
   const [beforeRevision, setBeforeRevision] = useState(versions.find(item => item.revision === project.head)?.parent
     ?? versions.find(item => item.revision !== project.head)?.revision ?? project.head);
@@ -17,18 +14,21 @@ export function VersionDiff({ project, request, onResult, onClose, t, language }
     let disposed = false;
     setResult(null); setError(null); onResult(null);
     request("compare", { projectId: project.id, modelFile: project.modelFile, baseRevision: afterRevision,
-      targetModelFile: externalModel?.modelFile, targetRevision: externalModel?.head ?? beforeRevision }, controller.signal)
+      targetRevision: beforeRevision }, controller.signal)
       .then(data => { if (!disposed) { setResult(data); onResult(data.mode === "metrics" ? null : data); } })
       .catch(error => { if (!disposed && error.name !== "AbortError") setError(errorDetail(error)); });
     return () => { disposed = true; controller.abort(); onResult(null); };
-  }, [project.id, project.modelFile, afterRevision, beforeRevision, externalModel?.modelFile, externalModel?.head, request, onResult]);
+  }, [project.id, project.modelFile, afterRevision, beforeRevision, request, onResult]);
   const number = new Intl.NumberFormat(language === "zh" ? "zh-CN" : "en-US", { maximumSignificantDigits: 6 });
+  const items = versions.map(item => ({
+    id: String(item.revision),
+    label: `v${item.revision}${item.revision === project.head ? ` · ${t("current")}` : ""} · ${item.summary || t("savedVersion")}`,
+  }));
   const picker = side => {
-    const external = side === "before" && externalModel;
     const value = side === "before" ? beforeRevision : afterRevision;
-    const label = external ? (external.workspace?.name ?? external.modelFile) + " · v" + external.head : "v" + value;
+    const label = "v" + value;
     const heading = t(side === "before" ? "diffBase" : "diffTarget");
-    return <Menu className="mc-diff-version" portal open={menu === side} onClose={() => setMenu(null)} selectedIds={[external ? beforeFile : String(value)]}
+    return <Menu className="mc-diff-version" portal open={menu === side} onClose={() => setMenu(null)} selectedIds={[String(value)]}
         anchor={<Button className="mc-diff-picker" variant="ghost" size="sm" aria-haspopup="menu" aria-expanded={menu === side}
           aria-label={`${heading} · ${label}`}
           onClick={() => setMenu(menu === side ? null : side)}>
@@ -36,12 +36,10 @@ export function VersionDiff({ project, request, onResult, onClose, t, language }
           <span className="mc-diff-picker-value">{label}</span>
           <IconChevronDownOutlineRegular size={12} />
         </Button>}
-        items={[...versions.map(item => ({ id: String(item.revision), label: `v${item.revision}${item.revision === project.head ? ` · ${t("current")}` : ""} · ${item.summary || t("savedVersion")}` })),
-          ...(side === "before" ? others.map(m => ({ id: m.modelFile, label: (m.workspace?.name ?? m.modelFile) + " · v" + m.head })) : [])]}
+        items={items}
         onSelect={id => {
           if (side === "after") setAfterRevision(Number(id));
-          else if (others.some(m => m.modelFile === id)) setBeforeFile(id);
-          else { setBeforeFile(undefined); setBeforeRevision(Number(id)); }
+          else setBeforeRevision(Number(id));
           setMenu(null);
         }} />;
   };

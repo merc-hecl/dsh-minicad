@@ -88,6 +88,32 @@ test("tangent assembly members retain per-part material results in the workbench
   assert.equal(agent.changedParts[0].removed, null);
 });
 
+test("workbench comparisons stay in one workspace even when revision numbers overlap", async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), "minicad-workspace-diff-"));
+  const worker = createWorker({ dataDir });
+  t.after(async () => {
+    await worker.dispose();
+    await rm(dataDir, { recursive: true, force: true });
+  });
+  const { id: projectId, modelFile } = await worker.call("create");
+  const original = { projectId, modelFile };
+  const source = "function build(p,cad) { return cad.Box(10,10,p.height).named('Block'); }";
+  const build = (model, expectedRevision, height) =>
+    worker.call("build", { ...model, expectedRevision, source, parameters: { height } });
+  await build(original, 0, 10);
+  const fork = await worker.call("workspace", { ...original, expectedRevision: 1, action: "fork", name: "A" });
+  const branch = { projectId, modelFile: fork.modelFile };
+  assert.deepEqual(fork.revisions.map(item => item.revision), [1]);
+  await build(original, 1, 12);
+  await build(branch, 1, 15);
+  const revisions = { baseRevision: 2, targetRevision: 1 };
+  near((await worker.call("compare", { ...original, ...revisions })).added.volume, 200);
+  near((await worker.call("compare", { ...branch, ...revisions })).added.volume, 500);
+  const cross = { ...original, baseRevision: 2, targetModelFile: branch.modelFile, targetRevision: 2 };
+  await assert.rejects(worker.call("compare", cross), /仅限当前工作空间/);
+  near((await worker.call("compare_geometry", cross)).added.volume, 300);
+});
+
 test("revision diff reads saved solids and preserves working files, head and process history", { timeout: 90000 }, async () => {
   const dataDir = await mkdtemp(join(tmpdir(), "minicad-diff-"));
   const worker = createWorker({ dataDir });

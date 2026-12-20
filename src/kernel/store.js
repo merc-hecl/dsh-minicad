@@ -1129,6 +1129,8 @@ export class Store {
       return this.adjustPanel(key, { ...args, modelFile }, method);
     if (method === "compare" || method === "compare_geometry") {
       const summary = method === "compare_geometry";
+      if (!summary && args.targetModelFile != null && args.targetModelFile !== modelFile)
+        throw localizedError("版本对比仅限当前工作空间", "Version comparison is limited to the current workspace");
       let candidate;
       if (summary) {
         if ((args.runId === undefined) === (args.targetRevision === undefined))

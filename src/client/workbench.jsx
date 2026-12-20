@@ -141,11 +141,13 @@ export function Workbench({
     workbench.current?.querySelector(".mc-session-record-toggle")?.focus({ preventScroll: true });
   }, []);
   const openSessionRecord = () => {
-    setViewOpen(false); setVersionLibraryOpen(false); setDiffOpen(false);
+    setViewOpen(false); setVersionLibraryOpen(false); setDiffWorkspace(null);
     setRecordOpen(true);
   };
   const closeVersionLibrary = useCallback(() => { setVersionLibraryOpen(false); setLibraryDesign(null); }, []);
-  const [diffOpen, setDiffOpen] = useState(false), [diff, setDiff] = useState(null);
+  const [diffWorkspace, setDiffWorkspace] = useState(null), [diff, setDiff] = useState(null);
+  const compareKey = project?.head && project.revisions.length >= 2 ? `${project.id}:${project.modelFile}` : null;
+  const diffOpen = !!compareKey && diffWorkspace === compareKey;
   const [progress, setProgress] = useState(null);
   const [operationActor, setOperationActor] = useState(null), [userOperation, setUserOperation] = useState(null);
   useEffect(() => { setUserOperation(null); setOperationActor(null); }, [project?.id, project?.modelFile, project?.activeSessionId]);
@@ -168,7 +170,7 @@ export function Workbench({
     setSelecting(false);
     setMeasurementResult(null);
   }, [project?.id, project?.modelFile, project?.activeSessionId]);
-  useEffect(() => { setDiffOpen(false); setDiff(null); }, [project?.id, project?.modelFile]);
+  useEffect(() => { setDiffWorkspace(null); setDiff(null); }, [compareKey]);
   useLayoutEffect(closeVersionLibrary, [closeVersionLibrary, project?.id, project?.modelFile]);
   useLayoutEffect(() => { setRecordOpen(false); }, [project?.id, project?.activeSessionId, project?.modelFile]);
   const editing = useRef(false);
@@ -434,7 +436,7 @@ export function Workbench({
       const next = new AbortController();
       loadController.current = next;
       dismissVersionLibrary();
-      setDiffOpen(false);
+      setDiffWorkspace(null);
       setProgress(null);
       setProject(await withPreview(data, next));
       await refreshList();
@@ -635,8 +637,8 @@ export function Workbench({
     { id: "fit", label: tr("装配检查","Fit check"), selected: canvas?.panel === "fit", disabled: designBlocked || !hasAssemblyParts || design.geometryType === "mesh",
       run: () => openCanvasPanel("fit") },
     { id: "compare", label: t("compareVersion"), selected: diffOpen,
-      disabled: !project.head || project.revisions.length < 2 && !project.models.some(m => m.head && m.modelFile !== project.modelFile),
-      run: () => openTask(() => { closeVersionLibrary(); setDiffOpen(!diffOpen); }) },
+      disabled: !compareKey,
+      run: () => openTask(() => { closeVersionLibrary(); setDiffWorkspace(diffOpen ? null : compareKey); }) },
     commandAction("history", tr("建模历史","Modeling history"), designBlocked || !design?.featureModel?.features.length),
     commandAction("parameters", tr("参数与公式","Parameters and formulas"), designBlocked),
     narrow && { id: "new", label: t("newSession"), disabled: busy, run: () => createConversation(project) },
@@ -751,7 +753,7 @@ export function Workbench({
         }
         dock.current?.keyDown(event);
         if (event.defaultPrevented) return;
-        if (diffOpen && event.key === "Escape" && !event.defaultPrevented && !event.target.closest('[role="dialog"],[role="menu"]')) { event.preventDefault(); setDiffOpen(false); }
+        if (diffOpen && event.key === "Escape" && !event.defaultPrevented && !event.target.closest('[role="dialog"],[role="menu"]')) { event.preventDefault(); setDiffWorkspace(null); }
       }}
     >
       <Viewport
@@ -803,7 +805,7 @@ export function Workbench({
             label={t(sidebarCollapsed ? "expandProjects" : "collapseProjects")}
             aria-expanded={!sidebarCollapsed} aria-controls="mc-design-library"
             onClick={() => {
-              if ((narrow || recordNeedsRoom) && sidebarCollapsed) { closeVersionLibrary(); setDiffOpen(false); setRecordOpen(false); }
+              if ((narrow || recordNeedsRoom) && sidebarCollapsed) { closeVersionLibrary(); setDiffWorkspace(null); setRecordOpen(false); }
               if (narrow && sidebarCollapsed && commandsVisible) closeCommands();
               if ((narrow || selecting && layoutWidth === "medium") && sidebarCollapsed) canvas?.open(null);
               setPanelCollapsed(!sidebarCollapsed);
@@ -819,7 +821,7 @@ export function Workbench({
             {project && <Btn className="mc-header-version" icon={narrow ? null : IconBranchOutlineRegular}
               label={project.head > 0 ? `${t("versionLibrary")} · ${t("current")} v${project.head}` : t("versionLibrary")}
               aria-expanded={versionLibraryOpen} aria-controls={versionLibraryOpen ? "mc-version-library" : undefined}
-              onClick={() => openTask(() => { setDiffOpen(false); setLibraryDesign(null); setVersionLibraryOpen(value => !value); })}>{project.head ? "v" + project.head : t("versionLibrary")}</Btn>}
+              onClick={() => openTask(() => { setDiffWorkspace(null); setLibraryDesign(null); setVersionLibraryOpen(value => !value); })}>{project.head ? "v" + project.head : t("versionLibrary")}</Btn>}
           </div>
           {project && sidebarCollapsed && !narrow && <Btn icon={IconNewChatOutlineRegular}
             label={t("newSession")} disabled={busy} onClick={() => createConversation(project)} />}
@@ -894,8 +896,8 @@ export function Workbench({
         explodeAvailable={(design?.parts?.length || 0) > 1} extent={viewExtent}
         onSection={changeSection} onExplode={setExplode} onExplodeAxis={setExplodeAxis}
         onClose={() => setViewOpen(false)} t={t} />}
-      {diffOpen && project && <VersionDiff key={`${project.id}:${project.modelFile}`} project={project} request={request}
-        onResult={setDiff} onClose={() => setDiffOpen(false)} t={t} language={language} />}
+      {diffOpen && <VersionDiff key={compareKey} project={project} request={request}
+        onResult={setDiff} onClose={() => setDiffWorkspace(null)} t={t} language={language} />}
       {versionLibraryOpen && project && <VersionLibrary key={`${project.id}:${project.modelFile}`} project={project} progress={progress}
         request={request} language={language} disabled={busy} onModel={selectModelFile}
         onClose={dismissVersionLibrary} onSelect={selectRevision} onPreview={setLibraryDesign} t={t} />}
