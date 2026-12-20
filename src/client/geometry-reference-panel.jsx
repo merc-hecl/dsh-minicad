@@ -1,5 +1,5 @@
 import React, { useId, useState } from "react";
-import { Button, StateDot, IconCloseOutlineRegular, IconContextInjectionOutlineRegular } from "@deepseek-ai/dsh-client-ui-primitives";
+import { Button, StateDot, Tooltip, IconCloseOutlineRegular, IconContextInjectionOutlineRegular } from "@deepseek-ai/dsh-client-ui-primitives";
 import { GeometryPanel } from "./geometry-panel.jsx";
 
 export function GeometryReferencePanel({ targets, busy, error, onRemove, onClose, onAdd, t }) {
@@ -21,7 +21,10 @@ export function GeometryReferencePanel({ targets, busy, error, onRemove, onClose
         </span>
       </label>
       <footer className="mc-geometry-footer">
-        <Button type="submit" variant="primary" size="sm" disabled={busy} icon={busy ? <StateDot state="ongoing" /> : <IconContextInjectionOutlineRegular size={16} />}>{t("addReference")}</Button>
+        <Tooltip portal label={t("addReference")}>
+          <Button type="submit" variant="primary" size="sm" disabled={busy} aria-label={t("addReference")}
+            icon={busy ? <StateDot state="ongoing" /> : <IconContextInjectionOutlineRegular size={16} />} />
+        </Tooltip>
       </footer>
     </form>
   </GeometryPanel>;

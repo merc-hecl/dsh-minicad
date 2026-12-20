@@ -213,9 +213,7 @@ html[data-input-modality="keyboard"] :is(.mc-native-input, .mc-version-library, 
   gap: 2px;
 }
 .mc-canvas-bar > :first-child { min-width: 0; }
-.mc-workbench:is([data-canvas-panel],:not([data-project-panel-collapsed])) .mc-canvas-bar .mc-action-label { display: none; }
 @container mc-workbench (max-width: 760px) {
-  .mc-canvas-bar .mc-action-label { display: none; }
   .mc-workbench[data-canvas-panel] .mc-canvas-bar {
     left: 50%;
     max-width: calc(100% - 2 * var(--mc-gutter));

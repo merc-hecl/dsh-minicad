@@ -18,7 +18,7 @@ import {
   Tooltip,
   Input,
   StateDot,
-  IconPlusOutlineRegular,
+  IconProjectAddOutlineRegular,
   IconBranchOutlineRegular,
   IconNewChatOutlineRegular,
   IconFlatListOutlineRegular,
@@ -836,10 +836,10 @@ export function Workbench({
               onClick={() => action(() => refreshAppliedModel(project))}>
               {incoming.head === project.head ? tr("刷新", "Refresh") : tr("加载", "Load") + " v" + incoming.head}
             </Button>}
-            {project && <Btn className="mc-header-version" icon={narrow ? null : IconBranchOutlineRegular}
+            {project && <Btn className="mc-header-version" icon={narrow && project.head ? null : IconBranchOutlineRegular}
               label={project.head > 0 ? `${t("versionLibrary")} · ${t("current")} v${project.head}` : t("versionLibrary")}
               aria-expanded={versionLibraryOpen} aria-controls={versionLibraryOpen ? "mc-version-library" : undefined}
-              onClick={() => openTask(() => { setDiffWorkspace(null); setLibraryDesign(null); setVersionLibraryOpen(value => !value); })}>{project.head ? "v" + project.head : t("versionLibrary")}</Btn>}
+              onClick={() => openTask(() => { setDiffWorkspace(null); setLibraryDesign(null); setVersionLibraryOpen(value => !value); })}>{project.head ? "v" + project.head : null}</Btn>}
           </div>
           {project && sidebarCollapsed && !narrow && <Btn icon={IconNewChatOutlineRegular}
             label={t("newSession")} disabled={busy} onClick={() => createConversation(project)} />}
@@ -936,7 +936,7 @@ export function Workbench({
             } })}
           </SessionProvider>
         ) : selected || loading ? <span role="status" className="mc-loading mc-muted"><StateDot state="ongoing" />{t("loading")}</span> : (
-          <Btn icon={IconPlusOutlineRegular} onClick={() => setPicker({ type: "open" })}>{t("openDesignFolder")}</Btn>
+          <Btn icon={IconProjectAddOutlineRegular} label={t("openDesignFolder")} onClick={() => setPicker({ type: "open" })} />
         )}
         </>}
       </ConversationDock>

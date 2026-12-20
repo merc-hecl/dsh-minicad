@@ -44,32 +44,22 @@ export function CanvasBar({ canvas: c, commands, reference, clear, exit }) {
   const count = picks.length;
   const part = picks[0];
   const output = count > 0 && targets.length === count;
-  const direct = tr("直选面与边","Pick faces and edges directly");
   const parts = count > 1 ? [count + tr(" 项选择"," selected"), ...picks.map(p => p.label)]
     : selected ? selectionParts(c, part) : [];
   const title = parts.join(" · ");
-  const measure = tr("测量","Measure");
-  const adjust = tr("调整尺寸","Adjust dimensions");
-  const add = tr("引用到对话","Add to chat");
   const toggle = panel => c.open(c.panel === panel ? null : panel);
   return <div className="mc-canvas-bar mc-panel" role="group" aria-label={tr("选择与操作","Selection and actions")}>
-    {!selected ? <Action icon={IconLayersOutlineRegular} label={direct} pressed={c.directPick}
-      onClick={() => c.setDirectPick(!c.directPick)}>{direct}</Action> : <>
+    {!selected ? <Action icon={IconLayersOutlineRegular} label={tr("直选面与边","Pick faces and edges directly")}
+      pressed={c.directPick} onClick={() => c.setDirectPick(!c.directPick)} /> : <>
       <Action icon={IconLayersOutlineRegular} label={title} pressed={c.panel === "details"} onClick={() => toggle("details")}>
         <span className="mc-object-name">{count === 1 ? parts.map((text, i) =>
           <span key={i}>{i > 0 && " · "}{text}</span>) : title}</span>
       </Action>
-      <Action icon={IconContextInjectionOutlineRegular} label={add} disabled={!reference} onClick={reference}>
-        <span className="mc-action-label">{add}</span>
-      </Action>
+      <Action icon={IconContextInjectionOutlineRegular} label={tr("引用到对话","Add to chat")} disabled={!reference} onClick={reference} />
       {((output && count <= 2) || (!part && c.measured)) &&
-        <Action icon={Ruler} label={measure} pressed={c.panel === "measure"} onClick={() => toggle("measure")}>
-          <span className="mc-action-label">{measure}</span>
-        </Action>}
+        <Action icon={Ruler} label={tr("测量","Measure")} pressed={c.panel === "measure"} onClick={() => toggle("measure")} />}
       {count < 2 && !!c.fields.length &&
-        <Action icon={IconSlidersTwoOutlineRegular} label={adjust} onClick={() => c.open("parameters")}>
-          <span className="mc-action-label">{adjust}</span>
-        </Action>}
+        <Action icon={IconSlidersTwoOutlineRegular} label={tr("调整尺寸","Adjust dimensions")} onClick={() => c.open("parameters")} />}
       <ToolMenu label={tr("更多","More")} actions={[
         output && { id: "annotation", label: tr("添加标注","Annotate"), selected: c.panel === "annotation", disabled: !reference, run: () => toggle("annotation") },
         c.pair && { id: "fit", label: tr("装配检查","Fit check"), run: () => c.open("fit") },
@@ -152,9 +142,6 @@ function ObjectList({ canvas: c, commands, selectObject }) {
       {groups.map(g => group("component:" + g.id, g.name, parts.filter(o => o.component === g.id)))}
       {group("intermediate", tr("已显示的中间对象","Visible intermediate objects"), other)}
     </div>
-    <Button size="sm" variant="ghost" icon={<IconRefreshOutlineRegular size={14} />} disabled={c.locked} onClick={c.restore}>
-      {tr("恢复显示","Restore visibility")}
-    </Button>
   </>;
 }
 
@@ -166,6 +153,8 @@ export function CanvasPanel({ canvas: c, commands, selectObject }) {
   return <section className="mc-panel mc-parameter-panel mc-canvas-panel" aria-label={title}>
     <header className="mc-view-header">
       <strong>{title}</strong><span className="mc-parameter-version" />
+      {panel === "objects" && <Action icon={IconRefreshOutlineRegular} label={tr("恢复显示","Restore visibility")}
+        disabled={c.locked} onClick={c.restore} />}
       <Action icon={IconCloseOutlineRegular} label={tr("关闭","Close")} onClick={() => c.open(null)} />
     </header>
     <div className="mc-panel-scroll mc-canvas-list" key={panel}>
