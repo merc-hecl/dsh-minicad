@@ -4,7 +4,7 @@ import { validDimension } from "../shared/dimensions.js";
 import { ObjectMetadata, ParameterTools, ObjectMeasurements } from "./engineering-controls.jsx";
 import { DesignTree, ObjectProperties, Timeline } from "./design-controls.jsx";
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Button, Input, Menu, Switch, DisclosureRow, IconCloseOutlineRegular, IconChevronDownOutlineRegular } from "@deepseek-ai/dsh-client-ui-primitives";
+import { Button, Input, Menu, Switch, Tooltip, DisclosureRow, IconCloseOutlineRegular, IconChevronDownOutlineRegular, IconChevronLeftOutlineRegular } from "@deepseek-ai/dsh-client-ui-primitives";
 import { downloadBlob } from "./download.js";
 import { PreviewReview } from "./change-review.jsx";
 
@@ -398,6 +398,8 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
     ["≠", limits.nonzero ? 0 : null]].filter(([, value]) => value != null).map(([symbol, value]) => symbol + " " + value)
     .concat(limits.integer || limits.type === "integer" ? [tr("整数", "Integer")] : []).join(" · ");
   const downstream = editing && dependenciesOf(model, editing.id).downstream;
+  const canGoBack = !!spec || tab === "parameters" && parameterPage !== "list";
+  const backLabel = tr(`返回「${pageTitle}」`, `Back to ${pageTitle}`);
   React.useImperativeHandle(commandKeys, () => (event, action) => {
     if (busy) return;
     if (action === "undo" || action === "redo") {
@@ -414,8 +416,7 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
       event.preventDefault();
       if (spec && operationsOpen) setOperationsOpen(false);
       else if (spec && advanced) setAdvanced(false);
-      else if (spec) navigate(tab);
-      else if (tab === "parameters" && parameterPage !== "list") { reset(); setParameterPage("list"); }
+      else if (canGoBack) navigate(tab);
       else onClose();
       return;
     }
@@ -431,6 +432,10 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
   return (
   <section className="mc-parameter-panel mc-command-panel mc-panel" aria-busy={busy}>
     <header className="mc-view-header">
+      {canGoBack && <Tooltip portal label={backLabel}>
+        <Button variant="ghost" size="sm" icon={<IconChevronLeftOutlineRegular size={16} />}
+          disabled={busy} aria-label={backLabel} onClick={() => navigate(tab)} />
+      </Tooltip>}
       <strong>{spec ? label(spec) : pageTitle}</strong>
       <span className="mc-parameter-version">{busy ? "…" : tab === "history" && !spec ? features.length : null}</span>
       <Button variant="ghost" size="sm" icon={<IconCloseOutlineRegular size={16} />} disabled={busy} aria-label={t("close")} onClick={onClose} />
@@ -441,7 +446,6 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
       </Button>
       <Button size="sm" variant="ghost" disabled={locked} onClick={() => run({ operations: [{ op: "roll" }] }, tr("恢复后续步骤","Resume steps"))}>{tr("恢复后续步骤","Resume steps")}</Button>
     </div>}
-    {spec && <Button size="sm" variant="ghost" disabled={busy} onClick={() => navigate(tab)}>‹ {pageTitle}</Button>}
     {!spec && tab === "catalog" && <fieldset className="mc-command-filters" disabled={locked}>
       <Input ref={searchInput} autoFocus onKeyDown={e => { if (e.key === "Escape") { e.stopPropagation(); if (search) setSearch(""); else onClose(); } }} placeholder={tr("搜索命令", "Search commands")} value={search} onChange={e => setSearch(e.target.value)} />
       {!search.trim() && <Picker value={group} items={Object.entries(groups).map(([id, zh]) => ({ id, label: tr(zh, id === "sheetmetal" ? "Sheet metal" : title(id)) }))}
@@ -541,9 +545,6 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
             <div className="mc-command-stack">{derived.map(parameterRow)}</div>
           </DisclosureRow>}
         </> : <>
-          <Button variant="ghost" size="sm" onClick={() => { reset(); setParameterPage("list"); }}>
-            ‹ {tr("全部参数","All parameters")}
-          </Button>
           {selectedParameter ? <>
             <div className="mc-canvas-pair"><strong>{parameter}</strong><span>{selectedParameter.value} {control?.unit ?? selectedParameter.unit}</span></div>
             {limitText && <span>{limitText}</span>}
