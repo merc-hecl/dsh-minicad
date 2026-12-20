@@ -24,7 +24,6 @@ Create geometry, edit features and export files directly in the workbench. Give 
 - **Review revisions and processes** — Branch, switch and restore in the version tree, review modeling steps and geometry differences, and export design replays as WebM or GIF.
 - **Manage designs and conversations** — Share a design across conversations and read their history; save an independent copy or generate model variants.
 - **Deliver models** — Read and write SMP, SMB, STEP, USD, DXF and STL. Export BREP, GLB, OBJ, SVG or a project ZIP, or open the solid in an external CAD application.
-- **Play the part instrument** — Click the model to synthesize geometry-dependent strikes, record a performance and export MIDI.
 
 | Parameter controls | Geometry measurements |
 | --- | --- |

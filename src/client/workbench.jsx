@@ -47,9 +47,6 @@ import { SolidViewIcon, WireframeViewIcon, TransparentViewIcon } from "./viewpor
 import { ViewPanel } from "./view-panel.jsx";
 import { CommandPanel } from "./command-panel.jsx";
 import { ParameterPanel } from "./parameter-panel.jsx";
-import { InstrumentPanel } from "./instrument-panel.jsx";
-import { analyze, strike, playVoice, noteName, encodeMidi } from "./instrument.js";
-import { downloadBlob } from "./download.js";
 import { renderPhotos } from "./render-photos.js";
 
 const Btn = ({ children, icon: Icon, label, className = "", ...props }) => {
@@ -138,17 +135,11 @@ export function Workbench({
   const [timelapseError, setTimelapseError] = useState(null);
   const [timelapseTarget, setTimelapseTarget] = useState(null);
   const [libraryInitial, setLibraryInitial] = useState(null);
-  const [instrumentOpen, setInstrumentOpen] = useState(false);
-  const [instrumentRecording, setInstrumentRecording] = useState(false);
-  const [instrumentEvents, setInstrumentEvents] = useState([]);
-  const [instrumentNote, setInstrumentNote] = useState(null);
-  const [restrikeIndex, setRestrikeIndex] = useState(null);
   const timelapseRequest = useRef(null);
-  const instrumentStart = useRef(0);
   const [modelMenu, setModelMenu] = useState(false), [appMenu, setAppMenu] = useState(false);
   const wire = displayMode === "wire", transparent = displayMode === "transparent";
   useEffect(() => { setHiddenParts([]); setDisplayMode(mode => mode === "transparent" ? "solid" : mode); }, [project?.id, project?.modelFile]);
-  useEffect(() => { setViewOpen(false); setSection({ axis: null, position: 0.5, flip: false }); setExplode(0); setExplodeAxis("radial"); setInstrumentOpen(false); setInstrumentRecording(false); setInstrumentEvents([]); setInstrumentNote(null); setRestrikeIndex(null); }, [project?.id, project?.modelFile]);
+  useEffect(() => { setViewOpen(false); setSection({ axis: null, position: 0.5, flip: false }); setExplode(0); setExplodeAxis("radial"); }, [project?.id, project?.modelFile]);
   useEffect(() => { closeTimelapse(); }, [project?.id, project?.modelFile, project?.head]);
   useEffect(() => { setSelectionTargets([]); setMeasurementResult(null); }, [hiddenParts]);
   const [resetView, setResetView] = useState(0);
@@ -166,7 +157,7 @@ export function Workbench({
     workbench.current?.querySelector(".mc-session-record-toggle")?.focus({ preventScroll: true });
   }, []);
   const openSessionRecord = () => {
-    setInstrumentOpen(false); closeTimelapse(); setViewOpen(false); setVersionLibraryOpen(false); setDiffOpen(false);
+    closeTimelapse(); setViewOpen(false); setVersionLibraryOpen(false); setDiffOpen(false);
     setRecordOpen(true);
   };
   const closeVersionLibrary = useCallback(() => { setVersionLibraryOpen(false); setLibraryDesign(null); setLibraryInitial(null); }, []);
@@ -497,69 +488,7 @@ export function Workbench({
     if (busy) return;
     const next = !viewOpen;
     setViewOpen(next);
-    if (next) { setInstrumentOpen(false); closeTimelapse(); setSelecting(false); clearGeometrySelection(); }
-  }
-  function toggleInstrument() {
-    if (busy) return;
-    const next = !instrumentOpen;
-    setInstrumentOpen(next);
-    if (next) {
-      setSelecting(false);
-      clearGeometrySelection();
-      setViewOpen(false);
-      setRecordOpen(false);
-    } else { setInstrumentRecording(false); setRestrikeIndex(null); }
-  }
-  function handleStrike(hit) {
-    if (busy) return;
-    const preview = displayedDesign?.previewData;
-    if (!preview) return;
-    const analysis = analyze(preview, displayedDesign?.parts);
-    if (!analysis) return;
-    const voice = strike(analysis, hit);
-    playVoice(voice);
-    setInstrumentNote({ name: noteName(voice.midi), part: voice.partName });
-    if (restrikeIndex !== null) {
-      setInstrumentEvents(events => events.map((event, index) => index === restrikeIndex ? {
-        ...event, midi: voice.midi, velocity: voice.velocity, duration: voice.decay * 1000, point: hit.point,
-      } : event));
-      setRestrikeIndex(null);
-      return;
-    }
-    if (instrumentRecording) {
-      const at = Math.max(0, performance.now() - instrumentStart.current);
-      setInstrumentEvents(events => [...events, {
-        at, midi: voice.midi, velocity: voice.velocity, duration: voice.decay * 1000, point: hit.point,
-      }]);
-    }
-  }
-  function deleteInstrumentEvent(position) {
-    setInstrumentEvents(events => events.filter((_, index) => index !== position));
-    setRestrikeIndex(current => {
-      if (current === null) return null;
-      if (current === position) return null;
-      return current > position ? current - 1 : current;
-    });
-  }
-  function restrikeInstrumentEvent(position) {
-    setRestrikeIndex(current => current === position ? null : position);
-  }
-  function clearInstrumentEvents() {
-    setInstrumentEvents([]);
-    setRestrikeIndex(null);
-    if (instrumentRecording) instrumentStart.current = performance.now();
-  }
-  function toggleInstrumentRecording() {
-    if (instrumentRecording) { setInstrumentRecording(false); setRestrikeIndex(null); return; }
-    instrumentStart.current = performance.now();
-    setInstrumentEvents([]);
-    setRestrikeIndex(null);
-    setInstrumentRecording(true);
-  }
-  function exportInstrumentMidi() {
-    if (!instrumentEvents.length) return;
-    const base = String(project?.title || "minicad").replace(/[\\/:*?"<>|]+/g, "_").trim() || "minicad";
-    downloadBlob(new Blob([encodeMidi(instrumentEvents, { tempo: 120 })], { type: "audio/midi" }), `${base}-instrument.mid`);
+    if (next) { closeTimelapse(); setSelecting(false); clearGeometrySelection(); }
   }
   async function openTimelapse(targetRevision) {
     if (!project) return;
@@ -574,7 +503,6 @@ export function Workbench({
     setDiffOpen(false);
     setRecordOpen(false);
     setSelecting(false);
-    setInstrumentOpen(false);
     clearGeometrySelection();
     setSection(current => ({ ...current, axis: null }));
     setExplode(0);
@@ -669,8 +597,8 @@ export function Workbench({
   const pickingActive = selectionActive && !modelMenu;
   const hasAssemblyParts = design?.parts?.length > 1;
   const hasModelChoices = project?.models.length > 1;
-  const commandsVisible = commandsOpen && !!project && !viewOpen && !instrumentOpen && !timelapseOpen && !diffOpen && !versionLibraryOpen && !recordOpen && !parameterPanelOpen;
-  const sceneVisible = commandsVisible || (!!design?.featureModel || !!design?.metrics?.solidCount && design.geometryType !== "mesh") && !selecting && !viewOpen && !instrumentOpen && !timelapseOpen &&
+  const commandsVisible = commandsOpen && !!project && !viewOpen && !timelapseOpen && !diffOpen && !versionLibraryOpen && !recordOpen && !parameterPanelOpen;
+  const sceneVisible = commandsVisible || (!!design?.featureModel || !!design?.metrics?.solidCount && design.geometryType !== "mesh") && !selecting && !viewOpen && !timelapseOpen &&
     !diffOpen && !versionLibraryOpen && !parameterPanelOpen && !explode;
   const workspace = useDesignScene(project, setProject, sceneVisible, request, showError);
   useEffect(() => {
@@ -727,7 +655,7 @@ export function Workbench({
     if (canvas?.panel && narrow) setPanelCollapsed(true);
   }, [canvas?.panel, narrow]);
   function openCommands(tab, feature) {
-    setParameterPanelOpen(false); setViewOpen(false); setInstrumentOpen(false); closeTimelapse(); setRecordOpen(false);
+    setParameterPanelOpen(false); setViewOpen(false); closeTimelapse(); setRecordOpen(false);
     setSelecting(false); clearGeometrySelection();
     if (narrow) setPanelCollapsed(true);
     if (commandsVisible && !feature) { commandKeys.current?.(null, tab); return; }
@@ -760,7 +688,7 @@ export function Workbench({
     revision: timelapseFrame.revision,
     previewData: timelapseFrame.previewData,
   } : null, [timelapseFrame, project?.modelFile]);
-  const parameterPanelVisible = canvas?.panel === "parameters" || parameterPanelOpen && !!project?.parameterPanel && !viewOpen && !instrumentOpen && !timelapseOpen && !diffOpen && !versionLibraryOpen && !selecting && !recordOpen;
+  const parameterPanelVisible = canvas?.panel === "parameters" || parameterPanelOpen && !!project?.parameterPanel && !viewOpen && !timelapseOpen && !diffOpen && !versionLibraryOpen && !selecting && !recordOpen;
   const tr = (zh, en) => language === "zh" ? zh : en;
   editing.current = !!(commandsVisible || parameterPanelVisible || canvas?.hasChanges || canvas?.locked || canvas?.panel ||
     selectionTargets.length || project?.context.selection.length || versionLibraryOpen || diffOpen || timelapseOpen || busy);
@@ -781,7 +709,6 @@ export function Workbench({
     setParameterPanelOpen(false);
     setRecordOpen(false);
     setViewOpen(false);
-    setInstrumentOpen(false);
     closeTimelapse();
     setSelecting(false);
     clearGeometrySelection();
@@ -848,8 +775,6 @@ export function Workbench({
     ] },
     { id: "commands", label: tr("手动建模","Manual modeling"), selected: commandsVisible,
       disabled: designBlocked, run: () => commandsVisible ? closeCommands() : openCommands("catalog") },
-    project.head > 0 && { id: "instrument", label: t("instrument"), selected: instrumentOpen,
-      disabled: designBlocked || timelapseOpen, run: () => openTask(toggleInstrument) },
     narrow && { id: "new", label: t("newSession"), disabled: busy, run: () => createConversation(project) },
     wide && { id: "shortcut", label: tr("工具栏快捷操作","Toolbar shortcut"), submenu: [
       { id: "off", label: tr("关闭","Off") }, ...shortcuts,
@@ -897,11 +822,6 @@ export function Workbench({
     }
     return Number.isFinite(min[0]) ? { min, max } : null;
   }, [timelapseOpen, timelapseFrames]);
-  const instrumentMarks = useMemo(() => instrumentRecording
-    ? instrumentEvents.map((event, index) => ({
-        index: index + 1, position: index, note: noteName(event.midi), point: event.point, armed: index === restrikeIndex,
-      }))
-    : [], [instrumentRecording, instrumentEvents, restrikeIndex]);
   const displayedDiff = diffOpen && diff?.projectId === project?.id && diff?.modelFile === project?.modelFile ? diff : null;
   return (
     <div
@@ -999,10 +919,6 @@ export function Workbench({
           && !event.target.closest('input,textarea,[contenteditable="true"],[role="dialog"],[role="menu"]')) {
           event.preventDefault(); closeTimelapse();
         }
-        else if (instrumentOpen && event.key === "Escape" && !event.isComposing
-          && !event.target.closest('input,textarea,[contenteditable="true"],[role="dialog"],[role="menu"]')) {
-          event.preventDefault(); setInstrumentOpen(false); setInstrumentRecording(false); setRestrikeIndex(null);
-        }
       }}
     >
       <Viewport
@@ -1019,11 +935,6 @@ export function Workbench({
         followPreview={!timelapseOpen && !parameterPreviewDesign && !commandPreviewDesign && !canvas?.hasChanges}
         canvasEdit={canvas}
         fitBounds={timelapseOpen ? timelapseBounds : null}
-        striking={instrumentOpen}
-        onStrike={handleStrike}
-        marks={instrumentMarks}
-        onMarkDelete={deleteInstrumentEvent}
-        onMarkRestrike={restrikeInstrumentEvent}
         selecting={scenePicking ? !!workspace.scene && !canvas?.preview && !commandPreviewDesign && !modal && !appMenu : pickingActive}
         manipulator={commandsVisible ? workspace.manipulator : null}
         snapRanges={commandsVisible && workspace.snapping ? workspace.scene?.ranges : null}
@@ -1157,10 +1068,6 @@ export function Workbench({
       {timelapseOpen && <Timelapse project={project} frames={timelapseFrames} index={timelapseIndex}
         onIndex={setTimelapseIndex} loading={timelapseLoading} error={timelapseError}
         onBack={backToVersionLibrary} onClose={closeTimelapse} t={t} />}
-      {instrumentOpen && <InstrumentPanel note={instrumentNote?.name} part={instrumentNote?.part}
-        recording={instrumentRecording} count={instrumentEvents.length}
-        onToggleRecording={toggleInstrumentRecording} onClear={clearInstrumentEvents} onExport={exportInstrumentMidi}
-        onClose={() => { setInstrumentOpen(false); setInstrumentRecording(false); setRestrikeIndex(null); }} t={t} />}
       {diffOpen && project && <VersionDiff key={`${project.id}:${project.modelFile}`} project={project} request={request}
         onResult={setDiff} onClose={() => setDiffOpen(false)} t={t} language={language} />}
       {versionLibraryOpen && project && <VersionLibrary key={`${project.id}:${project.modelFile}`} project={project} progress={progress}

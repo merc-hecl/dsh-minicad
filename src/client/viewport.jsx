@@ -6,7 +6,7 @@ import { ArcballControls } from "three/addons/controls/ArcballControls.js";
 import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
-import { Button, pointerModality, Tag, IconTrashOutlineRegular, IconRefreshOutlineRegular } from "@deepseek-ai/dsh-client-ui-primitives";
+import { pointerModality } from "@deepseek-ai/dsh-client-ui-primitives";
 import { defaultIdFormats, geometryLabel, geometryReference } from "../shared/geometry-ids.js";
 import { ViewCube } from "./view-cube.jsx";
 import { addGroundShadow, addModelLights, defaultSurfaceColor, edgeColor, edgeOpacity, modelSurface, surfaceColorUpdater, surfaceGeometry } from "./model-surface.js";
@@ -25,19 +25,16 @@ const diffColors = {
   added: [0x16834a, 0x61d994], removed: [0xc33a48, 0xff7b86], unchanged: [0x94a0b0, 0x8f9caf],
 };
 
-export function Viewport({ id, active = true, presentation = "workbench", sidebarCollapsed = false, frameKey, design, diff, wire, transparent = false, resetToken, targets = [], measurementResult, selectionTools, selectionInstant, canvasEdit, manipulator, snapRanges, pickingDisabled, onPick, selecting = false, section = null, explode = 0, explodeAxis = "radial", followPreview = true, fitBounds = null, striking = false, onStrike, marks = [], onMarkDelete, onMarkRestrike, onError, t }) {
+export function Viewport({ id, active = true, presentation = "workbench", sidebarCollapsed = false, frameKey, design, diff, wire, transparent = false, resetToken, targets = [], measurementResult, selectionTools, selectionInstant, canvasEdit, manipulator, snapRanges, pickingDisabled, onPick, selecting = false, section = null, explode = 0, explodeAxis = "radial", followPreview = true, fitBounds = null, onError, t }) {
   const mount = useRef(null);
   const runtime = useRef(null);
   const cube = useRef(null);
-  const marksLayer = useRef(null);
-  const marksRef = useRef(marks);
-  marksRef.current = marks;
   const coordinates = useRef(null);
   const partHover = useRef(null);
   const [scale, setScale] = useState(null);
   const floating = useRef(null);
   const selectionProps = useRef(null), snapMarker = useRef(null);
-  selectionProps.current = { design, browsing: !!canvasEdit, snapRanges, selecting, targets, onPick, pickingDisabled, striking, onStrike };
+  selectionProps.current = { design, browsing: !!canvasEdit, snapRanges, selecting, targets, onPick, pickingDisabled };
   useEffect(() => {
     const el = mount.current;
     const contained = presentation === "record";
@@ -453,28 +450,19 @@ export function Viewport({ id, active = true, presentation = "workbench", sideba
       hoverAllowed = false;
       hoverPart(null);
       if (partHover.current) partHover.current.hidden = true;
-      const { selecting, striking, pickingDisabled } = selectionProps.current;
-      if (event.button === 0 && (selecting || striking) && !pickingDisabled)
+      const { selecting, pickingDisabled } = selectionProps.current;
+      if (event.button === 0 && selecting && !pickingDisabled)
         clickStart = { x: event.clientX, y: event.clientY, id: event.pointerId, extend: event.ctrlKey };
     };
     const endPick = (event) => {
       const start = clickStart;
       clickStart = null;
-      const { design, selecting, striking, pickingDisabled, onPick, onStrike } = selectionProps.current;
-      if ((!selecting && !striking) || pickingDisabled || !start || start.id !== event.pointerId || Math.hypot(event.clientX-start.x,event.clientY-start.y) > 4) return;
-      const preview = design?.previewData;
-      if (!preview || !state.surface) return;
+      const { design, selecting, pickingDisabled, onPick } = selectionProps.current;
+      if (!selecting || pickingDisabled || !start || start.id !== event.pointerId || Math.hypot(event.clientX-start.x,event.clientY-start.y) > 4) return;
+      if (!design?.previewData || !state.surface) return;
       const rect = renderer.domElement.getBoundingClientRect();
       setPointerRay(event.clientX, event.clientY, rect);
       const surfaceHit = raycaster.intersectObject(state.surface, false).find(hit => state.clipTest(hit.point));
-      if (striking) {
-        if (surfaceHit) onStrike?.({
-          point: surfaceHit.point.toArray(),
-          normal: surfaceHit.face.normal.toArray(),
-          face: preview.faceIndices[surfaceHit.faceIndex],
-        });
-        return;
-      }
       onPick(pickTarget(surfaceHit, rect), start.extend);
     };
     state.highlightPicks = targets => {
@@ -563,24 +551,6 @@ export function Viewport({ id, active = true, presentation = "workbench", sideba
       const barHeight = panel.querySelector(".mc-selection-bar")?.offsetHeight || 44;
       panel.style.setProperty("--mc-bar-origin", `${Math.max(0, Math.min(width, x - px))}px ${above ? barHeight : 0}px`);
       panel.dataset.placed = "true";
-    };
-    const markProjection = new THREE.Vector3();
-    state.positionMarks = () => {
-      const layer = marksLayer.current;
-      if (!layer) return;
-      const items = marksRef.current;
-      const width = el.clientWidth, height = el.clientHeight;
-      for (let index = 0; index < layer.children.length; index++) {
-        const chip = layer.children[index];
-        const mark = items[index];
-        if (!mark) { chip.style.visibility = "hidden"; continue; }
-        markProjection.fromArray(mark.point).project(camera);
-        const x = (markProjection.x + 1) * width / 2;
-        const y = (1 - markProjection.y) * height / 2;
-        const visible = markProjection.z >= -1 && markProjection.z <= 1;
-        chip.style.visibility = visible ? "visible" : "hidden";
-        chip.style.transform = `translate3d(${x}px, ${y}px, 0) translate(-50%, -100%) translateY(3px)`;
-      }
     };
     const cancelPointer = () => { clickStart = null; clearCoordinates(); };
     const movePointer = event => {
@@ -909,7 +879,6 @@ export function Viewport({ id, active = true, presentation = "workbench", sideba
       state.positionSelection();
       state.positionHandles?.();
       state.positionDimensions?.();
-      state.positionMarks();
       renderer.clear();
       if (!contained) {
         updateGrid();
@@ -1097,9 +1066,6 @@ export function Viewport({ id, active = true, presentation = "workbench", sideba
     };
   }, [diff]);
   useLayoutEffect(() => {
-    runtime.current?.positionMarks();
-  }, [marks]);
-  useLayoutEffect(() => {
     const state = runtime.current;
     if (!state) return;
     state.highlightPicks(selecting ? targets : []);
@@ -1122,31 +1088,11 @@ export function Viewport({ id, active = true, presentation = "workbench", sideba
     s.theme();
   }, [wire, design?.previewData]);
   return (
-    <div id={id} ref={mount} aria-hidden={!active} className={`mc-viewport ${selecting ? "mc-selecting" : ""} ${striking ? "mc-striking" : ""}`} aria-label="3D">
+    <div id={id} ref={mount} aria-hidden={!active} className={`mc-viewport ${selecting ? "mc-selecting" : ""}`} aria-label="3D">
       {!!canvasEdit?.dimensions.length && <CanvasDimensions runtime={runtime} canvas={canvasEdit} />}
       {manipulator && <TransformHandles tool={manipulator} runtime={runtime} />}
       {snapRanges && selecting && <div className="mc-snap-marker" hidden ref={snapMarker} />}
       {presentation === "workbench" && <div ref={partHover} className="mc-part-hover mc-panel" hidden />}
-      {marks.length > 0 && <div ref={marksLayer} className="mc-instrument-marks">
-        {marks.map(mark => <span key={mark.index} className="mc-instrument-mark" data-restrike={mark.armed || undefined}>
-          <span className="mc-instrument-callout">
-            <Tag tone="neutral" className="mc-instrument-tag">
-              <span className="mc-instrument-index">{mark.index} ·</span>
-              <span className="mc-instrument-note">{mark.note}</span>
-              <span className="mc-instrument-mark-actions">
-                <Button type="button" variant="ghost" size="sm" className="mc-instrument-action"
-                  aria-label={t("instrumentRestrike")} aria-pressed={mark.armed || undefined}
-                  icon={<IconRefreshOutlineRegular size={12} />}
-                  onClick={event => { event.stopPropagation(); onMarkRestrike?.(mark.position); }} />
-                <Button type="button" variant="ghost" size="sm" className="mc-instrument-action"
-                  aria-label={t("instrumentDelete")} icon={<IconTrashOutlineRegular size={12} />}
-                  onClick={event => { event.stopPropagation(); onMarkDelete?.(mark.position); }} />
-              </span>
-            </Tag>
-            <span className="mc-instrument-anchor" />
-          </span>
-        </span>)}
-      </div>}
       <div ref={floating} className="mc-selection-context" data-open={selecting && targets.length > 0 || undefined}
         data-instant={selectionInstant || !pointerModality() || undefined} aria-hidden={!selecting || !targets.length} inert={!selecting || !targets.length ? "" : undefined}>
         {selectionTools}
