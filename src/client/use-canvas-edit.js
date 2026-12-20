@@ -14,7 +14,6 @@ export function useCanvasEdit({ project, workspace, preview, enabled, disabled, 
   const [origin, setOrigin] = useState(null);
   const [fit, setFit] = useState(null);
   const [directPick, setDirectPick] = useState(false);
-  const [labels, setLabels] = useState(true);
   const saving = useRef(false);
   const active = enabled && !!project?.design;
   const data = useMemo(() => active && canvasModel(project, language), [project, language, active]);
@@ -113,26 +112,11 @@ export function useCanvasEdit({ project, workspace, preview, enabled, disabled, 
   const matched = trace?.status === "resolved" ? fields.filter(field =>
     field.parameterIds.some(id => trace.independent.includes(id))) : [];
   const related = matched.length ? new Set(matched.map(f => f.id)) : data.related;
-  const dimensions = [];
-  if (labels && panel === "parameters" && (!inspect || trace)) {
-    const candidates = fields.filter(f => f.object && ["number", "integer"].includes(f.type) &&
-      (!data.selected || related.has(f.id) || f.id === focus));
-    const focused = candidates.find(f => f.id === focus);
-    const primary = candidates.filter(f => f.published || !project.parameterPanel || matched.includes(f));
-    if (focused && !primary.slice(0, 3).includes(focused)) primary.unshift(focused);
-    for (const field of primary) {
-      const bounds = matched.includes(field) && selectedGeometry?.bounds;
-      const anchor = bounds ? { center: bounds.min.map((x,i) => (x + bounds.max[i]) / 2),
-        size: bounds.min.map((x,i) => bounds.max[i] - x) } : ranges.find(r => r.id === field.object);
-      if (anchor) dimensions.push({ ...field, anchor });
-      if (dimensions.length === 3) break;
-    }
-  }
   const hasChanges = fields.some(f => Object.hasOwn(draft, f.id) && (draft[f.id] === "" ||
     (typeof f.value === "number" ? Number(draft[f.id]) : draft[f.id]) !== f.value));
   return { ...data, fields, measured, outputPicked, canMeasure, related, trace, tracing: inspect && !trace && !disabled, matched, geometry: selectedGeometry,
     view, tr, language, project, draft, setDraft, preview, locked, panel, focus, open, directPick, setDirectPick,
-    dimensions, labels, setLabels, update, fit, hasChanges,
+    update, fit, hasChanges,
     travel: method => publish(method, {}),
     restore: () => update(defaultVisibility(view)),
     hide: o => update({ isolate: null, visibility: { [o.id]: !o.visible } }),

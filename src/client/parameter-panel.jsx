@@ -68,6 +68,8 @@ export function ParameterPanel({ project, canvas, commands, language, disabled, 
     && !validDimension(field, values[field.id]));
   const related = canvas?.selected && canvas.related.size > 0;
   const primary = fields.filter(f => !canvas?.tracing && (related ? canvas.related.has(f.id) : f.published || !panel));
+  const searchable = fields.length > 5;
+  const hasMore = primary.length < fields.length;
   const term = search.trim().toLowerCase();
   const groups = new Map();
   const candidates = fields.filter(f => invalidField === f || values[f.id] !== initial[f.id] || canvas?.focus === f.id ||
@@ -189,11 +191,10 @@ export function ParameterPanel({ project, canvas, commands, language, disabled, 
       <strong>{related && !all ? canvas.selected.name : panel ? label(panel.title) : tr("调整尺寸","Adjust dimensions")}</strong><span className="mc-parameter-version" aria-live="polite">v{project.head}{autoPreview && (current ? ` · ${t("previewParameters")}` : previewing ? ` · ${t("previewingParameters")}` : "")}</span>
       <Button variant="ghost" size="sm" icon={<IconCloseOutlineRegular size={14} />} disabled={applying} aria-label={t("close")} onClick={onClose} />
     </header>
-    {canvas && <div className="mc-canvas-line">
-      {fields.length > 5 && <Input value={search} placeholder={tr("搜索尺寸","Search dimensions")} onChange={event => setSearch(event.target.value)} />}
-      {primary.length < fields.length && <Button size="sm" variant="ghost" aria-pressed={all}
+    {canvas && (searchable || hasMore) && <div className="mc-canvas-line">
+      {searchable && <Input value={search} placeholder={tr("搜索尺寸","Search dimensions")} onChange={event => setSearch(event.target.value)} />}
+      {hasMore && <Button size="sm" variant="ghost" aria-pressed={all}
         onClick={() => { setSearch(""); setAll(!all); }}>{all ? tr("常用尺寸","Main dimensions") : tr("全部尺寸","All dimensions")}</Button>}
-      <Button size="sm" variant="ghost" aria-pressed={canvas.labels} onClick={() => canvas.setLabels(!canvas.labels)}>{tr("画布标注","Canvas labels")}</Button>
     </div>}
     <div className="mc-panel-scroll">
     {canvas?.tracing && !all && !term && <StateDot state="ongoing" />}

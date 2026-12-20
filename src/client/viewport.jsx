@@ -1,4 +1,3 @@
-import { CanvasDimensions } from "./canvas-dimensions.jsx";
 import { TransformHandles } from "./transform-handles.jsx";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import * as THREE from "three";
@@ -828,7 +827,6 @@ export function Viewport({ id, active = true, presentation = "workbench", sideba
       cube.current?.sync(camera, controls);
       state.positionSelection();
       state.positionHandles?.();
-      state.positionDimensions?.();
       renderer.clear();
       if (!contained) {
         updateGrid();
@@ -1036,7 +1034,6 @@ export function Viewport({ id, active = true, presentation = "workbench", sideba
   }, [targets, selecting, design?.previewData, wire, transparent]);
   return (
     <div id={id} ref={mount} aria-hidden={!active} className={`mc-viewport ${selecting ? "mc-selecting" : ""}`} aria-label="3D">
-      {!!canvasEdit?.dimensions.length && <CanvasDimensions runtime={runtime} canvas={canvasEdit} />}
       {manipulator && <TransformHandles tool={manipulator} runtime={runtime} />}
       {snapRanges && selecting && <div className="mc-snap-marker" hidden ref={snapMarker} />}
       {presentation === "workbench" && <div ref={partHover} className="mc-part-hover mc-panel" hidden />}
