@@ -1,9 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button, StateDot, Tag, IconCloseOutlineRegular,
-  IconChevronLeftOutlineRegular, IconChevronRightOutlineRegular, IconPlayOutlineRegular } from "@deepseek-ai/dsh-client-ui-primitives";
+  IconChevronLeftOutlineRegular, IconChevronRightOutlineRegular } from "@deepseek-ai/dsh-client-ui-primitives";
 import { ModelPicker } from "./inspection-panel.jsx";
 import { ErrorDetails } from "./workbench-dialog.jsx";
-import { revisionPath } from "./revision-path.js";
 import { errorDetail } from "../shared/errors.js";
 import { panelChangeSummary } from "../shared/parameter-panel.js";
 
@@ -61,7 +60,7 @@ function FrameThumbnail({ entry, load, selected, onSelect }) {
   </li>;
 }
 
-export function RevisionRecord({ project, entry, runs, historyError, historyLoading, request, t, language, disabled, onSelect, onModel, onClose, onPreview, onCurrent, onTimelapse, renderVersions }) {
+export function RevisionRecord({ project, entry, runs, historyError, historyLoading, request, t, language, disabled, onSelect, onModel, onClose, onPreview, onCurrent, renderVersions }) {
   const [scope, setScope] = useState(entry ? "version" : "process");
   const [selectedRun, setSelectedRun] = useState(null), [selectedStep, setSelectedStep] = useState(null);
   const [design, setDesign] = useState(null);
@@ -87,7 +86,6 @@ export function RevisionRecord({ project, entry, runs, historyError, historyLoad
     label: `v${entry.revision}${entry.revision === project.head ? ` · ${t("current")}` : ""}`,
     revision: entry.revision, parent: entry.parent, created: entry.created, title: entry.summary || t("savedVersion"),
   }), [entry, project.head, t]);
-  const canTimelapse = revisionPath(project.revisions, versionFocus?.revision ?? project.head).length > 1;
   const processRuns = runs;
   const activeRun = processRuns.find(run => run.id === selectedRun)
     || processRuns.find(run => run.committedRevision === versionFocus?.revision) || processRuns[0];
@@ -166,8 +164,6 @@ export function RevisionRecord({ project, entry, runs, historyError, historyLoad
         <Button variant="ghost" size="sm" disabled={disabled}
           onClick={() => onSelect(undefined, "archive")}>{t("archiveWorkspace")}</Button>
       </>}
-      {canTimelapse && <Button variant="ghost" size="sm" icon={<IconPlayOutlineRegular size={14} />}
-        disabled={disabled} onClick={() => onTimelapse(versionFocus?.revision ?? project.head)}>{t("timelapse")}</Button>}
       {entry && entry.revision !== project.head && <Button variant="ghost" size="sm"
         onClick={() => { setScope("version"); onCurrent(); }}>{t("returnCurrent")}</Button>}
       {entry && entry.revision !== project.head && <Button variant="primary" size="sm"

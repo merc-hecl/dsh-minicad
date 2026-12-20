@@ -25,7 +25,7 @@ const diffColors = {
   added: [0x16834a, 0x61d994], removed: [0xc33a48, 0xff7b86], unchanged: [0x94a0b0, 0x8f9caf],
 };
 
-export function Viewport({ id, active = true, presentation = "workbench", sidebarCollapsed = false, frameKey, design, diff, wire, transparent = false, resetToken, targets = [], measurementResult, selectionTools, selectionInstant, canvasEdit, manipulator, snapRanges, pickingDisabled, onPick, selecting = false, section = null, explode = 0, explodeAxis = "radial", followPreview = true, fitBounds = null, onError, t }) {
+export function Viewport({ id, active = true, presentation = "workbench", sidebarCollapsed = false, frameKey, design, diff, wire, transparent = false, resetToken, targets = [], measurementResult, selectionTools, selectionInstant, canvasEdit, manipulator, snapRanges, pickingDisabled, onPick, selecting = false, section = null, explode = 0, explodeAxis = "radial", followPreview = true, onError, t }) {
   const mount = useRef(null);
   const runtime = useRef(null);
   const cube = useRef(null);
@@ -40,7 +40,7 @@ export function Viewport({ id, active = true, presentation = "workbench", sideba
     const contained = presentation === "record";
     let renderer;
     try {
-      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     } catch {
       onError();
       return;
@@ -670,15 +670,13 @@ export function Viewport({ id, active = true, presentation = "workbench", sideba
       rebaseControls(target);
       invalidate();
     };
-    state.fit = (rotation = camera.quaternion.clone(), override = null) => {
+    state.fit = (rotation = camera.quaternion.clone()) => {
       stopMotion();
       cubeDrag = null;
       camera.zoom = 1;
-      const bounds = override ? override.clone() : state.bounds.clone();
-      if (!override) {
-        if (state.diffBounds) bounds.copy(state.diffBounds);
-        else if (state.explodedActive) bounds.union(explodedBounds);
-      }
+      const bounds = state.bounds.clone();
+      if (state.diffBounds) bounds.copy(state.diffBounds);
+      else if (state.explodedActive) bounds.union(explodedBounds);
       const center = bounds.isEmpty() ? state.center : bounds.getCenter(new THREE.Vector3());
       const target = center.clone();
       if (!bounds.isEmpty()) {
@@ -707,11 +705,6 @@ export function Viewport({ id, active = true, presentation = "workbench", sideba
       applyOrbit(target, rotation);
       resize();
       rebaseControls(target);
-    };
-    state.fitToBounds = value => {
-      if (!value) return;
-      state.fit(camera.quaternion.clone(), new THREE.Box3(
-        new THREE.Vector3(...value.min), new THREE.Vector3(...value.max)));
     };
     state.resetView = () => {
       state.defaultView = true;
@@ -994,9 +987,6 @@ export function Viewport({ id, active = true, presentation = "workbench", sideba
     state.lastFrameKey = frameKey;
     state.scheduleFit();
   }, [frameKey, hasPreview, followPreview]);
-  useEffect(() => {
-    if (fitBounds) runtime.current?.fitToBounds(fitBounds);
-  }, [fitBounds]);
   useEffect(() => {
     const s = runtime.current;
     if (!s || !s.surface) return;

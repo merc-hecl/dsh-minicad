@@ -26,8 +26,8 @@ function layoutRevisions(revisions) {
   return { nodes, width: depth * columnWidth + 8, height: nextLane * rowHeight + 18 };
 }
 
-export function VersionLibrary({ project, progress, request, language, disabled, initialRevision, onSelect, onModel, onClose, onPreview, onTimelapse, t }) {
-  const [selected, setSelected] = useState(initialRevision ?? project.head);
+export function VersionLibrary({ project, progress, request, language, disabled, onSelect, onModel, onClose, onPreview, t }) {
+  const [selected, setSelected] = useState(project.head);
   const [history, setHistory] = useState({ revision: null, runs: [] }), [historyError, setHistoryError] = useState(null);
   const [historyLoading, setHistoryLoading] = useState(true);
   const mapCamera = useRef(null);
@@ -78,6 +78,6 @@ export function VersionLibrary({ project, progress, request, language, disabled,
     <RevisionRecord project={project} entry={entry} runs={runs}
       historyError={historyError} historyLoading={historyLoading}
       request={request} language={language} disabled={disabled} onSelect={onSelect} onModel={onModel} onClose={onClose}
-      onPreview={onPreview} onTimelapse={onTimelapse} onCurrent={() => setSelected(project.head)} renderVersions={renderVersions} t={t} />
+      onPreview={onPreview} onCurrent={() => setSelected(project.head)} renderVersions={renderVersions} t={t} />
   </section>;
 }

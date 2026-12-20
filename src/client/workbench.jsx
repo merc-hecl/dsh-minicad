@@ -41,8 +41,6 @@ import { ConversationDock } from "./conversation-dock.jsx";
 import { SelectionTools } from "./selection-tools.jsx";
 import { VersionDiff } from "./version-diff.jsx";
 import { VersionLibrary } from "./version-library.jsx";
-import { Timelapse } from "./timelapse.jsx";
-import { revisionPath } from "./revision-path.js";
 import { SolidViewIcon, WireframeViewIcon, TransparentViewIcon } from "./viewport-tool-icons.jsx";
 import { ViewPanel } from "./view-panel.jsx";
 import { CommandPanel } from "./command-panel.jsx";
@@ -128,19 +126,10 @@ export function Workbench({
   const [section, setSection] = useState({ axis: null, position: 0.5, flip: false });
   const [explode, setExplode] = useState(0);
   const [explodeAxis, setExplodeAxis] = useState("radial");
-  const [timelapseOpen, setTimelapseOpen] = useState(false);
-  const [timelapseFrames, setTimelapseFrames] = useState([]);
-  const [timelapseIndex, setTimelapseIndex] = useState(0);
-  const [timelapseLoading, setTimelapseLoading] = useState(false);
-  const [timelapseError, setTimelapseError] = useState(null);
-  const [timelapseTarget, setTimelapseTarget] = useState(null);
-  const [libraryInitial, setLibraryInitial] = useState(null);
-  const timelapseRequest = useRef(null);
   const [modelMenu, setModelMenu] = useState(false), [appMenu, setAppMenu] = useState(false);
   const wire = displayMode === "wire", transparent = displayMode === "transparent";
   useEffect(() => { setHiddenParts([]); setDisplayMode(mode => mode === "transparent" ? "solid" : mode); }, [project?.id, project?.modelFile]);
   useEffect(() => { setViewOpen(false); setSection({ axis: null, position: 0.5, flip: false }); setExplode(0); setExplodeAxis("radial"); }, [project?.id, project?.modelFile]);
-  useEffect(() => { closeTimelapse(); }, [project?.id, project?.modelFile, project?.head]);
   useEffect(() => { setSelectionTargets([]); setMeasurementResult(null); }, [hiddenParts]);
   const [resetView, setResetView] = useState(0);
   const [modal, setModal] = useState(null),
@@ -157,10 +146,10 @@ export function Workbench({
     workbench.current?.querySelector(".mc-session-record-toggle")?.focus({ preventScroll: true });
   }, []);
   const openSessionRecord = () => {
-    closeTimelapse(); setViewOpen(false); setVersionLibraryOpen(false); setDiffOpen(false);
+    setViewOpen(false); setVersionLibraryOpen(false); setDiffOpen(false);
     setRecordOpen(true);
   };
-  const closeVersionLibrary = useCallback(() => { setVersionLibraryOpen(false); setLibraryDesign(null); setLibraryInitial(null); }, []);
+  const closeVersionLibrary = useCallback(() => { setVersionLibraryOpen(false); setLibraryDesign(null); }, []);
   const [diffOpen, setDiffOpen] = useState(false), [diff, setDiff] = useState(null);
   const [progress, setProgress] = useState(null);
   const [operationActor, setOperationActor] = useState(null), [userOperation, setUserOperation] = useState(null);
@@ -488,60 +477,7 @@ export function Workbench({
     if (busy) return;
     const next = !viewOpen;
     setViewOpen(next);
-    if (next) { closeTimelapse(); setSelecting(false); clearGeometrySelection(); }
-  }
-  async function openTimelapse(targetRevision) {
-    if (!project) return;
-    const path = revisionPath(project.revisions, targetRevision ?? project.head);
-    if (!path.length) return;
-    closeTimelapse();
-    const controller = new AbortController();
-    timelapseRequest.current = controller;
-    setViewOpen(false);
-    setVersionLibraryOpen(false);
-    setLibraryDesign(null);
-    setDiffOpen(false);
-    setRecordOpen(false);
-    setSelecting(false);
-    clearGeometrySelection();
-    setSection(current => ({ ...current, axis: null }));
-    setExplode(0);
-    setTimelapseOpen(true);
-    setTimelapseLoading(true);
-    setTimelapseTarget(path.at(-1).revision);
-    const captured = { id: project.id, modelFile: project.modelFile };
-    try {
-      const frames = [];
-      for (const entry of path) {
-        const previewData = await request("preview", {
-          projectId: captured.id, modelFile: captured.modelFile, revision: entry.revision,
-        }, controller.signal);
-        frames.push({ revision: entry.revision, summary: entry.summary, previewData });
-      }
-      if (controller.signal.aborted || selection.current !== captured.id) return;
-      setTimelapseFrames(frames);
-      setTimelapseIndex(0);
-    } catch (loadError) {
-      if (!controller.signal.aborted && loadError.name !== "AbortError")
-        setTimelapseError(errorDetail(loadError));
-    } finally {
-      if (!controller.signal.aborted) setTimelapseLoading(false);
-    }
-  }
-  function closeTimelapse() {
-    timelapseRequest.current?.abort();
-    timelapseRequest.current = null;
-    setTimelapseOpen(false);
-    setTimelapseFrames([]);
-    setTimelapseIndex(0);
-    setTimelapseLoading(false);
-    setTimelapseError(null);
-  }
-  function backToVersionLibrary() {
-    const target = timelapseTarget;
-    closeTimelapse();
-    setLibraryInitial(target ?? project?.head ?? null);
-    setVersionLibraryOpen(true);
+    if (next) { setSelecting(false); clearGeometrySelection(); }
   }
   function changeSection(patch) {
     setSection(current => ({ ...current, ...patch }));
@@ -597,8 +533,8 @@ export function Workbench({
   const pickingActive = selectionActive && !modelMenu;
   const hasAssemblyParts = design?.parts?.length > 1;
   const hasModelChoices = project?.models.length > 1;
-  const commandsVisible = commandsOpen && !!project && !viewOpen && !timelapseOpen && !diffOpen && !versionLibraryOpen && !recordOpen && !parameterPanelOpen;
-  const sceneVisible = commandsVisible || (!!design?.featureModel || !!design?.metrics?.solidCount && design.geometryType !== "mesh") && !selecting && !viewOpen && !timelapseOpen &&
+  const commandsVisible = commandsOpen && !!project && !viewOpen && !diffOpen && !versionLibraryOpen && !recordOpen && !parameterPanelOpen;
+  const sceneVisible = commandsVisible || (!!design?.featureModel || !!design?.metrics?.solidCount && design.geometryType !== "mesh") && !selecting && !viewOpen &&
     !diffOpen && !versionLibraryOpen && !parameterPanelOpen && !explode;
   const workspace = useDesignScene(project, setProject, sceneVisible, request, showError);
   useEffect(() => {
@@ -655,7 +591,7 @@ export function Workbench({
     if (canvas?.panel && narrow) setPanelCollapsed(true);
   }, [canvas?.panel, narrow]);
   function openCommands(tab, feature) {
-    setParameterPanelOpen(false); setViewOpen(false); closeTimelapse(); setRecordOpen(false);
+    setParameterPanelOpen(false); setViewOpen(false); setRecordOpen(false);
     setSelecting(false); clearGeometrySelection();
     if (narrow) setPanelCollapsed(true);
     if (commandsVisible && !feature) { commandKeys.current?.(null, tab); return; }
@@ -682,16 +618,10 @@ export function Workbench({
   const displayModes = diffOpen ? ["solid", "wire"] : ["solid", "wire", "transparent"];
   const currentDisplayMode = diffOpen && transparent ? "solid" : displayMode;
   const modeLabel = mode => t(mode === "transparent" ? "transparentView" : mode);
-  const timelapseFrame = timelapseOpen ? timelapseFrames[timelapseIndex] || null : null;
-  const timelapseDesign = useMemo(() => timelapseFrame ? {
-    modelFile: project?.modelFile,
-    revision: timelapseFrame.revision,
-    previewData: timelapseFrame.previewData,
-  } : null, [timelapseFrame, project?.modelFile]);
-  const parameterPanelVisible = canvas?.panel === "parameters" || parameterPanelOpen && !!project?.parameterPanel && !viewOpen && !timelapseOpen && !diffOpen && !versionLibraryOpen && !selecting && !recordOpen;
+  const parameterPanelVisible = canvas?.panel === "parameters" || parameterPanelOpen && !!project?.parameterPanel && !viewOpen && !diffOpen && !versionLibraryOpen && !selecting && !recordOpen;
   const tr = (zh, en) => language === "zh" ? zh : en;
   editing.current = !!(commandsVisible || parameterPanelVisible || canvas?.hasChanges || canvas?.locked || canvas?.panel ||
-    selectionTargets.length || project?.context.selection.length || versionLibraryOpen || diffOpen || timelapseOpen || busy);
+    selectionTargets.length || project?.context.selection.length || versionLibraryOpen || diffOpen || busy);
   const designBlocked = !project || busy || diffOpen || versionLibraryOpen;
   const travelBlocked = designBlocked || !!canvas?.locked || project?.workingTreeChanged;
   function travel(method) {
@@ -709,7 +639,6 @@ export function Workbench({
     setParameterPanelOpen(false);
     setRecordOpen(false);
     setViewOpen(false);
-    closeTimelapse();
     setSelecting(false);
     clearGeometrySelection();
     start();
@@ -789,7 +718,7 @@ export function Workbench({
     aria-pressed={item.selected} disabled={item.disabled} onClick={item.run} />;
   const parameterPreviewDesign = parameterPanelVisible ? dimensionPreview : null;
   const commandPreviewDesign = commandsVisible && commandPreview?.head === project.head && commandPreview.modelFile === project.modelFile ? commandPreview : null;
-  const originalDesign = timelapseOpen ? timelapseDesign || design : versionLibraryOpen ? libraryDesign : diffOpen ? design : commandPreviewDesign || parameterPreviewDesign || workspace.scene || design;
+  const originalDesign = versionLibraryOpen ? libraryDesign : diffOpen ? design : commandPreviewDesign || parameterPreviewDesign || workspace.scene || design;
   const revision = versionLibraryOpen ? libraryDesign?.revision ?? project?.head : project?.head;
   const frameKey = project && JSON.stringify([project.id, project.modelFile, versionLibraryOpen ? revision : null, originalDesign?.checkpoint]);
   const displayedDesign = useMemo(() => originalDesign && ({ ...originalDesign,
@@ -807,21 +736,6 @@ export function Workbench({
       }
     return { min, max };
   }, [viewOpen, displayedDesign?.previewData]);
-  const timelapseBounds = useMemo(() => {
-    if (!timelapseOpen || !timelapseFrames.length) return null;
-    const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
-    for (const frame of timelapseFrames) {
-      const positions = frame.previewData?.positions;
-      if (!positions) continue;
-      for (let index = 0; index < positions.length; index += 3)
-        for (let axis = 0; axis < 3; axis++) {
-          const value = positions[index + axis];
-          if (value < min[axis]) min[axis] = value;
-          if (value > max[axis]) max[axis] = value;
-        }
-    }
-    return Number.isFinite(min[0]) ? { min, max } : null;
-  }, [timelapseOpen, timelapseFrames]);
   const displayedDiff = diffOpen && diff?.projectId === project?.id && diff?.modelFile === project?.modelFile ? diff : null;
   return (
     <div
@@ -915,10 +829,6 @@ export function Workbench({
         else if (event.key === "Escape" && selecting && !busy && !event.defaultPrevented && !event.isComposing && !event.target.closest('[role="dialog"],[role="menu"]')) {
           event.preventDefault(); exitMeasurement();
         }
-        else if (timelapseOpen && event.key === "Escape" && !event.isComposing
-          && !event.target.closest('input,textarea,[contenteditable="true"],[role="dialog"],[role="menu"]')) {
-          event.preventDefault(); closeTimelapse();
-        }
       }}
     >
       <Viewport
@@ -932,9 +842,8 @@ export function Workbench({
         section={section.axis ? section : null}
         explode={commandsVisible ? 0 : explode}
         explodeAxis={explodeAxis}
-        followPreview={!timelapseOpen && !parameterPreviewDesign && !commandPreviewDesign && !canvas?.hasChanges}
+        followPreview={!parameterPreviewDesign && !commandPreviewDesign && !canvas?.hasChanges}
         canvasEdit={canvas}
-        fitBounds={timelapseOpen ? timelapseBounds : null}
         selecting={scenePicking ? !!workspace.scene && !canvas?.preview && !commandPreviewDesign && !modal && !appMenu : pickingActive}
         manipulator={commandsVisible ? workspace.manipulator : null}
         snapRanges={commandsVisible && workspace.snapping ? workspace.scene?.ranges : null}
@@ -985,7 +894,7 @@ export function Workbench({
             {project && <Btn className="mc-header-version" icon={narrow ? null : IconBranchOutlineRegular}
               label={project.head > 0 ? `${t("versionLibrary")} · ${t("current")} v${project.head}` : t("versionLibrary")}
               aria-expanded={versionLibraryOpen} aria-controls={versionLibraryOpen ? "mc-version-library" : undefined}
-              onClick={() => openTask(() => { setLibraryInitial(null); setDiffOpen(false); setLibraryDesign(null); setVersionLibraryOpen(value => !value); })}>{project.head ? "v" + project.head : t("versionLibrary")}</Btn>}
+              onClick={() => openTask(() => { setDiffOpen(false); setLibraryDesign(null); setVersionLibraryOpen(value => !value); })}>{project.head ? "v" + project.head : t("versionLibrary")}</Btn>}
           </div>
           {project && sidebarCollapsed && !narrow && <Btn icon={IconNewChatOutlineRegular}
             label={t("newSession")} disabled={busy} onClick={() => createConversation(project)} />}
@@ -1065,14 +974,11 @@ export function Workbench({
         explodeAvailable={(design?.parts?.length || 0) > 1} extent={viewExtent}
         onSection={changeSection} onExplode={setExplode} onExplodeAxis={setExplodeAxis}
         onClose={() => setViewOpen(false)} t={t} />}
-      {timelapseOpen && <Timelapse project={project} frames={timelapseFrames} index={timelapseIndex}
-        onIndex={setTimelapseIndex} loading={timelapseLoading} error={timelapseError}
-        onBack={backToVersionLibrary} onClose={closeTimelapse} t={t} />}
       {diffOpen && project && <VersionDiff key={`${project.id}:${project.modelFile}`} project={project} request={request}
         onResult={setDiff} onClose={() => setDiffOpen(false)} t={t} language={language} />}
       {versionLibraryOpen && project && <VersionLibrary key={`${project.id}:${project.modelFile}`} project={project} progress={progress}
-        request={request} language={language} disabled={busy} initialRevision={libraryInitial} onModel={selectModelFile}
-        onClose={dismissVersionLibrary} onSelect={selectRevision} onPreview={setLibraryDesign} onTimelapse={openTimelapse} t={t} />}
+        request={request} language={language} disabled={busy} onModel={selectModelFile}
+        onClose={dismissVersionLibrary} onSelect={selectRevision} onPreview={setLibraryDesign} t={t} />}
       <div id="mc-session-record-host" className="mc-session-record-host" ref={setRecordHost} />
       <ConversationDock key={project?.activeSessionId || "none"} ref={dock} t={t} hidden={versionLibraryOpen}
         embedded={recordOpen}

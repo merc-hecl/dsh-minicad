@@ -21,7 +21,7 @@ Create geometry, edit features and export files directly in the workbench. Give 
 - **Parametric design** — Rebuild dependent features, inspect the impact of edits and repair geometry references. Undo and redo edits, roll back to insert features, suppress or reorder features and switch outputs.
 - **Engineering workspaces** — Fork a revision, inspect part properties and dependencies, evaluate parameter batches and compare or adopt results.
 - **Inspect and measure** — Solid, wireframe and transparent display, part visibility, sections and exploded views. Measure faces, edges and distances, reference selected geometry in requests, and check part clearance or interference.
-- **Review revisions and processes** — Branch, switch and restore in the version tree, review modeling steps and geometry differences, and export design replays as WebM or GIF.
+- **Review revisions and processes** — Branch, switch and restore revisions in the version tree. Review modeling steps and geometry differences.
 - **Manage designs and conversations** — Share a design across conversations and read their history; save an independent copy or generate model variants.
 - **Deliver models** — Read and write SMP, SMB, STEP, USD, DXF and STL. Export BREP, GLB, OBJ, SVG or a project ZIP, or open the solid in an external CAD application.
 
