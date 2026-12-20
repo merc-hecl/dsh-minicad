@@ -1,7 +1,7 @@
 import { accepts, commandContext, dependenciesOf, issuesFor, objectRef, selectionRef, supportsTopology } from "../shared/design.js";
 import { adjustmentFields } from "../shared/parameter-panel.js";
 import { validDimension } from "../shared/dimensions.js";
-import { ObjectMetadata, ParameterTools, ObjectMeasurements } from "./engineering-controls.jsx";
+import { ObjectMetadata, ParameterTools } from "./engineering-controls.jsx";
 import { DesignTree, ObjectProperties, Timeline } from "./design-controls.jsx";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Button, Input, Menu, Switch, Tooltip, DisclosureRow, IconCloseOutlineRegular, IconChevronDownOutlineRegular, IconChevronLeftOutlineRegular } from "@deepseek-ai/dsh-client-ui-primitives";
@@ -514,8 +514,6 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
               run={run} tr={tr} openFeature={openFeature} locked={locked} language={language}
               controls={controls} adjustDimensions={adjustDimensions} openParameter={openParameter} />}
             <ObjectProperties view={view} scene={scene} design={project.design} features={features} openFeature={openFeature} update={update} tr={tr} />
-            {activeObject?.type === "Part" && <ObjectMeasurements key={activeObject.id} design={project.design}
-              object={activeObject} run={run} tr={tr} Picker={Picker} locked={locked} />}
         </> : tab === "catalog" ?
           <div className="mc-command-list">
             {!search.trim() && filtered.some(item => !states.get(item.id).available) &&
