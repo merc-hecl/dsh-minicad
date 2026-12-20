@@ -44,17 +44,15 @@ export function CanvasBar({ canvas: c, commands, reference, clear, exit }) {
   const count = view.selection.length;
   const part = view.selection[0];
   const output = count > 0 && targets.length === count;
-  const modes = [["auto", tr("零件优先","Parts first")], ["part", tr("选择零件","Pick parts")], ["face", tr("选择面与边","Pick faces and edges")]];
+  const direct = tr("直选面与边","Pick faces and edges directly");
   const title = count > 1 ? count + tr(" 项选择"," selected") : selected && selectionLabel(c, part);
   const measure = tr("测量","Measure");
   const adjust = tr("调整尺寸","Adjust dimensions");
   const add = tr("引用到对话","Add to chat");
   const toggle = panel => c.open(c.panel === panel ? null : panel);
   return <div className="mc-canvas-bar mc-panel" role="group" aria-label={tr("选择与操作","Selection and actions")}>
-    {!selected ? <ToolMenu icon={IconLayersOutlineRegular} label={tr("选择方式","Selection mode")}
-      actions={modes.map(([id,label]) => ({ id, label, selected: c.pickMode === id, run: () => c.setPickMode(id) }))}>
-      {modes.find(([id]) => id === c.pickMode)[1]}
-    </ToolMenu> : <>
+    {!selected ? <Action icon={IconLayersOutlineRegular} label={direct} pressed={c.directPick}
+      onClick={() => c.setDirectPick(!c.directPick)}>{direct}</Action> : <>
       <Action icon={IconLayersOutlineRegular} label={title} pressed={c.panel === "details"} onClick={() => toggle("details")}>
         <span className="mc-object-name">{title}</span>
       </Action>

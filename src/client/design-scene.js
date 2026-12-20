@@ -2,6 +2,25 @@ import { useEffect, useMemo, useState } from "react";
 
 const offset = kind => kind === "faces" ? "face" : "edge";
 
+export function sceneHit(ranges, kind, index) {
+  const prefix = offset(kind);
+  const range = ranges.find(item => index >= item[prefix + "Start"] && index < item[prefix + "Start"] + item[prefix + "Count"]);
+  if (!range) return null;
+  return { range, kind, index: index - range[prefix + "Start"], ref: range.ref, item: range.item };
+}
+
+export function selectionPatch(view, hit, extend, direct) {
+  if (!hit) return { selection: [] };
+  const { range, kind, index, point } = hit;
+  const object = range.id;
+  const selected = view.focused === object || view.selection.some(p => p.object === object);
+  if (!direct && !extend && !selected && range.faceCount) return { focused: object };
+  const same = item => item.object === object && item.index === index && item.kind === kind;
+  const selection = extend ? view.selection.filter(item => !same(item)) : [];
+  if (!extend || selection.length === view.selection.length) selection.push({ object, kind, index, point });
+  return { active: object, selection };
+}
+
 export function sceneTargets(ranges, view) {
   const focus = ranges.find(item => item.id === view.focused);
   if (focus) return [
@@ -39,19 +58,8 @@ export function useDesignScene(project, setProject, enabled, request, showError)
       return context;
     } catch (error) { showError(error); }
   }
-  function pick(hit, extend, mode) {
-    if (!hit) return update({ selection: [] });
-    const prefix = offset(hit.kind);
-    const object = current?.ranges.find(range => hit.index >= range[prefix + "Start"] &&
-      hit.index < range[prefix + "Start"] + range[prefix + "Count"]);
-    if (!object) return;
-    if ((mode === "part" || mode === "auto" && object.id !== view.focused && !view.selection.some(p => p.object === object.id)) && object.faceCount && !extend) return update({ focused: object.id });
-    const index = hit.index - object[prefix + "Start"];
-    const same = item => item.object === object.id && item.index === index && item.kind === hit.kind;
-    const selection = extend ? view.selection.filter(item => !same(item)) : [];
-    if (!extend || selection.length === view.selection.length)
-      selection.push({ object: object.id, kind: hit.kind, index, point: hit.point });
-    return update({ active: object.id, selection });
+  function pick(hit, extend, direct) {
+    return update(selectionPatch(view, hit, extend, direct));
   }
   return { scene: current, targets, pick, update, snapping, setSnapping, manipulator, setManipulator };
 }

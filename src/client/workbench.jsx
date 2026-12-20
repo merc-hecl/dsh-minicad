@@ -776,10 +776,10 @@ export function Workbench({
         selectionInstant={selectionInstant}
         pickingDisabled={busy || versionLibraryOpen}
         measurementResult={selectionTool === "measure" && canvas.targets.length === 2 ? measurementResult : null}
-        onPick={(hit, extend) => {
+        onPick={(hit, extend, direct) => {
           setSelectionInstant(extend);
           if (!hit && canvas) return clearGeometrySelection();
-          workspace.pick(hit, extend, canvas?.pickMode);
+          workspace.pick(hit, extend, !canvas || canvas.directPick || direct);
         }}
         selectionTools={selectionTool && <div className="mc-selection-body">
           {selectionTool === "measure" ?

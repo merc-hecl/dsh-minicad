@@ -8,6 +8,7 @@ import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { pointerModality } from "@deepseek-ai/dsh-client-ui-primitives";
 import { ViewCube } from "./view-cube.jsx";
+import { sceneHit } from "./design-scene.js";
 import { addHighlights, clearHighlights } from "./selection-highlight.js";
 import { addGroundShadow, addModelLights, defaultSurfaceColor, edgeColor, edgeOpacity, modelSurface, surfaceColorUpdater, surfaceGeometry } from "./model-surface.js";
 
@@ -34,7 +35,7 @@ export function Viewport({ id, active = true, presentation = "workbench", sideba
   const [scale, setScale] = useState(null);
   const floating = useRef(null);
   const selectionProps = useRef(null), snapMarker = useRef(null);
-  selectionProps.current = { design, browsing: !!canvasEdit, snapRanges, selecting, targets, onPick, pickingDisabled };
+  selectionProps.current = { design, browsing: !!canvasEdit, directPick: canvasEdit?.directPick, snapRanges, selecting, targets, onPick, pickingDisabled };
   useEffect(() => {
     const el = mount.current;
     const contained = presentation === "record";
@@ -322,7 +323,7 @@ export function Viewport({ id, active = true, presentation = "workbench", sideba
         if (element.textContent !== label) element.textContent = label;
       });
     }
-    let hoverTarget = null;
+    let hoverTarget = null, directModifier = false;
     function setHover(target) {
       if (target?.kind === hoverTarget?.kind && target?.index === hoverTarget?.index && target?.count === hoverTarget?.count) return;
       hoverTarget = target;
@@ -378,25 +379,21 @@ export function Viewport({ id, active = true, presentation = "workbench", sideba
         }
         point = snapPoint.fromArray(snap.point);
       }
-      if (index === undefined) return null;
-      const entity = design.entities?.find(entity => entity[kind].includes(index));
-      return { kind, index, point: point.toArray(), entityName: entity?.name ?? design.ranges?.find(item => {
-        const prefix = kind === "faces" ? "face" : "edge";
-        return index >= item[prefix + "Start"] && index < item[prefix + "Start"] + item[prefix + "Count"];
-      })?.name };
+      if (index === undefined || !design.ranges) return null;
+      const hit = sceneHit(design.ranges, kind, index);
+      return hit && { ...hit, sceneIndex: index, point: point.toArray() };
     }
     function showPartName(surfaceHit, rect) {
       const element = partHover.current;
       if (!element) return;
       const hit = hoverAllowed && !state.diffActive ? pickTarget(surfaceHit, rect) : null;
-      const { design, browsing, selecting, targets } = selectionProps.current;
-      const prefix = hit?.kind === "faces" ? "face" : "edge";
-      const range = hit && browsing && selecting && !targets.length && design?.ranges?.find(item =>
-        hit.index >= item[prefix + "Start"] && hit.index < item[prefix + "Start"] + item[prefix + "Count"]);
-      setHover(range ? { kind: "faces", index: range.faceStart, count: range.faceCount, hover: true } : null);
-      const name = hit?.entityName;
-      element.hidden = !name;
-      if (!name) return;
+      const { browsing, directPick, targets } = selectionProps.current;
+      if (!hit || !browsing || targets.length) setHover(null);
+      else if (directPick || directModifier || !hit.range.faceCount) setHover({ kind: hit.kind, index: hit.sceneIndex, hover: true });
+      else setHover({ kind: "faces", index: hit.range.faceStart, count: hit.range.faceCount, hover: true });
+      element.hidden = !hit;
+      if (!hit) return;
+      const name = hit.range.name;
       if (element.textContent !== name) element.textContent = name;
       const viewport = el.getBoundingClientRect();
       const width = element.offsetWidth, height = element.offsetHeight;
@@ -444,7 +441,7 @@ export function Viewport({ id, active = true, presentation = "workbench", sideba
       if (partHover.current) partHover.current.hidden = true;
       const { selecting, pickingDisabled } = selectionProps.current;
       if (event.button === 0 && selecting && !pickingDisabled)
-        clickStart = { x: event.clientX, y: event.clientY, id: event.pointerId, extend: event.ctrlKey };
+        clickStart = { x: event.clientX, y: event.clientY, id: event.pointerId, extend: event.ctrlKey, direct: event.shiftKey };
     };
     const endPick = (event) => {
       const start = clickStart;
@@ -455,7 +452,7 @@ export function Viewport({ id, active = true, presentation = "workbench", sideba
       const rect = renderer.domElement.getBoundingClientRect();
       setPointerRay(event.clientX, event.clientY, rect);
       const surfaceHit = raycaster.intersectObject(state.surface, false).find(hit => state.clipTest(hit.point));
-      onPick(pickTarget(surfaceHit, rect), start.extend);
+      onPick(pickTarget(surfaceHit, rect), start.extend, start.direct);
     };
     state.highlightPicks = () => {
       state.clearPick();
@@ -514,6 +511,7 @@ export function Viewport({ id, active = true, presentation = "workbench", sideba
       if (clickStart && Math.hypot(event.clientX-clickStart.x,event.clientY-clickStart.y) > 4) clickStart = null;
       if (!cursorValues || event.pointerType !== "mouse") return;
       hoverAllowed = !event.buttons;
+      directModifier = event.shiftKey || event.ctrlKey;
       cursorOnCanvas = true;
       pointer.set(event.clientX, event.clientY);
       scheduleFrame();

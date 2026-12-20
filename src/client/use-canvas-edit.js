@@ -13,7 +13,7 @@ export function useCanvasEdit({ project, workspace, preview, enabled, disabled, 
   const [geometry, setGeometry] = useState(null);
   const [origin, setOrigin] = useState(null);
   const [fit, setFit] = useState(null);
-  const [pickMode, setPickMode] = useState("auto");
+  const [directPick, setDirectPick] = useState(false);
   const [labels, setLabels] = useState(true);
   const saving = useRef(false);
   const active = enabled && !!project?.design;
@@ -25,7 +25,7 @@ export function useCanvasEdit({ project, workspace, preview, enabled, disabled, 
   const tr = (zh, en) => language === "zh" ? zh : en;
   useEffect(() => {
     setPanel(null);
-    setPickMode("auto");
+    setDirectPick(false);
     setFocus(null);
   }, [project?.id, project?.modelFile]);
   useEffect(() => { setDraft({}); setFocus(null); }, [key]);
@@ -127,7 +127,7 @@ export function useCanvasEdit({ project, workspace, preview, enabled, disabled, 
   const hasChanges = fields.some(f => Object.hasOwn(draft, f.id) && (draft[f.id] === "" ||
     (typeof f.value === "number" ? Number(draft[f.id]) : draft[f.id]) !== f.value));
   return { ...data, fields, measured, related, trace, tracing: inspect && !trace && !disabled, matched, geometry: selectedGeometry,
-    view, tr, language, project, draft, setDraft, preview, locked, panel, focus, open, pickMode, setPickMode,
+    view, tr, language, project, draft, setDraft, preview, locked, panel, focus, open, directPick, setDirectPick,
     dimensions, labels, setLabels, update, fit, hasChanges,
     travel: method => publish(method, {}),
     restore: () => update(defaultVisibility(view)),

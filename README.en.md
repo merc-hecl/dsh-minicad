@@ -71,7 +71,7 @@ For a Desktop npm installation, uninstall through **Plugins** and reinstall by p
 
 > Make an 80 × 50 × 6 mm base plate with a 5 mm through hole at each corner. Each hole center is 8 mm from both adjacent edges.
 
-The canvas opens in navigation mode. Enable **Select** to pick a part, then click a face or edge on that part. To pick faces or edges directly, choose **Pick faces and edges** on the selection bar. Click ×, click empty space or press Esc to clear the selection. Press Esc again to exit selection mode.
+The canvas opens in navigation mode. Enable **Select** to pick a part, then click a face or edge on that part. Shift-click to pick a face or edge directly. For repeated picks, enable **Pick faces and edges directly** on the selection bar. Click ×, click empty space or press Esc to clear the selection. Press Esc again to exit selection mode.
 
 Choose **Add to chat** to insert the selection into the draft. To attach a note to a face or edge, choose **More → Annotate** on the selection bar. Enter a request such as “Enlarge this hole to 6 mm and keep its center fixed” and send it. If the reference expires, load the latest revision and select the geometry again.
 
