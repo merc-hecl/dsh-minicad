@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Button, DisclosureRow, IconWarningOutlineRegular } from "@deepseek-ai/dsh-client-ui-primitives";
+import { DisclosureRow, IconWarningOutlineRegular } from "@deepseek-ai/dsh-client-ui-primitives";
 
 const fmt = n => Number(n.toFixed(4));
 const delta = n => (fmt(n) > 0 ? "+" : "") + fmt(n);
@@ -9,11 +9,11 @@ function Row({ label, value, warning }) {
   return <div className="mc-canvas-pair"><span>{warning && <IconWarningOutlineRegular size={14} />} {label}</span><span>{value}</span></div>;
 }
 
-function PartChange({ part, tr, onPart }) {
-  const { before, after, name, id } = part;
+function PartChange({ part, tr }) {
+  const { before, after, name } = part;
   const shift = before && after && after.center.map((n, i) => n - before.center[i]);
   return <div className="mc-command-stack">
-    {onPart && after ? <Button variant="ghost" size="sm" onClick={() => onPart(id)}><span>{name}</span></Button> : <strong>{name}</strong>}
+    <strong>{name}</strong>
     {(!before || !after) && <Row label={before ? tr("移除","Removed") : tr("新增","Added")} value={size((after ?? before).size)} />}
     {before && after && <>
       {after.size.map((n, i) => fmt(n) !== fmt(before.size[i]) && <Row key={i} label={"XYZ"[i] + tr(" 尺寸"," size")}
@@ -25,7 +25,7 @@ function PartChange({ part, tr, onPart }) {
   </div>;
 }
 
-export function ChangeReview({ review, validation, tr, language, onFeature, onPart }) {
+function ChangeReview({ review, validation, tr, language }) {
   if (!review) return null;
   const { parameters, parts, volumeDelta, measurements, patterns, rebuilt, reused } = review;
   const local = label => typeof label === "string" ? label : label?.[language];
@@ -45,13 +45,13 @@ export function ChangeReview({ review, validation, tr, language, onFeature, onPa
         value={fmt(review.previousSize[i]) + " → " + fmt(n) + " mm"} />)}
     {volumeDelta != null && !!fmt(volumeDelta) && <Row label={tr("总体积变化","Total volume change")} value={delta(volumeDelta) + " mm³"} />}
     {parts.length > 0 && <section><strong>{tr("零件变化","Part changes")} · {parts.length}</strong>
-      {parts.map(part => <PartChange key={part.id} part={part} tr={tr} onPart={onPart} />)}</section>}
+      {parts.map(part => <PartChange key={part.id} part={part} tr={tr} />)}</section>}
     {(checks.length > 0 || patterns.length > 0) && <section>
       <strong>{tr("检查结果","Checks")}</strong>
       {checks.map((r, i) => <Row key={i} label={r.name} warning={["failed","unresolved"].includes(r.status)}
         value={[Number.isFinite(r.value) && fmt(r.value) + (r.unit ? " " + r.unit : ""), r.status === "failed" && r.limit, status[r.status]].filter(Boolean).join(" · ")} />)}
       {patterns.map(p => <div key={p.featureId} className="mc-command-stack">
-        {onFeature ? <Button variant="ghost" size="sm" onClick={() => onFeature(p.featureId)}><span>{p.name}</span></Button> : <span>{p.name}</span>}
+        <span>{p.name}</span>
         <Row label={tr("相邻孔中心距","Hole pitch")} value={fmt(p.pitch) + " mm"} />
         <Row label={tr("孔口直径","Opening diameter")} value={fmt(p.diameter) + " mm"} />
         <Row label={p.clearance < -1e-7 ? tr("孔口重叠","Opening overlap") : tr("孔口间距","Opening gap")}

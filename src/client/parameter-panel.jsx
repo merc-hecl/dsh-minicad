@@ -69,8 +69,16 @@ export function ParameterPanel({ project, canvas, commands, language, disabled, 
   const related = canvas?.selected && canvas.related.size > 0;
   const primary = fields.filter(f => !canvas?.tracing && (related ? canvas.related.has(f.id) : f.published || !panel));
   const term = search.trim().toLowerCase();
-  const visible = fields.filter(f => invalidField === f || values[f.id] !== initial[f.id] || canvas?.focus === f.id ||
+  const groups = new Map();
+  const candidates = fields.filter(f => invalidField === f || values[f.id] !== initial[f.id] || canvas?.focus === f.id ||
     (term ? [label(f.label), f.key, ...f.parameterIds].join(" ").toLowerCase().includes(term) : all || primary.includes(f)));
+  for (const field of candidates) {
+    const group = field.group ? label(field.group) : related && !all ? null : field.partGroup;
+    if (!groups.has(group)) groups.set(group, []);
+    groups.get(group).push(field);
+  }
+  const visible = [...groups.values()].flat();
+  const headings = new Map([...groups].map(([group, items]) => [items[0], group]));
   useEffect(() => {
     const node = inputElements.current.get(canvas?.focus);
     if (node) { node.focus(); node.select(); }
@@ -192,19 +200,18 @@ export function ParameterPanel({ project, canvas, commands, language, disabled, 
     {error && <div className="mc-geometry-error" role="alert">
       <p>{t(error.key)}{failed && " · " + failed.name}</p><ErrorDetails detail={error.detail} t={t} />
       {canvas && failed && <Button size="sm" variant="outline" disabled={locked}
-        onClick={() => commands("features", failed.id)}>{tr("放弃草稿并编辑特征","Discard draft and edit feature")}</Button>}
+        onClick={() => commands("history", failed.id)}>{tr("放弃草稿并编辑特征","Discard draft and edit feature")}</Button>}
     </div>}
     <form id="mc-dimension-form" noValidate onSubmit={event => { event.preventDefault(); apply(); }}>
       <fieldset disabled={locked}>
         {visible.map((field, index) => {
           const id = `mc-parameter-${index}`, title = label(field.label);
           const tickListId = `${tickListPrefix}-ticks-${index}`;
-          const group = field.group && label(field.group);
+          const group = headings.get(field);
           const { integer, min, max, ticks } = fieldRanges.get(field.id);
           const inputStep = field.step ?? (integer ? 1 : "any");
-          const previousGroup = visible[index - 1]?.group;
           return <React.Fragment key={field.id}>
-            {group && group !== (previousGroup && label(previousGroup)) && <strong className="mc-parameter-group">{group}</strong>}
+            {group && <strong className="mc-parameter-group">{group}</strong>}
             <div className="mc-parameter-row" data-changed={values[field.id] !== field.value || undefined}>
               <label htmlFor={field.type === "number" || field.type === "integer" ? id : undefined}>{title}</label>
               {field.type === "toggle" ? <Switch checked={draft[field.id]} onChange={value => change(field.id, value)} label={title} disabled={locked} />
@@ -243,7 +250,7 @@ export function ParameterPanel({ project, canvas, commands, language, disabled, 
           </React.Fragment>;
         })}
         {canvas && <Button type="button" variant="ghost" size="sm" disabled={dirty}
-          onClick={() => commands("parameters")}>{tr("参数与表达式","Parameters and expressions")}</Button>}
+          onClick={() => commands("parameters")}>{tr("参数与公式","Parameters and formulas")}</Button>}
       </fieldset>
     </form>
     </div>

@@ -25,6 +25,7 @@ export function useCanvasEdit({ project, workspace, preview, enabled, disabled, 
   const tr = (zh, en) => language === "zh" ? zh : en;
   useEffect(() => {
     setPanel(null);
+    setPickMode("auto");
     setFocus(null);
   }, [project?.id, project?.modelFile]);
   useEffect(() => { setDraft({}); setFocus(null); }, [key]);
@@ -78,7 +79,7 @@ export function useCanvasEdit({ project, workspace, preview, enabled, disabled, 
     if (saving.current || locked) return;
     saving.current = true;
     setBusy(true);
-    try { await action(); }
+    try { return await action(); }
     finally { setBusy(false); saving.current = false; }
   }
   function publish(method, payload) {

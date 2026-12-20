@@ -28,3 +28,29 @@ export function TransparentViewIcon(props) {
     <path d="M12 2.5v9l-9 5m9-5 9 5" strokeOpacity=".8" />
   </ViewportIcon>;
 }
+
+export function SelectGeometryIcon(props) {
+  return <ViewportIcon {...props}>
+    <path d="M10 3H3v7m0 5v6h6M15 3h6v7" strokeDasharray="2.5 3" />
+    <path d="m10 9 3.2 12 2.7-4.3 5.1-.6Z" fill="currentColor" fillOpacity=".1" />
+  </ViewportIcon>;
+}
+
+export function SectionViewIcon(props) {
+  return <ViewportIcon {...props}>
+    <path d="M12 1.8 18.5 5 12 8.2 5.5 5Z" />
+    <path d="M5.5 5 12 8.2v2L5.5 7Z" />
+    <path d="M18.5 5 12 8.2v2l6.5-3.2Z" />
+    <path d="M12 12.2 18.5 15.4 12 18.6 5.5 15.4Z" />
+    <path d="M5.5 15.4 12 18.6v2l-6.5-3.2Z" />
+    <path d="M18.5 15.4 12 18.6v2l6.5-3.2Z" />
+  </ViewportIcon>;
+}
+
+export function UndoIcon(props) {
+  return <ViewportIcon {...props}><path d="M9 4 3 10l6 6M3 10h11a6 6 0 0 1 6 6v3" /></ViewportIcon>;
+}
+
+export function RedoIcon(props) {
+  return <ViewportIcon {...props}><path d="m15 4 6 6-6 6m6-6H10a6 6 0 0 0-6 6v3" /></ViewportIcon>;
+}

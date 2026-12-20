@@ -63,7 +63,7 @@ export function CanvasDimensions({ runtime, canvas }) {
       const library = layout.querySelector(".mc-sidebar");
       const min = library && !layout.hasAttribute("data-project-panel-collapsed") ? library.getBoundingClientRect().right - left + 12 : 16;
       const right = layout.querySelector(".mc-canvas-panel")?.getBoundingClientRect().left - left || w;
-      const bottom = layout.querySelector(".mc-canvas-bar")?.getBoundingClientRect().top - top || h - 120;
+      const bottom = layout.querySelector(".mc-native-input[data-open]")?.getBoundingClientRect().top - top || h - 120;
       const boxes = [];
       handles.forEach((button,i) => {
         const coords = corners[i].map(point => {

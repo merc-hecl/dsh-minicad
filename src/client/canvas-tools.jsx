@@ -1,11 +1,9 @@
 import React, { useState } from "react";
-import { Button, Tooltip, StateDot, IconCloseOutlineRegular,
-  IconEyeOutlineRegular, IconEyeOffOutlineRegular, IconBranchOutlineRegular, IconLayersOutlineRegular,
-  DisclosureRow, IconRefreshOutlineRegular,
-  IconEditOutlineRegular } from "@deepseek-ai/dsh-client-ui-primitives";
+import { Button, Input, Tooltip, StateDot, IconCloseOutlineRegular,
+  IconEyeOutlineRegular, IconEyeOffOutlineRegular, IconLayersOutlineRegular, IconContextInjectionOutlineRegular, IconSlidersTwoOutlineRegular,
+  DisclosureRow, IconRefreshOutlineRegular } from "@deepseek-ai/dsh-client-ui-primitives";
 import { selectionLabel } from "./canvas-model.js";
 import { ToolMenu } from "./tool-menu.jsx";
-import { ChangeReview } from "./change-review.jsx";
 const fmt = n => Number(n.toFixed(4));
 const vector = v => v.map(fmt).join(", ");
 
@@ -35,50 +33,54 @@ function Action({ icon: Icon, label, onClick, pressed, disabled, children }) {
     icon={Icon && <Icon size={15} />} disabled={disabled} onClick={onClick}>{children}</Button></Tooltip>;
 }
 
-function ObjectTools({ canvas: c, object }) {
-  const { tr } = c;
-  return <>
-    <Action icon={object.visible ? IconEyeOutlineRegular : IconEyeOffOutlineRegular}
-      label={object.visible ? tr("隐藏","Hide") : tr("显示","Show")} disabled={c.locked} onClick={() => c.hide(object)} />
-    <Action label={tr("隔离","Isolate")} disabled={c.locked} pressed={c.view.isolate === object.id}
-      onClick={() => c.isolate(object)}>{tr("隔离","Isolate")}</Action>
-  </>;
+function Ruler({ size }) {
+  return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
+    <g transform="rotate(-45 12 12)"><rect x="3" y="8" width="18" height="8" rx="1.5" /><path d="M7 8v3 M10 8v2 M13 8v3 M16 8v2" /></g>
+  </svg>;
 }
 
-export function CanvasBar({ canvas: c, commands, reference, measure }) {
-  const { tr, project, selected, targets, view } = c;
-  const visibilityChanged = view.isolate || view.objects.some(o => !o.selection && view.shown.includes(o.id) !== o.visible);
-  if (!selected && !visibilityChanged && c.pickMode === "auto") return null;
-  const outputSelection = targets.length > 0 && targets.length === view.selection.length && !c.preview;
-  const pair = c.pair;
+export function CanvasBar({ canvas: c, commands, reference, clear, exit }) {
+  const { tr, selected, targets, view } = c;
+  const count = view.selection.length;
   const part = view.selection[0];
-  const title = view.selection.length > 1 ? view.selection.length + tr(" 项选择"," selected") :
-    selected && selectionLabel(c, part);
-  const modes = [["auto",tr("自动选择","Auto select")], ["part",tr("选择零件","Pick parts")], ["face",tr("选择面与边","Pick faces and edges")]];
-  return <div className="mc-canvas-bar mc-panel">
-    {selected && <Action icon={IconLayersOutlineRegular} label={title} pressed={c.panel === "details"}
-      onClick={() => c.open(c.panel === "details" ? null : "details")}>
-      <span className="mc-object-name">{title}</span>
-    </Action>}
-    {visibilityChanged && <Action icon={IconRefreshOutlineRegular} label={tr("恢复显示","Restore visibility")} onClick={c.restore} />}
-    <ToolMenu label={tr("选择与操作","Selection and actions")} active={c.pickMode !== "auto"} actions={[
-      reference && { id: "reference", label: tr("引用到对话","Add to chat"), run: reference },
-      selected && (c.related.size > 0 || !project.design.featureModel && c.fields.length > 0) && view.selection.length < 2 &&
-        { id: "adjust", label: tr("调整尺寸","Adjust dimensions"), selected: c.panel === "parameters",
-          run: () => c.open(c.panel === "parameters" ? null : "parameters") },
-      selected && !part && c.measured && { id: "size", label: tr("测量尺寸","Measure size"), selected: c.panel === "measure",
-        run: () => c.open(c.panel === "measure" ? null : "measure") },
-      outputSelection && targets.length <= 2 && { id: "measure", label: tr("测量","Measure"), run: () => measure(targets) },
-      pair && project.design.parts?.length > 1 && { id: "fit", label: tr("装配检查","Fit check"), run: () => c.open("fit") },
-      selected && { id: "details", label: tr("对象属性","Object properties"), run: () => c.open("details") },
-      selected && part && { id: "parent", label: tr("选中整个零件","Select whole part"), run: () => c.update({ focused: selected.id }) },
-      selected && { id: "isolate", label: view.isolate === selected.id ? tr("退出隔离","End isolation") : tr("隔离","Isolate"), disabled: c.locked, run: () => c.isolate(selected) },
-      selected && { id: "hide", label: tr("隐藏","Hide"), disabled: c.locked, run: () => c.hide(selected) },
-      selected?.source && { id: "edit", label: tr("编辑特征","Edit feature"), run: () => part ? c.open("details") : commands("features") },
-      { id: "pick", label: tr("选择方式","Selection mode"), submenu:
-        modes.map(([id,label]) => ({ id, label, selected: c.pickMode === id, run: () => c.setPickMode(id) })) },
-    ]} />
-    {selected && <Action icon={IconCloseOutlineRegular} label={tr("清除选择","Clear selection")} onClick={() => { c.open(null); c.update({ selection: [] }); }} />}
+  const output = count > 0 && targets.length === count;
+  const modes = [["auto", tr("零件优先","Parts first")], ["part", tr("选择零件","Pick parts")], ["face", tr("选择面与边","Pick faces and edges")]];
+  const title = count > 1 ? count + tr(" 项选择"," selected") : selected && selectionLabel(c, part);
+  const measure = tr("测量","Measure");
+  const adjust = tr("调整尺寸","Adjust dimensions");
+  const add = tr("引用到对话","Add to chat");
+  const toggle = panel => c.open(c.panel === panel ? null : panel);
+  return <div className="mc-canvas-bar mc-panel" role="group" aria-label={tr("选择与操作","Selection and actions")}>
+    {!selected ? <ToolMenu icon={IconLayersOutlineRegular} label={tr("选择方式","Selection mode")}
+      actions={modes.map(([id,label]) => ({ id, label, selected: c.pickMode === id, run: () => c.setPickMode(id) }))}>
+      {modes.find(([id]) => id === c.pickMode)[1]}
+    </ToolMenu> : <>
+      <Action icon={IconLayersOutlineRegular} label={title} pressed={c.panel === "details"} onClick={() => toggle("details")}>
+        <span className="mc-object-name">{title}</span>
+      </Action>
+      <Action icon={IconContextInjectionOutlineRegular} label={add} disabled={!reference} onClick={reference}>
+        <span className="mc-action-label">{add}</span>
+      </Action>
+      {((output && count <= 2) || (!part && c.measured)) &&
+        <Action icon={Ruler} label={measure} pressed={c.panel === "measure"} onClick={() => toggle("measure")}>
+          <span className="mc-action-label">{measure}</span>
+        </Action>}
+      {count < 2 && !!c.fields.length &&
+        <Action icon={IconSlidersTwoOutlineRegular} label={adjust} onClick={() => c.open("parameters")}>
+          <span className="mc-action-label">{adjust}</span>
+        </Action>}
+      <ToolMenu label={tr("更多","More")} actions={[
+        output && { id: "annotation", label: tr("添加标注","Annotate"), selected: c.panel === "annotation", disabled: !reference, run: () => toggle("annotation") },
+        c.pair && { id: "fit", label: tr("装配检查","Fit check"), run: () => c.open("fit") },
+        part && { id: "parent", label: tr("选中整个零件","Select whole part"), run: () => c.update({ focused: selected.id }) },
+        { id: "properties", label: tr("对象属性","Object properties"), run: () => commands("properties") },
+        { id: "isolate", label: view.isolate === selected.id ? tr("退出隔离","End isolation") : tr("隔离","Isolate"), disabled: c.locked, run: () => c.isolate(selected) },
+        { id: "hide", label: tr("隐藏","Hide"), disabled: c.locked, run: () => c.hide(selected) },
+        selected.source && { id: "edit", label: tr("编辑特征","Edit feature"), run: () => part ? c.open("details") : commands("history", selected.source.id) },
+      ]} />
+    </>}
+    <Action icon={IconCloseOutlineRegular} label={selected ? tr("清除选择","Clear selection") : tr("退出选择","Exit selection")}
+      onClick={selected ? clear : exit} />
   </div>;
 }
 
@@ -100,34 +102,65 @@ function Fit({ canvas: c }) {
   </div>);
 }
 
-function ObjectList({ canvas: c, commands }) {
-  const { tr } = c;
-  const [expanded, setExpanded] = useState(false);
-  const other = c.objects.filter(o => o.ref !== c.model.output);
-  const render = o => <div className="mc-canvas-line" key={o.id}>
-    <Button variant="ghost" size="sm" aria-pressed={c.view.active === o.id} disabled={c.locked}
-      onClick={() => c.update({ focused: o.id, isolate: c.view.isolate ? o.id : null, visibility: { [o.id]: true } })}>
-      <span className="mc-object-name" title={o.properties.material}>{o.properties.code && o.properties.code + " · "}{o.name}</span></Button>
-    {o.source && <Action icon={IconEditOutlineRegular} label={tr("关联特征","Related features")} onClick={async () => {
-      await c.update({ focused: o.id, isolate: null, visibility: { [o.id]: true } });
-      commands("features");
-    }} />}
-    <ObjectTools canvas={c} object={o} />
-  </div>;
+function ObjectList({ canvas: c, commands, selectObject }) {
+  const { tr, view } = c;
+  const [query, setQuery] = useState("");
+  const [collapsed, setCollapsed] = useState(() => new Set(["intermediate"]));
+  const term = query.trim().toLowerCase();
+  const result = c.objects.filter(o => [o.name, o.properties.code, o.properties.material].join(" ").toLowerCase().includes(term));
+  const parts = result.filter(o => o.ref === c.model.output);
+  const other = result.filter(o => o.ref !== c.model.output);
+  async function focus(o, properties) {
+    const context = await c.update({ focused: o.id, isolate: view.isolate ? o.id : null, visibility: { [o.id]: true } });
+    if (!context) return;
+    if (properties) commands("properties");
+    else selectObject();
+  }
+  function row(o) {
+    const name = [o.properties.code, o.name].filter(Boolean).join(" · ");
+    const isolated = view.isolate === o.id;
+    return <div className="mc-canvas-line mc-part-row" key={o.id} data-hidden={!o.visible || undefined}>
+      <Button variant="ghost" size="sm" aria-pressed={c.selected?.id === o.id} disabled={c.locked} onClick={() => focus(o, false)}>
+        <span className="mc-object-name" title={[name, o.properties.material].filter(Boolean).join(" · ")}>{name}</span>
+      </Button>
+      <Action icon={o.visible ? IconEyeOutlineRegular : IconEyeOffOutlineRegular}
+        label={(o.visible ? tr("隐藏","Hide") : tr("显示","Show")) + " · " + name} disabled={c.locked} onClick={() => c.hide(o)} />
+      <ToolMenu label={tr("更多","More") + " · " + name} actions={[
+        { id: "isolate", label: isolated ? tr("退出隔离","End isolation") : tr("隔离","Isolate"), disabled: c.locked, run: () => c.isolate(o) },
+        { id: "properties", label: tr("对象属性","Object properties"), disabled: c.locked, run: () => focus(o, true) },
+      ]} />
+    </div>;
+  }
+  function group(key, title, items) {
+    if (!items.length) return null;
+    const open = !collapsed.has(key);
+    return <DisclosureRow key={key} expandable expandOnRowClick open={open} title={title + " · " + items.length}
+      onToggle={() => {
+        const next = new Set(collapsed);
+        if (open) next.add(key); else next.delete(key);
+        setCollapsed(next);
+      }}>
+      <div className="mc-parts-group">{items.map(row)}</div>
+    </DisclosureRow>;
+  }
+  const groups = c.model.components ?? [];
   return <>
-    {c.objects.filter(o => o.ref === c.model.output).map(render)}
-    {!!other.length && <DisclosureRow expandable expandOnRowClick open={expanded} onToggle={() => setExpanded(!expanded)}
-      title={tr("已显示的中间对象","Visible intermediate objects") + " · " + other.length}>
-      <div className="mc-canvas-list">{other.map(render)}</div>
-    </DisclosureRow>}
+    <Input placeholder={tr("搜索名称、代号或材料","Search name, code or material")} value={query} onChange={e => setQuery(e.target.value)} />
+    <div className="mc-parts">
+      {parts.filter(o => !groups.some(g => g.id === o.component)).map(row)}
+      {groups.map(g => group("component:" + g.id, g.name, parts.filter(o => o.component === g.id)))}
+      {group("intermediate", tr("已显示的中间对象","Visible intermediate objects"), other)}
+    </div>
+    <Button size="sm" variant="ghost" icon={<IconRefreshOutlineRegular size={14} />} disabled={c.locked} onClick={c.restore}>
+      {tr("恢复显示","Restore visibility")}
+    </Button>
   </>;
 }
 
-export function CanvasPanel({ canvas: c, commands }) {
+export function CanvasPanel({ canvas: c, commands, modelPicker, selectObject }) {
   const { tr, panel } = c;
-  const title = { details: c.selected?.name, objects: tr("对象","Objects"),
-    measure: tr("包围盒尺寸","Bounding dimensions"), fit: tr("装配检查","Fit check"),
-    review: tr("修改结果","Changes") + " · v" + c.project.head }[panel];
+  const title = { details: c.selected?.name, objects: tr("零件树","Parts tree"),
+    measure: tr("包围盒尺寸","Bounding dimensions"), fit: tr("装配检查","Fit check") }[panel];
   if (!title) return null;
   return <section className="mc-panel mc-parameter-panel mc-canvas-panel" aria-label={title}>
     <header className="mc-view-header">
@@ -136,11 +169,6 @@ export function CanvasPanel({ canvas: c, commands }) {
     </header>
     <div className="mc-panel-scroll mc-canvas-list" key={panel}>
       {panel === "fit" && <Fit canvas={c} />}
-      {panel === "review" && <ChangeReview review={c.project.design.review} validation={c.project.design.validation} tr={tr}
-        language={c.language} onFeature={id => commands("features", id)} onPart={id => {
-          const part = c.objects.find(o => o.partId === id);
-          if (part) c.update({ focused: part.id, isolate: null, visibility: { [part.id]: true } });
-        }} />}
       {panel === "measure" && c.measured?.size.map((length,i) => <div key={i} className="mc-canvas-pair">
         <span>{"XYZ"[i]}</span><span>{fmt(length)} mm</span>
       </div>)}
@@ -159,15 +187,13 @@ export function CanvasPanel({ canvas: c, commands }) {
         {!!c.trace?.features?.length && <>
           <strong>{tr("关联特征","Related features")}</strong>
           {c.trace.features.map(f => <Button key={f.id} variant="ghost" size="sm" className="mc-command-row"
-            onClick={() => commands("features", f.id)}><span>{f.name}</span><small>{f.label[c.language]}</small></Button>)}
+            onClick={() => commands("history", f.id)}><span>{f.name}</span><small>{f.label[c.language]}</small></Button>)}
         </>}
-        <Button variant="outline" size="sm" onClick={() => commands("features")}>{tr("模型结构","Model structure")}</Button>
+        <Button variant="outline" size="sm" onClick={() => commands("properties")}>{tr("对象属性","Object properties")}</Button>
       </>}
       {panel === "objects" && <>
-        <ObjectList canvas={c} commands={commands} />
-        <Button size="sm" variant="ghost" onClick={c.restore}>{tr("恢复显示","Restore visibility")}</Button>
-        <Button size="sm" variant="outline" icon={<IconBranchOutlineRegular size={14} />}
-          onClick={() => commands("features")}>{tr("模型结构","Model structure")} · {c.model.features.length}</Button>
+        {modelPicker}
+        <ObjectList canvas={c} commands={commands} selectObject={selectObject} />
       </>}
     </div>
   </section>;

@@ -28,15 +28,18 @@ export function canvasModel(project, language) {
   const objects = view.objects.filter(o => !o.selection && (o.ref === model.output || view.shown.includes(o.id))).map(o => {
     const source = sourceFeature(o, features);
     const visible = view.shown.includes(o.id);
-    return { ...o, source, visible, inputs: visible && new Set(o.parameterIds) };
+    return { ...o, source, visible, inputs: new Set(o.parameterIds) };
   });
   const selected = objects.find(o => o.id === (view.focused ?? view.selection[0]?.object));
+  const outputs = objects.filter(o => o.ref === model.output);
   const fields = adjustmentFields(project).map(field => {
     const usedBy = object => field.parameterIds.some(id => object.inputs?.has(id));
-    const owner = selected && usedBy(selected) ? selected : objects.find(usedBy);
+    const owners = outputs.filter(usedBy);
+    const owner = selected && usedBy(selected) ? selected : owners.find(o => o.visible) ?? objects.find(o => o.visible && usedBy(o));
+    const partGroup = owners.length === 1 ? owners[0].name : owners.length > 1 ? (language === "zh" ? "共用尺寸" : "Shared dimensions") : null;
     const integer = field.type === "integer";
     const step = integer ? Math.max(1, Math.round(field.step ?? 1)) : field.step ?? (Math.abs(field.value) < 2 ? 0.1 : 1);
-    return { ...field, step, object: owner?.id, title: field.label[language] ?? field.label.en };
+    return { ...field, step, partGroup, object: owner?.id, title: field.label[language] ?? field.label.en };
   });
   const related = new Set(fields.filter(f => selected && f.object === selected.id).map(f => f.id));
   const targets = outputTargets(project.design, view);

@@ -7,7 +7,6 @@ import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { pointerModality } from "@deepseek-ai/dsh-client-ui-primitives";
-import { defaultIdFormats, geometryLabel, geometryReference } from "../shared/geometry-ids.js";
 import { ViewCube } from "./view-cube.jsx";
 import { addGroundShadow, addModelLights, defaultSurfaceColor, edgeColor, edgeOpacity, modelSurface, surfaceColorUpdater, surfaceGeometry } from "./model-surface.js";
 
@@ -388,10 +387,7 @@ export function Viewport({ id, active = true, presentation = "workbench", sideba
       return { kind, index, point: point.toArray(), entityName: entity?.name ?? design.ranges?.find(item => {
         const prefix = kind === "faces" ? "face" : "edge";
         return index >= item[prefix + "Start"] && index < item[prefix + "Start"] + item[prefix + "Count"];
-      })?.name,
-        label: geometryLabel(kind, index, design.geometryIds || defaultIdFormats),
-        reference: geometryReference(design.geometryScope, design.revision, kind, index),
-      };
+      })?.name };
     }
     function showPartName(surfaceHit, rect) {
       const element = partHover.current;
@@ -414,7 +410,7 @@ export function Viewport({ id, active = true, presentation = "workbench", sideba
       element.style.transform = `translate3d(${left}px, ${top}px, 0)`;
     }
     function updateCoordinates() {
-      if (!cursorOnCanvas) return;
+      if (!cursorOnCanvas || !selectionProps.current.selecting) return;
       const rect = renderer.domElement.getBoundingClientRect();
       if (pointer.x < rect.left || pointer.x >= rect.right || pointer.y < rect.top || pointer.y >= rect.bottom) {
         clearCoordinates();
@@ -518,38 +514,29 @@ export function Viewport({ id, active = true, presentation = "workbench", sideba
       const panel = floating.current;
       const { targets, selecting } = selectionProps.current;
       const target = targets.at(-1);
-      if (!panel || !selecting || !target?.point || !panel.childElementCount) return;
+      if (!panel || !selecting || !target || !panel.childElementCount) return;
       const viewport = el.getBoundingClientRect();
       const owner = el.closest(".mc-workbench");
       const box = selector => owner?.querySelector(selector)?.getBoundingClientRect();
-      const sidebar = owner?.hasAttribute("data-project-panel-collapsed") ? null : box(".mc-sidebar"), header = box(".mc-header");
+      const sidebar = owner?.hasAttribute("data-project-panel-collapsed") ? null : box(".mc-sidebar"), header = box(".mc-canvas-bar") ?? box(".mc-header");
       const left = Math.min(Math.max(12, sidebar?.width ? sidebar.right - viewport.left + 12 : 12), Math.max(12, viewport.width - 160));
       const right = Math.max(left + 120, viewport.width - 12);
-      let top = Math.max(12, (header?.bottom || viewport.top) - viewport.top + 12);
+      const top = Math.max(12, (header?.bottom || viewport.top) - viewport.top + 12);
       panel.style.maxWidth = `${Math.max(120, right - left)}px`;
-      anchorPoint.fromArray(target.point).project(camera);
+      if (target.point) anchorPoint.fromArray(target.point).project(camera);
+      else anchorPoint.set(0, 0, 0);
       const x = (anchorPoint.x + 1) * viewport.width / 2;
       const y = (1 - anchorPoint.y) * viewport.height / 2;
       const width = panel.offsetWidth;
-      let px = Math.max(left, Math.min(x + 12 + width <= right ? x + 12 : x - 12 - width, right - width));
-      const inspection = box(".mc-inspection");
-      if (inspection && px + width > inspection.left - viewport.left && px < inspection.right - viewport.left) {
-        const before = inspection.left - viewport.left - width - 12;
-        if (before >= left) px = Math.min(px, before);
-        else top = Math.max(top, inspection.bottom - viewport.top + 12);
-      }
+      const px = Math.max(left, Math.min(x + 12 + width <= right ? x + 12 : x - 12 - width, right - width));
       let bottom = viewport.height - 20;
       const navigation = box(".mc-navigation");
       if (navigation && px + width > navigation.left - viewport.left && px < navigation.right - viewport.left)
         bottom = Math.max(top + 44, Math.min(bottom, navigation.top - viewport.top - 12));
       panel.style.maxHeight = `${Math.max(44, bottom - top)}px`;
       const height = panel.offsetHeight;
-      const above = y + 12 + height > bottom && y - top > bottom - y;
-      panel.dataset.panelSide = above ? "top" : "bottom";
-      const py = Math.max(top, Math.min(above ? y - 12 - height : y + 12, bottom - height));
+      const py = Math.max(top, Math.min(y + 12 + height > bottom ? y - 12 - height : y + 12, bottom - height));
       panel.style.transform = `translate3d(${px}px, ${py}px, 0)`;
-      const barHeight = panel.querySelector(".mc-selection-bar")?.offsetHeight || 44;
-      panel.style.setProperty("--mc-bar-origin", `${Math.max(0, Math.min(width, x - px))}px ${above ? barHeight : 0}px`);
       panel.dataset.placed = "true";
     };
     const cancelPointer = () => { clickStart = null; clearCoordinates(); };
@@ -1058,6 +1045,7 @@ export function Viewport({ id, active = true, presentation = "workbench", sideba
   useLayoutEffect(() => {
     const state = runtime.current;
     if (!state) return;
+    if (!selecting) state.clearCursor();
     state.highlightPicks(selecting ? targets : []);
     state.positionSelection();
   }, [targets, selecting, design?.previewData]);
