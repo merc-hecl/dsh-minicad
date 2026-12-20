@@ -75,7 +75,7 @@ export const zh = {
 
   faces: "面",
   edges: "边",
-  selectGeometry: "选择目标",
+  selectGeometry: "测量与标注",
 
   workingFilesChanged: "模型工作文件已修改，请先保存或导入",
   geometryReferenceInvalid: "几何引用已失效，请重新查询当前版本",
@@ -239,7 +239,7 @@ export const en = {
 
   faces: "Face",
   edges: "Edge",
-  selectGeometry: "Select targets",
+  selectGeometry: "Measure and annotate",
 
   workingFilesChanged: "Model files changed. Save or import them first.",
   geometryReferenceInvalid: "The geometry reference is stale. Query the current revision again.",

@@ -66,11 +66,12 @@ export function registerGeometryReferences(ctx, request) {
   return (sessionId, annotations) => {
     const shell = ctx.conversation.input.shell(sessionId);
     for (const annotation of annotations) {
+      const span = shell.actions.captureInsertion();
       const inserted = shell.insertReference(
         { source: sourceName, ref: JSON.stringify(annotation),
-          label: caption(annotation) + (annotation.note ? " — " + annotation.note : ""),
+          label: (annotation.geometry ? caption(annotation) : annotation.label) + (annotation.note ? " — " + annotation.note : ""),
           clipboardText: serializeGeometryAnnotation(annotation) },
-        shell.actions.captureInsertion(),
+        { ...span, start: span.end },
       );
       if (!inserted) return false;
     }

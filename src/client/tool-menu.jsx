@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { Button, IconCheckOutlineRegular, IconEllipsisOutlineRegular, Menu } from "@deepseek-ai/dsh-client-ui-primitives";
 
-export function ToolMenu({ label, icon: Icon = IconEllipsisOutlineRegular, actions, active, className }) {
+export function ToolMenu({ label, icon: Icon = IconEllipsisOutlineRegular, actions, active, className, children }) {
   const [open, setOpen] = useState(false);
   const items = actions.filter(Boolean);
   const choices = items.flatMap(item => item.submenu ?? [item]);
@@ -15,7 +15,7 @@ export function ToolMenu({ label, icon: Icon = IconEllipsisOutlineRegular, actio
     selectedIds={items.filter(item => item.selected).map(item => item.id)}
     anchor={<Button className={className} variant="ghost" size="sm" title={label} aria-label={label}
       aria-haspopup="menu" aria-expanded={open} aria-pressed={active || open} icon={<Icon size={16} />}
-      onClick={() => setOpen(!open)} />}
+      onClick={() => setOpen(!open)}>{children}</Button>}
     onSelect={id => {
       setOpen(false);
       const item = choices.find(entry => entry.id === id);

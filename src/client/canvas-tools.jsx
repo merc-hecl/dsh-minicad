@@ -2,9 +2,9 @@ import React, { useState } from "react";
 import { Button, Tooltip, StateDot, IconCloseOutlineRegular,
   IconEyeOutlineRegular, IconEyeOffOutlineRegular, IconBranchOutlineRegular, IconLayersOutlineRegular,
   DisclosureRow, IconRefreshOutlineRegular,
-  IconEditOutlineRegular, IconSlidersTwoOutlineRegular } from "@deepseek-ai/dsh-client-ui-primitives";
+  IconEditOutlineRegular } from "@deepseek-ai/dsh-client-ui-primitives";
+import { selectionLabel } from "./canvas-model.js";
 import { ToolMenu } from "./tool-menu.jsx";
-import { PluginIcon } from "./plugin-icon.jsx";
 import { ChangeReview } from "./change-review.jsx";
 const fmt = n => Number(n.toFixed(4));
 const vector = v => v.map(fmt).join(", ");
@@ -45,51 +45,38 @@ function ObjectTools({ canvas: c, object }) {
   </>;
 }
 
-function geometryName(c, part) {
-  const { tr, geometry } = c;
-  if (geometry?.hole) return tr("孔壁","Bore");
-  if (geometry?.type === "plane") return tr("平面","Plane");
-  if (geometry?.type === "cylinder") return tr("圆柱面","Cylinder");
-  if (geometry?.type === "circle") return tr("圆边","Circular edge");
-  return part.kind === "faces" ? tr("面","Face") : tr("边","Edge");
-}
-
-export function CanvasBar({ canvas: c, commands, reference, referenceReady, measure }) {
+export function CanvasBar({ canvas: c, commands, reference, measure }) {
   const { tr, project, selected, targets, view } = c;
   const visibilityChanged = view.isolate || view.objects.some(o => !o.selection && view.shown.includes(o.id) !== o.visible);
   if (!selected && !visibilityChanged && c.pickMode === "auto") return null;
-  const canRefer = targets.length > 0 && targets.length === view.selection.length && !c.preview;
+  const outputSelection = targets.length > 0 && targets.length === view.selection.length && !c.preview;
   const pair = c.pair;
   const part = view.selection[0];
   const title = view.selection.length > 1 ? view.selection.length + tr(" 项选择"," selected") :
-    [part && geometryName(c, part),
-      c.geometry?.radius != null && ["cylinder", "circle", "sphere"].includes(c.geometry.type) && "Ø" + fmt(c.geometry.radius * 2) + " mm",
-      selected?.name, !part && selected?.properties.material].filter(Boolean).join(" · ");
+    selected && selectionLabel(c, part);
   const modes = [["auto",tr("自动选择","Auto select")], ["part",tr("选择零件","Pick parts")], ["face",tr("选择面与边","Pick faces and edges")]];
   return <div className="mc-canvas-bar mc-panel">
-    {selected && <>
-      {(canRefer || !part && !c.preview) && <Button size="sm" variant="primary" disabled={c.locked || !referenceReady}
-        icon={<PluginIcon size={15} />} onClick={() => reference(targets, part ? undefined : selected.id)}>
-        {tr("让 AI 修改","Edit with AI")}</Button>}
-      <Action icon={IconLayersOutlineRegular} label={title} pressed={c.panel === "details"} onClick={() => c.open(c.panel === "details" ? null : "details")}>
-        <span className="mc-object-name">{title}</span>
-      </Action>
-      {pair && project.design.parts?.length > 1 && <Action label={tr("装配检查","Fit check")} onClick={() => c.open("fit")}>{tr("配合","Fit")}</Action>}
-      {(c.related.size > 0 || !project.design.featureModel && c.fields.length > 0) && view.selection.length < 2 && <Action icon={IconSlidersTwoOutlineRegular} label={tr("调整尺寸","Adjust dimensions")}
-        pressed={c.panel === "parameters"} onClick={() => c.open(c.panel === "parameters" ? null : "parameters")}>{tr("调整","Adjust")}</Action>}
-      {!part && c.measured && <Action label={tr("包围盒尺寸","Bounding dimensions")} pressed={c.panel === "measure"}
-        onClick={() => c.open(c.panel === "measure" ? null : "measure")}>{tr("测量","Measure")}</Action>}
-      {canRefer && targets.length <= 2 && <Action label={tr("测量","Measure")} onClick={() => measure(targets)}>{tr("测量","Measure")}</Action>}
-    </>}
+    {selected && <Action icon={IconLayersOutlineRegular} label={title} pressed={c.panel === "details"}
+      onClick={() => c.open(c.panel === "details" ? null : "details")}>
+      <span className="mc-object-name">{title}</span>
+    </Action>}
     {visibilityChanged && <Action icon={IconRefreshOutlineRegular} label={tr("恢复显示","Restore visibility")} onClick={c.restore} />}
     <ToolMenu label={tr("选择与操作","Selection and actions")} active={c.pickMode !== "auto"} actions={[
+      reference && { id: "reference", label: tr("引用到对话","Add to chat"), run: reference },
+      selected && (c.related.size > 0 || !project.design.featureModel && c.fields.length > 0) && view.selection.length < 2 &&
+        { id: "adjust", label: tr("调整尺寸","Adjust dimensions"), selected: c.panel === "parameters",
+          run: () => c.open(c.panel === "parameters" ? null : "parameters") },
+      selected && !part && c.measured && { id: "size", label: tr("测量尺寸","Measure size"), selected: c.panel === "measure",
+        run: () => c.open(c.panel === "measure" ? null : "measure") },
+      outputSelection && targets.length <= 2 && { id: "measure", label: tr("测量","Measure"), run: () => measure(targets) },
+      pair && project.design.parts?.length > 1 && { id: "fit", label: tr("装配检查","Fit check"), run: () => c.open("fit") },
       selected && { id: "details", label: tr("对象属性","Object properties"), run: () => c.open("details") },
       selected && part && { id: "parent", label: tr("选中整个零件","Select whole part"), run: () => c.update({ focused: selected.id }) },
       selected && { id: "isolate", label: view.isolate === selected.id ? tr("退出隔离","End isolation") : tr("隔离","Isolate"), disabled: c.locked, run: () => c.isolate(selected) },
       selected && { id: "hide", label: tr("隐藏","Hide"), disabled: c.locked, run: () => c.hide(selected) },
       selected?.source && { id: "edit", label: tr("编辑特征","Edit feature"), run: () => part ? c.open("details") : commands("features") },
-      { id: "catalog", label: tr("CAD 命令","CAD commands"), run: () => commands("catalog") },
-      ...modes.map(([id,label]) => ({ id, label, selected: c.pickMode === id, run: () => c.setPickMode(id) })),
+      { id: "pick", label: tr("选择方式","Selection mode"), submenu:
+        modes.map(([id,label]) => ({ id, label, selected: c.pickMode === id, run: () => c.setPickMode(id) })) },
     ]} />
     {selected && <Action icon={IconCloseOutlineRegular} label={tr("清除选择","Clear selection")} onClick={() => { c.open(null); c.update({ selection: [] }); }} />}
   </div>;

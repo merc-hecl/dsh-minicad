@@ -281,7 +281,15 @@ html[data-input-modality="keyboard"] :is(.mc-native-input, .mc-version-library, 
   scrollbar-width: thin;
   overscroll-behavior: contain;
 }
+.mc-native-input .mc-canvas-bar {
+  bottom: calc(100% + 4px);
+  left: 8px;
+  transform: none;
+  max-width: calc(100% - 16px);
+  padding: 2px;
+}
 .mc-canvas-bar button { flex: none; }
+.mc-canvas-bar .mc-object-name { max-width: 260px; font-size: 13px; }
 .mc-object-name { display: block; overflow: hidden; max-width: 124px; text-overflow: ellipsis; white-space: nowrap; }
 .mc-canvas-panel { transition: opacity var(--mc-motion-fast) var(--mc-ease-out), transform var(--mc-motion-panel) var(--mc-ease-out); }
 @starting-style {

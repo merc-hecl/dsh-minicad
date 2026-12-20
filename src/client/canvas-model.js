@@ -44,3 +44,32 @@ export function canvasModel(project, language) {
     targets.map(t => objects.find(o => o.id === t.object)?.partId);
   return { model, fields, objects, selected, related, targets, pair: pair && pair.every(Boolean) ? pair : null };
 }
+
+function geometryName(tr, geometry, part) {
+  if (geometry?.hole) return tr("孔壁","Bore");
+  if (geometry?.type === "plane") return tr("平面","Plane");
+  if (geometry?.type === "cylinder") return tr("圆柱面","Cylinder");
+  if (geometry?.type === "circle") return tr("圆边","Circular edge");
+  return part.kind === "faces" ? tr("面","Face") : tr("边","Edge");
+}
+
+export function selectionLabel(c, part) {
+  if (!part) return c.selected.name;
+  const geometry = c.view.selection.length === 1 ? c.geometry : null;
+  const diameter = geometry?.radius != null && ["cylinder", "circle", "sphere"].includes(geometry.type)
+    ? "Ø" + +(geometry.radius * 2).toFixed(4) + " mm" : null;
+  const name = c.objects.find(o => o.id === part.object)?.name;
+  return [name, geometryName(c.tr, geometry, part), diameter].filter(Boolean).join(" · ");
+}
+
+export function selectionReferences(canvas) {
+  if (!canvas?.selected || canvas.hasChanges || canvas.preview || canvas.locked) return null;
+  const { project, selected, targets, view } = canvas;
+  if (targets.length !== view.selection.length) return null;
+  const base = { projectId: project.id, modelFile: project.modelFile, expectedRevision: project.head, note: "" };
+  if (!targets.length) return [{ ...base, kind: "object", objectId: selected.id, label: selected.name }];
+  return targets.map(part => ({
+    ...base, kind: part.kind, reference: part.reference,
+    label: selectionLabel(canvas, part) + (targets.length > 1 ? " " + part.label : ""),
+  }));
+}

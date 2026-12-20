@@ -32,6 +32,7 @@ export function useDesignScene(project, setProject, enabled, request, showError)
       const { viewVersion, ...context } = await request("set_context", { ...target, patch });
       setProject(data => data?.id === project.id && data.modelFile === project.modelFile && data.head === project.head
         ? { ...data, context, viewVersion } : data);
+      return context;
     } catch (error) { showError(error); }
   }
   function pick(hit, extend, mode) {

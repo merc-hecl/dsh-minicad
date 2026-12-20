@@ -338,7 +338,7 @@ body[data-ds-dark-theme] .mc-instrument-anchor { box-shadow: 0 0 0 1.5px #15181d
   align-items: center;
   margin-block: calc(-1 * var(--mc-tool-panel-gap));
 }
-.mc-workbench:not([data-layout-width="narrow"]) .mc-header .mc-travel { width: auto; font-size: 13px; padding-inline: 8px; }
+.mc-header .mc-toolbox { height: 32px; font-size: 13px; padding-inline: 8px; }
 .mc-header .mc-header-version { width: auto; padding-inline: 8px; color: var(--mc-muted); font-size: 12px; }
 .mc-header-status:empty { min-width: 0; }
 .mc-navigation-readout:has(.mc-cursor-coordinates[hidden]) { display: none; }
