@@ -30,6 +30,10 @@ import {
 } from "./files.js";
 import { encodePreview, decodePreview, previewInfo, PREVIEW_VERSION } from "../shared/preview.js";
 import { ProcessJournal } from "./process.js";
+import { projectArchive } from "./project-archive.js";
+import { deliveryParts, productSummary } from "../shared/delivery.js";
+import { isInspectionEdit } from "../shared/features.js";
+import { inspectDesign } from "./inspection-plan.js";
 import { readApi } from "./api.js";
 import { format, isDeepStrictEqual } from "node:util";
 import { definePanel, nativePanelChanges, panelRecipeKind, supportedPanelRecipes, panelValues, panelView, panelChanges, panelChangeSummary } from "../shared/parameter-panel.js";
@@ -51,7 +55,7 @@ const equalBytes = (a, b) =>
 
 function metadataOnly(operations) {
   return Array.isArray(operations) && operations.length > 0 &&
-    operations.every(item => item?.op === "properties");
+    operations.every(item => item?.op === "properties" || isInspectionEdit(item));
 }
 
 function preservesPanel(operations, model) {
@@ -636,9 +640,10 @@ export class Store {
       const metrics = shape.solids?.().length ? api.solidMetrics(shape) : undefined;
       const validation = buildValidation(api, shape, { ...recipe, parameters: { ...featureModel?.values, ...values } }, scope, project.head);
       const review = reviewChanges(saved.state, { parts, featureModel, metrics }, featureChanges, changes);
-      if (scene) return { parts, preview: scene.preview, ranges: scene.ranges, values: featureModel.values, review, validation };
+      const inspection = inspectDesign(api, shape, saved.state, [], featureModel?.values, scope, project.head);
+      if (scene) return { parts, preview: scene.preview, ranges: scene.ranges, values: featureModel.values, review, validation, inspection };
       const mesh = api.previewShape(shape, { interactive: args.interactive === true });
-      return { parts, preview: Buffer.from(encodePreview(mesh)).toString("base64"), review, validation };
+      return { parts, preview: Buffer.from(encodePreview(mesh)).toString("base64"), review, validation, inspection };
     }
     const materials = new Map([
       ["panel.json", jsonBytes({ ...panel, values, ...(native.length ? { baseRevision: null } : {}) })],
@@ -793,6 +798,8 @@ export class Store {
     journal.finish(run, "validating");
     const scope = api.modelScope(key, args.commit === false ? `${modelFile}@${run.id}` : modelFile);
     state.validation = buildValidation(api, shape, recipe, scope, run.candidateRevision);
+    state.inspection = inspectDesign(api, shape, (panelExecution ? saved : base)?.state, args.featureOperations,
+      featureModel?.values, scope, run.candidateRevision);
     run.validation = state.validation;
     state.review = reviewChanges(saved?.state, state, featureChanges, panelExecution?.changes);
     const diagnostics = { logs: run.logs || [], checkpoints: run.steps.map(step => step.label).filter(Boolean),
@@ -800,7 +807,7 @@ export class Store {
     if (args.commit === false) {
       journal.saveCandidate(run, state, api.saveShape(shape), inputs);
       return { modelFile, head, committed: false, runId: run.id, metrics: state.metrics,
-        validation: state.validation, diagnostics, review: state.review,
+        validation: state.validation, diagnostics, review: state.review, inspection: state.inspection,
         ...(relationshipEdit || relationships.length ? { relationships } : {}) };
     }
     requirePassedChecks(state.validation);
@@ -901,21 +908,43 @@ export class Store {
   async export(key, args) {
     const saved = this.snapshot(key, args.revision, args.modelFile);
     if (!saved) throw localizedError("请先完成建模", "Build a model first");
-    const api = await this.kernel(),
-      fullShape = await this.shape(saved),
-      shape = args.part ? fullShape.part(args.part).shape : fullShape,
-      state = saved.state,
-      [root, , task] = this.locate(key),
-      name = `${cleanName(task.title)}-v${Number(args.revision)}${args.part ? "-" + cleanName(fullShape.part(args.part).name) + "-" + createHash("sha256").update(args.part).digest("hex").slice(0, 8) : ""}`;
-    let bytes,
+    const state = saved.state, [root, , task] = this.locate(key);
+    const parts = deliveryParts(state), member = args.part && state.parts?.find(p => p.id === args.part);
+    if (args.part && !member) throw localizedError("零件不存在", "Unknown part", ": " + args.part);
+    const manufacture = ["step", "stl"].includes(args.format);
+    if (args.scope !== undefined && (!manufacture || args.part || !["product", "all"].includes(args.scope)))
+      throw localizedError("请选择 STEP 或 STL 的导出范围", "Choose a valid STEP or STL export scope");
+    const suffix = member ? "-" + cleanName(member.name) + "-" + createHash("sha256").update(member.id).digest("hex").slice(0, 8)
+      : args.format === "project" ? "-project" : args.scope === "all" ? "-all" : "";
+    const name = cleanName(task.title) + "-v" + state.revision + suffix;
+    let bytes, report,
       mediaType = "application/octet-stream";
     switch (args.format) {
       case "step":
       case "stl":
       case "smp":
-      case "smb":
-        bytes = api.exportShape(shape, args.format);
+      case "smb": {
+        const api = await this.kernel();
+        const excluded = manufacture && !args.part && args.scope !== "all" ? parts.filter(p => p.properties?.reference) : [];
+        const output = api.exportGeometry(await this.shape(saved), args.format, args.part, new Set(excluded.map(p => p.id)));
+        bytes = output.bytes;
+        const summary = ({ id, name }) => ({ id, name });
+        report = { included: (member ? [member] : parts.filter(p => !excluded.includes(p))).map(summary),
+          excluded: (member ? parts.filter(p => p !== member) : excluded).map(summary), unit: "mm", readback: output.readback };
         break;
+      }
+      case "project": {
+        if (args.part) throw localizedError("工程包包含所有零件", "Project archives include all parts");
+        const files = this.exclusive(() => {
+          const [, , current] = this.locate(key);
+          this.expect(current.models[state.modelFile].head, { expectedRevision: state.revision });
+          for (const file of Object.keys(current.models)) modelPath(root, file);
+          return projectArchive(root, current, state.modelFile);
+        });
+        bytes = Buffer.from(zipSync(files));
+        mediaType = "application/zip";
+        break;
+      }
       case "zip": {
         if (args.part) throw localizedError("零件导出请选择 STEP、STL 或 SMP", "use STEP, STL or SMP for a part");
         const archive = {};
@@ -943,13 +972,12 @@ export class Store {
       default:
         throw localizedError("不支持的导出格式", "Unsupported export format");
     }
-    const path = inside(
-      root,
-      `exports/${portable(stem(state.modelFile))}/${name}.${args.format}`,
-    );
+    const filename = name + "." + (args.format === "project" ? "zip" : args.format);
+    const path = inside(root, `exports/${portable(stem(state.modelFile))}/${filename}`);
     this.write(path, bytes);
     return {
-      name: `${name}.${args.format}`,
+      name: filename,
+      report,
       path,
       mediaType,
       data: bytes.toString("base64"),
@@ -1039,6 +1067,15 @@ export class Store {
       return project;
     }
     const { key, task, directory, modelFile, row } = this.target(method, args);
+    if (method === "design_options") {
+      this.expect(row.head, args);
+      return Object.entries(task.models).filter(([, model]) => model.head && !model.workspace?.archived).map(([file, model]) => {
+        const { state } = this.snapshot(key, model.head, file);
+        const items = state.inspection?.items ?? [];
+        return { modelFile: file, name: model.workspace?.name ?? file, revision: model.head, product: productSummary(state),
+          checks: items };
+      });
+    }
     if (method === "workspace") return changeWorkspace(this, key, { ...args, modelFile });
     if (method === "evaluate" || method === "program") {
       this.expect(row.head, args);
@@ -1064,7 +1101,11 @@ export class Store {
       const current = viewState(model, contextId);
       if (method === "context") {
         const { inspectContext } = await import("./design-scene.js");
-        return { head: row.head, modelFile, ...inspectContext(state, current?.view, args) };
+        const entry = model?.revisions.find(item => item.revision === row.head);
+        const committed = entry && { revision: entry.revision, parent: entry.parent, actor: revisionActor(directory, entry),
+          summary: entry.summary, changes: state.review };
+        return { head: row.head, modelFile, committed, undoneRevisions: model?.redo ?? [], inspection: state?.inspection,
+          ...inspectContext(state, current?.view, args) };
       }
       const context = designContext(state, current?.view);
       if (!base || !context.shown.length) return { context, ranges: [], preview: null };
@@ -1091,7 +1132,8 @@ export class Store {
         if (!saved) throw localizedError("版本不存在", "Version not found");
         return { ...target, ...stateGraph(saved.state, args.root) };
       }
-      return { ...target, unit: "mm", angleUnit: "deg", objects: designObjects(saved?.state),
+      return { ...target, unit: "mm", angleUnit: "deg", objects: designObjects(saved?.state), inspection: saved?.state.inspection,
+        product: saved && productSummary(saved.state),
         featureModel: saved?.state.featureModel ?? null };
     }
     if (method === "publish_panel") return this.publishPanel(key, { ...args, modelFile });
@@ -1126,6 +1168,8 @@ export class Store {
         shapes.push(await this.shape(base));
         shapes.push(await this.shape(target));
         const revisions = { projectId: key, modelFile, targetModelFile: args.targetModelFile, baseRevision: base.state.revision,
+          products: { base: productSummary(base.state), target: productSummary(target.state) },
+          inspections: { base: base.state.inspection, target: target.state.inspection },
           targetRevision: candidate?.run.candidateRevision ?? target.state.revision };
         if (summary) Object.assign(revisions, candidate ? { runId: candidate.run.id,
           candidateBaseRevision: candidate.run.baseRevision, committed: false } : { committed: true });
@@ -1236,6 +1280,7 @@ export class Store {
         const validation = buildValidation(api, shape, { checks, parameters: featureModel?.values ?? {} }, api.modelScope(key, modelFile), row.head);
         requirePassedChecks(validation);
         const result = { head: row.head, modelFile, metrics, parts, geometryType, validation, committed: false, featureChanges, output: featureModel?.output ?? "base",
+          inspection: inspectDesign(api, shape, base?.state, operations, featureModel?.values, api.modelScope(key, modelFile), row.head),
           review: reviewChanges(base?.state, { metrics, parts, featureModel }, featureChanges),
           values: featureModel?.values ?? {}, ranges: scene?.ranges,
           ...(args.pairs ? { fit: api.inspectFit(shape, args.pairs) } : {}) };

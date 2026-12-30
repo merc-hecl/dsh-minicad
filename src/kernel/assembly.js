@@ -9,6 +9,8 @@ export function patchProperties(current, patch) {
   const result = { ...current, ...patch };
   for (const [key, value] of Object.entries(patch)) {
     if (value === null) delete result[key];
+    else if (key === "reference" && typeof value !== "boolean")
+      throw localizedError("参照件标记须为布尔值", "Expected a boolean reference flag");
     else if (["name", "material", "code"].includes(key)) {
       if (typeof value !== "string" || !value.trim())
         throw localizedError("属性值必须为非空文本", "Expected non-empty text for property", ": " + key);

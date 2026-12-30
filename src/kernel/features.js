@@ -5,7 +5,7 @@ import { extname, join } from "node:path";
 import * as cad from "@classcad/smlibwasm";
 import { validate } from "../shared/cad-schema.js";
 import { localizedError } from "../shared/errors.js";
-import { featureOperationsSchema, requestsSchema } from "../shared/features.js";
+import { featureOperationsSchema, isInspectionEdit, requestsSchema } from "../shared/features.js";
 import { dependencies, executeCommand, invalid } from "./command-inputs.js";
 import { designContext, rebuiltView } from "../shared/design.js";
 import { datumShape, documentObjects, scenePreview } from "./design-scene.js";
@@ -46,7 +46,7 @@ function updateDefinitions(previous, operations) {
       metadata.delete(id);
       continue;
     }
-    if (op === "rebuild" || op === "properties") continue;
+    if (op === "rebuild" || op === "properties" || isInspectionEdit(change)) continue;
     if (op === "component") {
       if (id === "root") invalid(id);
       components.set(id, { id, uid: components.get(id)?.uid ?? randomUUID(), name: change.name });

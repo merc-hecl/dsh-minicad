@@ -146,7 +146,7 @@ export function createModelOpener(ctx, config, call) {
       const project = await call("get", { projectId: args.projectId, modelFile: args.modelFile, fromWorkbench: true }, signal);
       if (!project.head) throw localizedError("请先完成建模", "Build a model first");
       const model = await call("export", { projectId: project.id, modelFile: project.modelFile,
-        revision: project.head, format: "step", fromWorkbench: true }, signal);
+        revision: project.head, format: "step", scope: "all", fromWorkbench: true }, signal);
       signal?.throwIfAborted();
       await launch(app.name, executable, model.path);
       return { application: app.id, modelFile: model.modelFile, revision: model.revision, path: model.path };

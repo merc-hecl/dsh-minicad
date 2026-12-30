@@ -1,7 +1,21 @@
 export type Operation = { op: string; [field: string]: unknown };
 export type Request = { command: string; inputs: Record<string, unknown> };
 export type Measurement = { kind: string; [field: string]: unknown };
-export type Check = { measurement: Measurement; expected?: number; tolerance?: number; min?: number; max?: number };
+type CheckValue = number | { parameter: string };
+export type Check = { name?: string; basis?: string; measurement: Measurement; expected?: CheckValue; tolerance?: CheckValue; min?: CheckValue; max?: CheckValue };
+export type Inspection = {
+    items: ({ id: string; check: Check } & (
+        | { status: "passed" | "failed"; value: number; unit: string; min: number | null; max: number | null }
+        | { status: "unresolved"; error: { zh: string; en: string } }
+    ))[];
+    feedback: { modelFile: string; revision: number; text: string }[];
+};
+export type ProductSummary = { count: number; references: number; volume: number | null; size?: number[] };
+export type Comparison = {
+    products: { base: ProductSummary; target: ProductSummary };
+    inspections: { base?: Inspection; target?: Inspection };
+    [detail: string]: unknown;
+};
 export type Case = { id?: string; parameters?: Record<string, number>; operations?: Operation[] };
 export type PanelValues = Record<string, string | number | boolean>;
 export type PanelDefinition = { title: { zh: string; en: string }; fields: object[]; checks?: Check[]; [recipe: string]: unknown };
@@ -10,7 +24,7 @@ export type PanelResult = { modelFile: string; head: number; parameterPanel: Pan
 export type Metrics = { sizeX: number; sizeY: number; sizeZ: number; volume: number | null; solidCount: number; faceCount: number; valid: boolean; closed?: boolean; area?: number; triangleCount?: number };
 export type DesignObject = {
     id: string; name: string; partId?: string; ref: string; source?: string; sourceRef?: string; type: string;
-    properties: { material?: string; code?: string; name?: string; [key: string]: unknown };
+    properties: { material?: string; code?: string; name?: string; reference?: boolean; [key: string]: unknown };
     featureIds: string[]; parameterIds: string[];
 };
 export type PartMetrics = { size: number[]; center: number[]; volume: number; faceCount: number };
@@ -21,21 +35,26 @@ export type ChangeReview = {
     parts: { id: string; name: string; change: "added" | "modified" | "removed"; before: PartMetrics | null; after: PartMetrics | null }[];
     patterns: { featureId: string; name: string; diameter: number; pitch: number; clearance: number }[];
 };
-export type Trial = { modelFile: string; head: number; runId: string; committed: false; metrics: Metrics; review: ChangeReview; validation: { passed: boolean | null; results: object[] } };
+export type Trial = { modelFile: string; head: number; runId: string; committed: false; metrics: Metrics; review: ChangeReview; inspection?: Inspection; validation: { passed: boolean | null; results: object[] } };
 export type BuildOptions = { parameters?: Record<string, unknown>; inputs?: string[]; part?: string; checks?: Check[] };
 export interface Workspace {
     readonly modelFile: string;
     readonly revision: number;
-    project(): Promise<{ id: string; modelFile: string; head: number; selectedModelFile: string; workspace: object | null; models: { modelFile: string; head: number; workspace: object | null }[]; revisions: object[]; parameterPanel: Panel | null; parameterPanelRecipes: string[]; design: { metrics: Metrics; review: ChangeReview; [field: string]: unknown } | null }>;
+    project(): Promise<{ id: string; modelFile: string; head: number; selectedModelFile: string; workspace: object | null; models: { modelFile: string; head: number; workspace: object | null }[]; revisions: object[]; parameterPanel: Panel | null; parameterPanelRecipes: string[]; design: { metrics: Metrics; review: ChangeReview; inspection?: Inspection; [field: string]: unknown } | null }>;
     open(modelFile: string): Promise<Workspace>;
-    document(runId?: string): Promise<{ objects: DesignObject[]; featureModel: object | null; revision: number }>;
+    document(runId?: string): Promise<{ objects: DesignObject[]; featureModel: object | null; revision: number; inspection?: Inspection; product?: ProductSummary }>;
+    options(): Promise<{ modelFile: string; name: string; revision: number; product: ProductSummary; checks: Inspection["items"] }[]>;
     graph(root?: string, runId?: string): Promise<{ nodes: object[]; edges: object[]; upstream?: string[]; downstream?: string[]; dependentParts?: string[] }>;
     relationships(runId?: string): Promise<{ relationships: object[] }>;
     featureOperations(op?: string): { operations: string[] } | { op: string; schema: object };
     editOperations(op?: string, group?: string): object;
     measurementTypes(kind?: string): object;
     commands(filter?: { command?: string; group?: string; search?: string }): Promise<object[]>;
-    context(featureId?: string, command?: string): Promise<object>;
+    context(featureId?: string, command?: string): Promise<{
+        head: number; modelFile: string; inspection?: Inspection; undoneRevisions: number[];
+        committed?: { revision: number; parent: number | null; actor: string | null; summary: string; changes?: ChangeReview };
+        [field: string]: unknown;
+    }>;
     setContext(patch: object): Promise<object>;
     readPanel(): Promise<PanelResult & { parameterPanelRecipes: string[]; parameterPanel: (Panel & PanelDefinition & { values: PanelValues; recipe: string; baseRevision: number }) | null }>;
     publishPanel(panel: PanelDefinition): Promise<PanelResult>;
@@ -65,9 +84,13 @@ export interface Workspace {
     undo(): Promise<Workspace>;
     redo(): Promise<Workspace>;
     restore(revision: number): Promise<Workspace>;
-    export(format: "step" | "stl" | "smp" | "smb" | "zip", part?: string): Promise<{ name: string; path: string; mediaType: string }>;
-    compare(other: Workspace): Promise<object>;
-    compareTrial(runId: string): Promise<object>;
+    export(format: "step" | "stl" | "smp" | "smb" | "zip" | "project", part?: string, scope?: "product" | "all"): Promise<{
+        name: string; path: string; mediaType: string;
+        report?: { included: {id?: string; name: string}[]; excluded: {id?: string; name: string}[]; unit: "mm";
+            readback?: {size: number[]; volume: number | null; solids?: number; triangles?: number; closed?: boolean} };
+    }>;
+    compare(other: Workspace): Promise<Comparison>;
+    compareTrial(runId: string): Promise<Comparison>;
     adopt(summary: string): Promise<Workspace>;
     archive(): Promise<void>;
     reopen(): Promise<void>;

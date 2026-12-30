@@ -718,23 +718,46 @@ export function previewShape(shape, { interactive = false } = {}) {
     faceColors,
   };
 }
+export function exportGeometry(fullShape, format, part, excluded) {
+  if (part && !(fullShape instanceof Assembly)) throw localizedError("请选择装配中的零件", "Select an assembly part");
+  let shape = part ? fullShape.part(part).shape : fullShape;
+  if (excluded.size) {
+    const kept = fullShape instanceof Assembly ? fullShape.parts.filter(p => !excluded.has(p.id)) : [];
+    if (!kept.length) throw localizedError("没有可导出的非参照件", "No non-reference parts to export");
+    shape = kept.length === 1 ? kept[0].shape : assembly(kept);
+  }
+  const output = encodeShape(shape, format);
+  if (format === "stl") {
+    const mesh = cad.fromFile(output.bytes, "output.stl");
+    try {
+      const size = [...mesh.bbox().size], closed = mesh.isClosed();
+      output.readback = { size, closed, triangles: mesh.length, volume: closed ? mesh.volume : null };
+    } finally { mesh.dispose(); }
+  }
+  return output;
+}
+
 export function exportShape(shape, format) {
+  return encodeShape(shape, format).bytes;
+}
+
+function encodeShape(shape, format) {
   if (shape instanceof cad.Mesh) {
-    if (format === "stl") return saveShape(shape);
+    if (format === "stl") return { bytes: saveShape(shape) };
     throw localizedError("网格请选择 STL 或项目 ZIP", "Choose STL or a project ZIP for a mesh");
   }
   if (!(shape instanceof Assembly || shape instanceof cad.Part)) {
-    if (format === "smp") return saveShape(shape);
-    if (format === "step") return Buffer.from(cad.toStep(shape));
-    if (format === "smb") return Buffer.from(cad.toSmb(shape));
-    return Buffer.from(cad.toStl(shape));
+    if (format === "smp") return { bytes: saveShape(shape) };
+    if (format === "step") return { bytes: Buffer.from(cad.toStep(shape)) };
+    if (format === "smb") return { bytes: Buffer.from(cad.toSmb(shape)) };
+    return { bytes: Buffer.from(cad.toStl(shape)) };
   }
   const parts = shape instanceof Assembly ? shape.parts.map(p => p.shape) : [shape];
   const solids = parts.flatMap(part => {
     const names = solidNames(part);
     return part.solids().map((solid, i) => solid.named(names[i]));
   });
-  if (format === "smp") return Buffer.from(cad.toSmp(solids, { ascii: false }));
+  if (format === "smp") return { bytes: Buffer.from(cad.toSmp(solids, { ascii: false })) };
   if (format === "step") {
     const text = cad.toStep(solids), back = cad.fromStep(text);
     const bodies = back instanceof cad.Part ? [back] : [...back];
@@ -743,13 +766,15 @@ export function exportShape(shape, format) {
         Math.abs(body.volume - solids[i].volume) > Math.max(0.001, solids[i].volume * 1e-6) ||
         ["min", "max"].some(corner => vector(body.bbox()[corner]).some((v, axis) => Math.abs(v - vector(solids[i].bbox()[corner])[axis]) > 0.001))))
         throw localizedError("STEP 回读校验失败", "STEP round-trip failed");
+      const box = bodies.map(body => body.bbox()).reduce((a, b) => a.union(b));
+      return { bytes: Buffer.from(text), readback: { size: [...box.size], solids: bodies.length,
+        volume: bodies.reduce((sum, body) => sum + body.volume, 0) } };
     } finally { bodies.forEach(body => body.dispose()); }
-    return Buffer.from(text);
   }
   if (format === "smb") {
     if (parts.length !== 1) throw localizedError("多零件请导出 SMP 或 STEP", "export an assembly as SMP or STEP");
-    return Buffer.from(cad.toSmb(parts[0], { ascii: false }));
+    return { bytes: Buffer.from(cad.toSmb(parts[0], { ascii: false })) };
   }
-  if (format === "stl") return Buffer.from(cad.toStl(parts));
+  if (format === "stl") return { bytes: Buffer.from(cad.toStl(parts)) };
   throw localizedError("不支持的导出格式", "Unsupported export format");
 }

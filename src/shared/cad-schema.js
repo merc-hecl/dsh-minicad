@@ -337,6 +337,8 @@ const measurementSchema = {
     ),
     measure("size", "Size in mm of the whole model's world-aligned bounding box along an axis, or the box of one selected solid.", { axis: worldAxis }, { target: solidTarget }),
     measure("volume", "Volume in mm3 of the whole model or one selected solid. Assembly volume is the sum of member volumes.", {}, { target: solidTarget }),
+    measure("interference_volume", "Overlap volume in mm3 between two different assembly members. Use their stable part IDs.", { from: text, to: text }),
+    measure("clearance", "Minimum separation in mm between two assembly members by part ID. Contact and overlap give zero.", { from: text, to: text }),
     measure("area", "Area in mm2 of a face, solid or the whole model when entity is omitted.", {}, { entity }),
     measure("length", "Length in mm of a selected edge, measured along the curve.", { entity }),
     measure("radius", "Radius in mm of geometry that exposes a radius. Select a circular edge or cylindrical face for a bore.", { entity }),

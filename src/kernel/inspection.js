@@ -1,5 +1,5 @@
 import { localizedError } from "../shared/errors.js";
-import { Assembly } from "./assembly.js";
+import { Assembly, inspectFit } from "./assembly.js";
 import { solidNames, entityInfo } from "./naming.js";
 import { colorHex } from "./colors.js";
 import {
@@ -565,6 +565,14 @@ export function measureShape(shape, requests, scope, revision) {
         )[["x", "y", "z"].indexOf(request.axis)];
         unit = "mm";
         break;
+      case "clearance":
+      case "interference_volume": {
+        const [fit] = inspectFit(shape, [request]);
+        const gap = request.kind === "clearance";
+        value = gap ? fit.distance : fit.interferenceVolume;
+        unit = gap ? "mm" : "mm3";
+        break;
+      }
       case "volume":
         value = solid(shape, request.target, scope, revision).volume;
         unit = "mm3";

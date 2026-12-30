@@ -7,6 +7,7 @@ import { editFeatures, queryObjects } from "./features.js";
 import { diagnostic } from "./engineering.js";
 import { checkShape, measureShape, solidMetrics, values } from "./model.js";
 import { jsonValue } from "./files.js";
+import { inspectDesign } from "./inspection-plan.js";
 
 export function evaluateBatch(context, args) {
   const { modelFile, expectedRevision, cases, requests, checks, measurements } = args;
@@ -23,6 +24,7 @@ export function evaluateBatch(context, args) {
         });
         const scope = "experiment:" + index;
         return { index, id, metrics: solidMetrics(shape), featureChanges,
+          inspection: inspectDesign({ checkShape, values }, shape, context.base?.state, edits, featureModel.values, scope, expectedRevision),
           results: requests && queryObjects(requests, objects, featureModel),
           measurements: measurements && measureShape(shape, values(measurements, featureModel.values), scope, expectedRevision),
           validation: checks && checkShape(shape, values(checks, featureModel.values), scope, expectedRevision) };

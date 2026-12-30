@@ -19,6 +19,7 @@ export function createWorkspace(call, target) {
       return open(model ?? project);
     },
     document: runId => request("document", snapshot(runId)),
+    options: () => request("design_options"),
     graph: (root, runId) => request("graph", { ...snapshot(runId), root }),
     relationships: runId => request("relationships", snapshot(runId)),
     featureOperations: op => readFeatureOperations(op),
@@ -55,9 +56,9 @@ export function createWorkspace(call, target) {
     undo: () => save("undo"),
     redo: () => save("redo"),
     restore: revision => save("restore", { revision }),
-    export: async (format, part) => {
-      const { name, path, mediaType } = await request("export", { format, part, revision: expectedRevision });
-      return { name, path, mediaType };
+    export: async (format, part, scope) => {
+      const { name, path, mediaType, report } = await request("export", { format, part, scope, revision: expectedRevision });
+      return { name, path, mediaType, report };
     },
     compare: other => request("compare_geometry", { baseRevision: expectedRevision, targetModelFile: other.modelFile, targetRevision: other.revision }),
     compareTrial: runId => request("compare_geometry", { baseRevision: expectedRevision, runId }),

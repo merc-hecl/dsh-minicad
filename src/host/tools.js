@@ -111,6 +111,7 @@ export function createCadTools(dispatch, projectForSession, ctx) {
     return { modelFile: result.modelFile, head: result.head, committed: result.committed,
       parameterPanelRecipes: result.parameterPanelRecipes, parameterPanel: result.parameterPanel,
       metrics: result.design.metrics, validation: result.design.validation, review: result.design.review,
+      inspection: result.design.inspection,
       ...(result.design.parts === undefined ? {} : { parts: result.design.parts }),
       ...(result.design.relationships !== undefined || method === "edit_relationships" ? { relationships: result.design.relationships ?? [] } : {}),
       ...(result.design.featureModel ? { featureModel: result.design.featureModel } : {}),
@@ -220,7 +221,7 @@ export function createCadTools(dispatch, projectForSession, ctx) {
   );
   register(
     "cad_document",
-    "Read objects for both direct and parametric models: stable id, name, partId when applicable, properties (material, code and custom fields), source, featureIds and parameterIds. featureModel holds parameter definitions, features and geometry bindings. Specify a revision or candidate runId, otherwise reads the current model.",
+    "Read objects for direct and parametric models: stable id, name, partId, properties, source, featureIds and parameterIds. featureModel holds parameters, features and geometry bindings. product summarizes non-reference parts. inspection includes saved checks, results and feedback. Specify a revision or candidate runId, otherwise reads the current model.",
     schema({ modelFile, revision: savedRevision, runId: string }, ["modelFile"]), call("document"),
   );
   register("cad_graph",
@@ -240,7 +241,7 @@ export function createCadTools(dispatch, projectForSession, ctx) {
     "Select the default model for this session without moving the user’s canvas. A new user request starts from the model selected in the workbench.",
     schema(target), call("select_model"));
   register("cad_context",
-    "Read this session’s active object, component, selections, editing feature, rollback position and suggested commands. Set workbench:true to inspect the user’s context on the specified model. Supply featureId for upstream and downstream impact, command or group for applicable inputs and unmet prerequisites.",
+    "Read the current committed change, actor, undone revisions, inspection results, active object, selections, editing feature and suggested commands. Set workbench:true to inspect the user’s context. Supply featureId for upstream and downstream impact, command or group for applicable inputs and unmet prerequisites.",
     schema({ ...target, workbench: { type: "boolean" }, featureId: string, command: string, group: string }, ["modelFile", "expectedRevision"]), call("context"));
   register("cad_set_context",
     "Update the session’s private scene without changing the user’s view or the revision. patch accepts active and isolate (object IDs or null), visibility (object ID to boolean), component, editing (feature ID or null), selection (array of {object,kind:'edges'|'faces',index} with object-local indices).",
@@ -359,18 +360,19 @@ export function createCadTools(dispatch, projectForSession, ctx) {
   );
   register(
     "cad_export",
-    "Export a saved revision of a specified model.",
+    "Export a saved revision. STEP and STL omit parts marked reference:true by default. Use scope:'all' to include them or part to export one member. Inspect report for the actual selection and readback. zip archives one revision. project packages all saved models, history, references and resources from the current head for reopening in another folder.",
     schema({
       modelFile,
       part: string,
+      scope: { type: "string", enum: ["product", "all"] },
       revision: savedRevision,
       format: {
         type: "string",
-        enum: ["step", "stl", "smp", "smb", "zip"],
+        enum: ["step", "stl", "smp", "smb", "zip", "project"],
       },
     }, ["modelFile", "revision", "format"]),
     async (project, args, signal) => {
-      const { name, revision, path, modelFile } = await dispatch(
+      const { name, revision, path, modelFile, report } = await dispatch(
         "export",
         { ...args, projectId: project.id },
         signal,
@@ -380,7 +382,8 @@ export function createCadTools(dispatch, projectForSession, ctx) {
         revision,
         path,
         modelFile,
-        downloadUrl: `/api/minicad/download?${new URLSearchParams({ projectId: project.id, modelFile, revision, format: args.format, ...(args.part ? { part: args.part } : {}) })}`,
+        report,
+        downloadUrl: `/api/minicad/download?${new URLSearchParams({ projectId: project.id, modelFile, revision, format: args.format, ...(args.part ? { part: args.part } : {}), ...(args.scope ? { scope: args.scope } : {}) })}`,
         note: "File saved. Report the returned filename and path as plain text or inline code, and use the native directory button at the top right of the workbench to find it. Include file or download links only when explicitly requested by the user.",
       };
     },

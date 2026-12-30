@@ -6,14 +6,18 @@ const setParameter = value => ({ op: { const: "set_parameter" }, id: text, value
 const byId = op => object({ op: { const: op }, id: text });
 const inputs = { type: "object", properties: {}, additionalProperties: true };
 const call = { command: text, inputs };
+export const isInspectionEdit = item => ["set_check", "remove_check", "feedback"].includes(item?.op);
 
 export const featureOperationsSchema = {
   type: "array", minItems: 1,
   items: { anyOf: [
     object({ ...setParameter({ anyOf: [{ type: "number" }, object({ expression: text })] }), unit: { type: "string" }, properties }, ["op", "id", "value"]),
     byId("remove_parameter"),
+    object({ op: { const: "set_check" }, id: text, check: checksSchema.items }),
+    byId("remove_check"),
+    object({ op: { const: "feedback" }, text }),
     object({ op: { const: "properties" }, object: { ...text, description: "Object ID from cad_document.objects, part:<id>, or graph key or UID of an object, feature, component or parameter." },
-      properties: { ...properties, description: "Patch fields by key. Use null to remove an override. name, material and code are nonempty strings. Example: {name:'Guide',material:'40Cr',code:'GR-01'}." } }),
+      properties: { ...properties, description: "Patch fields by key. Use null to remove an override. name, material and code are nonempty strings. On a part, reference:true keeps it available for fit checks but excludes it from default STEP/STL exports. Use basis on a parameter to record where a value came from." } }),
     object({ op: { const: "upsert" }, id: text, name: text, before: text, component: text, ...call }, ["op", "id", "name", "command", "inputs"]),
     object({ op: { const: "component" }, id: text, name: text }),
     byId("remove_component"),
