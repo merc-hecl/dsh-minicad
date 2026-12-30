@@ -23,7 +23,7 @@ function decodePreviewPayload(encoded) {
 }
 
 export const inject = [
-  "slots", "layout", "locale", "sessions", "conversation", "uiWorkspace", "workspaces", "shortcuts", "inputTriggers", "uiConversation", "contextMenus", "modelDirectories", "uiSession", "uiSession.sessionStatus",
+  "slots", "layout", "locale", "sessions", "conversation", "uiWorkspace", "workspaces", "shortcuts", "inputTriggers", "uiConversation", "contextMenus", "modelDirectories", "uiSession", "uiSession:sessionStatus",
 ];
 export function apply(ctx) {
   ctx.effect(

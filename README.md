@@ -37,7 +37,7 @@
 
 ## 安装
 
-适配 **DSH 0.3.0-rc.4**。使用 DSH 中已配置的模型，无需另配 API Key。
+适配 **DSH 0.4.0-rc.2**。使用 DSH 中已配置的模型，无需另配 API Key。
 
 **桌面版**
 
@@ -54,10 +54,10 @@
 尚未安装 pnpm 时，先运行 `npm install -g pnpm`。从 npm 安装，完成后重启 DSH：
 
 ```sh
-npx @deepseek-ai/dsh@0.3.0-rc.4 plugin --profile web add dsh-minicad -w
+npx @deepseek-ai/dsh@0.4.0-rc.2 plugin --profile web add dsh-minicad -w
 ```
 
-安装离线包时，将 `dsh-minicad` 换成 `link:解压后的 package 目录`。已安装同版本的全局 dsh 时，可用 `dsh` 替代 `npx @deepseek-ai/dsh@0.3.0-rc.4`。
+安装离线包时，将 `dsh-minicad` 换成 `link:解压后的 package 目录`。已安装同版本的全局 dsh 时，可用 `dsh` 替代 `npx @deepseek-ai/dsh@0.4.0-rc.2`。
 
 **更新与卸载**
 

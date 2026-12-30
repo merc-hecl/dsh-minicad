@@ -37,7 +37,7 @@ Create geometry, edit features and export files directly in the workbench. Give 
 
 ## Install
 
-Targets **DSH 0.3.0-rc.4**. Uses your existing DSH model configuration without a separate API key.
+Targets **DSH 0.4.0-rc.2**. Uses your existing DSH model configuration without a separate API key.
 
 **Desktop**
 
@@ -54,10 +54,10 @@ For offline installation, fully extract the release package, keep its `node_modu
 If pnpm is missing, run `npm install -g pnpm` first. Install from npm, then restart DSH:
 
 ```sh
-npx @deepseek-ai/dsh@0.3.0-rc.4 plugin --profile web add dsh-minicad -w
+npx @deepseek-ai/dsh@0.4.0-rc.2 plugin --profile web add dsh-minicad -w
 ```
 
-For an offline package, replace `dsh-minicad` with `link:/absolute/path/to/package`. If the same version is installed globally, use `dsh` in place of `npx @deepseek-ai/dsh@0.3.0-rc.4`.
+For an offline package, replace `dsh-minicad` with `link:/absolute/path/to/package`. If the same version is installed globally, use `dsh` in place of `npx @deepseek-ai/dsh@0.4.0-rc.2`.
 
 **Update and uninstall**
 
