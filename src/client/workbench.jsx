@@ -16,7 +16,6 @@ import React, {
 import {
   Button,
   Tooltip,
-  Input,
   StateDot,
   IconProjectAddOutlineRegular,
   IconBranchOutlineRegular,
@@ -32,7 +31,7 @@ import {
 } from "@deepseek-ai/dsh-client-ui-primitives";
 import { Viewport } from "./viewport.jsx";
 import { errorDetail, errorKey } from "../shared/errors.js";
-import { ErrorDetails, WorkbenchDialog } from "./workbench-dialog.jsx";
+import { ErrorDetails, RenameDesignDialog, WorkbenchDialog } from "./workbench-dialog.jsx";
 import { DesignNavigator } from "./design-navigator.jsx";
 import { ConversationDock } from "./conversation-dock.jsx";
 import { MeasurementPanel } from "./measurement-panel.jsx";
@@ -106,7 +105,6 @@ export function Workbench({
   const sessionStatuses = useSessionStatus(state => state);
   const workspaceState = useSyncExternalStore(workspaceCatalog.subscribe, workspaceCatalog.getSnapshot);
   const [renameTarget, setRenameTarget] = useState(null);
-  const [renameDesignId, setRenameDesignId] = useState("");
   const [selected, setSelected] = useState(""),
     [loading, setLoading] = useState(true),
     [error, setError] = useState(null);
@@ -131,8 +129,7 @@ export function Workbench({
     setExplodeAxis("radial");
   }, [project?.id, project?.modelFile]);
   const [resetView, setResetView] = useState(0);
-  const [modal, setModal] = useState(null),
-    [value, setValue] = useState("");
+  const [modal, setModal] = useState(null);
   const [sessionReference, setSessionReference] = useState(null);
   const [reference, setReference] = useState(null);
   const [versionLibraryOpen, setVersionLibraryOpen] = useState(false);
@@ -499,11 +496,11 @@ export function Workbench({
   function openReference(id, projectId = selected) {
     if (selection.current !== projectId) return;
     setReference({ name: project?.attachments.find((item) => item.id === id)?.name || t("pdfPreview"), url: "/api/minicad/reference?" + new URLSearchParams({ projectId, attachmentId: id }) });
-    setModal("reference");
+    setModal({ kind: "reference" });
   }
-  async function saveDesignName() {
+  async function saveDesignName(value) {
     await action(async () => {
-      const id = renameDesignId || selected;
+      const id = modal.id;
       await api("rename", { projectId: id, title: value });
       await refreshList();
       if (selection.current === id) setProject(await api("get", { projectId: id }));
@@ -865,7 +862,7 @@ export function Workbench({
             onRenameSession={(sessionId, currentTitle) => setRenameTarget({ sessionId, currentTitle })}
             pickerBusy={!!picker || busy}
             onCreate={() => { if (!busy) { setError(null); setPicker({ type: "open" }); } }}
-            onRename={task => { setError(null); setRenameDesignId(task.id); setValue(task.title); setModal("rename"); }}
+            onRename={task => { setError(null); setModal({ kind: "rename", id: task.id, title: task.title }); }}
             onFork={task => { setError(null); setPicker({ type: "saveAs", project: task }); }}
             onNewSession={createConversation}
             onRemove={async task => {
@@ -943,55 +940,18 @@ export function Workbench({
       </ConversationDock>
       {renderSlot("minicad.session.renameDialog", { renameTarget, onSettleRename: () => setRenameTarget(null),
         onRenameSession: renameConversation })}
-      {modal && (
-        <WorkbenchDialog
-          key={modal}
-          title={t(modal === "reference" ? "pdfPreview" : modal === "rename" ? "renameDesign" : modal)}
-          className={modal === "reference" ? "mc-wide" : ""}
-          busy={busy}
-          error={error}
-          onClose={() => setModal(null)}
-          t={t}
-          footer={modal === "rename" ? (
-            <>
-              <Button variant="outline" disabled={busy} onClick={() => setModal(null)}>
-                {t("cancel")}
-              </Button>
-              <Button
-                variant="primary"
-                disabled={busy || !value.trim()}
-                icon={busy ? <StateDot state="ongoing" /> : undefined}
-                onClick={saveDesignName}
-              >
-                {t(busy ? "working" : "rename")}
-              </Button>
-            </>
-          ) : undefined}
-        >
-          {modal === "rename" && (
-            <label className="mc-name-field" htmlFor="mc-design-name">
-              <span>{t("name")}</span>
-              <Input
-                id="mc-design-name"
-                data-modal-autofocus
-                disabled={busy}
-                value={value}
-                onChange={(e) => setValue(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) {
-                    e.preventDefault();
-                    if (value.trim()) saveDesignName();
-                  }
-                }}
-              />
-            </label>
+      {modal?.kind === "rename" && (
+        <RenameDesignDialog title={modal.title} busy={busy} error={error} onClose={() => setModal(null)}
+          onSave={saveDesignName} t={t} />
+      )}
+      {modal?.kind === "reference" && (
+        <WorkbenchDialog title={t("pdfPreview")} className="mc-wide" busy={busy} error={error}
+          onClose={() => setModal(null)} t={t}>
+          {reference ? (
+            <iframe className="mc-reference" title={reference.name} src={reference.url} />
+          ) : (
+            <span role="status" className="mc-loading"><StateDot state="ongoing" />{t("loading")}</span>
           )}
-          {modal === "reference" &&
-            (reference ? (
-              <iframe className="mc-reference" title={reference.name} src={reference.url} />
-            ) : (
-              <span role="status" className="mc-loading"><StateDot state="ongoing" />{t("loading")}</span>
-            ))}
         </WorkbenchDialog>
       )}
       {error && !modal && selectionTool !== "annotation" && (

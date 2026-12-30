@@ -112,8 +112,7 @@ export function apply(ctx) {
     setSidebarCollapsed(element, true);
     const selection = { ...ctx.uiWorkspace.selection.getSnapshot() };
     const workspace = ctx.workspaces.list.getSnapshot().items.find(item => item.sessionIds.includes(selection.sessionId));
-    const design = designCatalog.getSnapshot().find(item => item.sessions.includes(selection.sessionId)
-      || item.directory === workspace?.path);
+    const design = designCatalog.getSnapshot().find(item => item.sessions.includes(selection.sessionId));
     returnContext = { selection, workspaceId: workspace?.workspaceId, designId: design?.id };
     return design?.id;
   };

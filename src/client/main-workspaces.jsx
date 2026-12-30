@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import { WorkbenchDialog } from "./workbench-dialog.jsx";
+import { RenameDesignDialog, WorkbenchDialog } from "./workbench-dialog.jsx";
 import { errorDetail, errorKey } from "../shared/errors.js";
 
 const designKey = id => `minicad:${id}`;
@@ -42,9 +42,9 @@ function designMenu(contextMenus, catalog, setAction, t) {
       const menu = contextMenus.resolve({ kind: "workspace", value });
       signal.addEventListener("abort", () => queueMicrotask(menu.dispose), { once: true });
       await menu.ready;
-      const request = action => setAction({ action, workspaceId, displayTitle, storedTitle: design.title });
+      const request = action => setAction({ action, workspaceId, displayTitle, projectId: design.id, title: design.title });
       const adapt = item => {
-        if (item.id === "workspace.rename/rename") return { ...item, run: () => request("rename") };
+        if (item.id === "workspace.edit/edit") return { ...item, label: t("renameDesign"), run: () => request("rename") };
         if (item.id === "workspace.delete/delete") return { ...item, label: t("removeDesign"), run: () => request("delete") };
         if (item.children) return { ...item, children: item.children.map(adapt) };
         return { ...item, run: () => menu.select(item.id) };
@@ -59,6 +59,8 @@ function MainWorkspaces({ NativeBrowser, catalog, request, minicadT, contextMenu
   const native = props.useWorkspaces(state => state);
   const nativeAction = props.useWorkspaceActionRequest(value => value);
   const [designAction, setDesignAction] = useState(null);
+  const [renaming, setRenaming] = useState(false);
+  const deleting = designAction?.action === "delete";
   useEffect(() => designMenu(contextMenus, catalog, setDesignAction, minicadT), [contextMenus, catalog, minicadT]);
   const [order, setOrder] = useState(savedOrder);
   const [error, setError] = useState(null);
@@ -75,13 +77,10 @@ function MainWorkspaces({ NativeBrowser, catalog, request, minicadT, contextMenu
   const byKey = useMemo(() => new Map(designs.map(design => [designKey(design.id), design])), [designs]);
   const workspaces = useMemo(() => {
     const claimed = new Set(designs.flatMap(design => design.sessions));
-    const ownedPaths = new Set(designs.map(design => design.directory));
     const items = [
-      ...native.items.filter(item => !ownedPaths.has(item.path))
-        .map(item => ({ ...item, sessionIds: item.sessionIds.filter(id => !claimed.has(id)) })),
+      ...native.items.map(item => ({ ...item, sessionIds: item.sessionIds.filter(id => !claimed.has(id)) })),
       ...designs.map(design => ({ workspaceId: designKey(design.id), path: design.directory,
-        title: design.title, sessionIds: [...new Set([...design.sessions,
-          ...native.items.filter(item => item.path === design.directory).flatMap(item => item.sessionIds).filter(id => !claimed.has(id))])],
+        title: design.title, sessionIds: design.sessions,
         createdAt: new Date(design.created * 1000).toISOString(), updatedAt: new Date(design.updated * 1000).toISOString() })),
     ];
     if (order.length) {
@@ -95,6 +94,18 @@ function MainWorkspaces({ NativeBrowser, catalog, request, minicadT, contextMenu
     await catalog.refresh();
     return result;
   };
+  const rename = async title => {
+    setRenaming(true);
+    try {
+      await modify("rename", { projectId: designAction.projectId, title });
+      setDesignAction(null);
+      setError(null);
+    } catch (error) {
+      setError({ key: error.uiKey || errorKey(error.message), detail: errorDetail(error) });
+    } finally {
+      setRenaming(false);
+    }
+  };
   return <><NativeBrowser {...props} useWorkspaces={select => select(workspaces)}
     useContextMenu={() => {
       const menu = props.useContextMenu();
@@ -102,12 +113,12 @@ function MainWorkspaces({ NativeBrowser, catalog, request, minicadT, contextMenu
     }}
     renderFactorySlot={(name, input, options) => props.renderFactorySlot(name, name === "contextMenu.button"
       ? { ...input, target: designMenuTarget(input.target) } : input, options)}
-    useWorkspaceActionRequest={select => select(designAction ?? nativeAction)}
-    settleWorkspaceAction={() => designAction ? setDesignAction(null) : props.settleWorkspaceAction()}
+    useWorkspaceActionRequest={select => select(deleting ? designAction : nativeAction)}
+    settleWorkspaceAction={() => deleting ? setDesignAction(null) : props.settleWorkspaceAction()}
     t={(key, values) => {
-      if (designAction && key === "delete.workspace") return minicadT("removeDesign");
-      if (designAction && key === "delete.desc") return minicadT("removeDesignDescription", values);
-      if (designAction && key === "rename.workspace.title") return minicadT("renameDesign");
+      if (deleting && key === "delete.workspace") return minicadT("removeDesign");
+      if (deleting && key === "delete.desc") return minicadT("removeDesignDescription", values);
+      if (deleting && key === "delete") return minicadT("removeDesign");
       return props.t(key, values);
     }}
     startSession={(id, options) => {
@@ -116,8 +127,6 @@ function MainWorkspaces({ NativeBrowser, catalog, request, minicadT, contextMenu
       modify("new_session", { projectId: design.id }).then(project => props.open(project.activeSessionId))
         .catch(error => setError({ key: error.uiKey || errorKey(error.message), detail: errorDetail(error) }));
     }}
-    renameWorkspace={(id, title) => byKey.has(id)
-      ? modify("rename", { projectId: byKey.get(id).id, title }) : props.renameWorkspace(id, title)}
     deleteWorkspace={id => byKey.has(id)
       ? modify("close_design", { projectId: byKey.get(id).id }) : props.deleteWorkspace(id)}
     insertWorkspaceBefore={async (id, beforeId) => {
@@ -132,7 +141,10 @@ function MainWorkspaces({ NativeBrowser, catalog, request, minicadT, contextMenu
       ids.splice(index < 0 ? ids.length : index, 0, id);
       localStorage.setItem(orderKey, JSON.stringify(ids)); setOrder(ids);
     }} />
-    {error && <WorkbenchDialog error={error} t={minicadT} onClose={() => setError(null)} title={minicadT("error")} />}
+    {designAction?.action === "rename" ? (
+      <RenameDesignDialog title={designAction.title} busy={renaming} error={error} t={minicadT}
+        onClose={() => { setDesignAction(null); setError(null); }} onSave={rename} />
+    ) : error && <WorkbenchDialog error={error} t={minicadT} onClose={() => setError(null)} title={minicadT("error")} />}
   </>;
 }
 
@@ -180,7 +192,7 @@ export function registerMainWorkspaces(ctx, catalog, request) {
     sync();
     return () => { unsubscribe(); dispose?.(); };
   });
-  for (const name of ["sidebar.workspaces.directoryFlow",
+  for (const name of ["sidebar.workspaces.directoryFlow", "sidebar.workspaces.header.action",
     "sidebar.workspaces.session.row.action", "sidebar.session.row.leading", "sidebar.session.row.trailing", "sidebar.session.row.hover"])
     mirrorNativeSlot(ctx, `minicad.main.${name}`, name);
 }
