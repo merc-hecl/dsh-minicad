@@ -389,13 +389,12 @@ function inspectCylindricalHole(shape, face) {
   let through = false;
   const clearanceTolerance = Math.max(1e-5, face.radius * 1e-6);
   if (closedWall && shape.raycast(start, unit).length === 0 && face.radius > clearanceTolerance) {
-    let probe = cad.Cylinder(face.radius - clearanceTolerance, extent * 2);
-    const axis = [-unit[1], unit[0], 0];
-    if (Math.hypot(...axis) > 1e-10)
-      probe = probe.rotate(new cad.Axis([0, 0, 0], axis), Math.acos(Math.max(-1, Math.min(1, unit[2]))) * 180 / Math.PI);
-    const overlap = shape.intersect(probe.translate(center));
-    through = overlap.solids().length === 0;
-    overlap.dispose(); probe.dispose();
+    const axis = cad.Line(start, center.map((v, i) => v + extent * unit[i]));
+    try {
+      const clearance = shape.distanceTo(axis);
+      if (!Number.isFinite(clearance)) throw localizedError("孔轴距离计算失败", "Failed to measure bore clearance");
+      through = clearance >= face.radius - clearanceTolerance;
+    } finally { axis.dispose(); }
   }
   return { diameter: face.radius * 2, axis: { origin, direction: unit }, center, axialSpan,
     closedWall, through, clearanceTolerance, meaning: "cylindrical_bore_segment" };

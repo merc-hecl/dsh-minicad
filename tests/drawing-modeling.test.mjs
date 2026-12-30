@@ -116,6 +116,25 @@ test("trial diagnostics use the task cwd; failed checks and changed working file
   assert.equal((await worker.call("get", target)).head, 1);
 }));
 
+test("moved bores on an imported plate retain their full clearance after editing and STEP export", async () => {
+  const file = new URL("./fixtures/plate-after-face-moves.smp", import.meta.url);
+  const plate = cad.fromFile(await readFile(file), "plate.smp");
+  const verify = (shape, diameters) => {
+    const holes = queryShape(shape, 1, "holes").map(item => item.hole);
+    assert.equal(holes.length, diameters.length);
+    assert.ok(holes.every(h => h.through && h.closedWall));
+    holes.map(h => h.diameter).sort((a, b) => a - b).forEach((d, i) => near(d, diameters[i]));
+  };
+  try {
+    verify(plate, [5, 5, 5, 6]);
+    cad.scope(() => {
+      const drilled = plate.cut(cad.Cylinder(5, 12).translate(0, 0, 3));
+      verify(drilled, [5, 5, 5, 6, 10]);
+      verify(cad.fromStep(cad.toStep(drilled)), [5, 5, 5, 6, 10]);
+    });
+  } finally { plate.dispose(); }
+});
+
 test("bore inspection separates blind holes, open side cuts and external cylindrical bosses", () => {
   let part = cad.Box(24, 24, 10).cut(cad.Cylinder(1, 14).translate(-5, 0, 0));
   part = part.cut(cad.Cylinder(1, 6).translate(5, 0, 4));
