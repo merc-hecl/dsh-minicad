@@ -549,6 +549,7 @@ export function Workbench({
     if (panelRequest.key === parameterPanelKey) canvas.open(panelRequest.panel, panelRequest.id);
   }, [panelRequest, !!canvas, parameterPanelKey]);
   const activeTab = commandTab === "history" && !design?.featureModel?.features.length ||
+    !design && ["delivery", "inspections"].includes(commandTab) ||
     commandTab === "properties" && !project?.context.active ? "catalog" : commandTab;
   const scenePicking = commandsVisible ? commandPicking : !!canvas && selecting && canvas.panel !== "parameters";
   const floatingPanel = canvas?.panel === "measure" || canvas?.panel === "annotation";
@@ -656,6 +657,8 @@ export function Workbench({
       run: () => openTask(() => { closeVersionLibrary(); setDiffWorkspace(diffOpen ? null : compareKey); }) },
     commandAction("history", tr("建模历史","Modeling history"), designBlocked || !design?.featureModel?.features.length),
     commandAction("parameters", tr("参数与公式","Parameters and formulas"), designBlocked),
+    commandAction("inspections", tr("工程检查与反馈","Checks and feedback"), designBlocked || !project.head),
+    commandAction("delivery", tr("导出与交接","Export and handoff"), designBlocked || !project.head),
     narrow && { id: "new", label: t("newSession"), disabled: busy, run: () => createConversation(project) },
   ].filter(Boolean) : [];
   const toolButton = item => <Btn key={item.id} icon={item.icon} label={item.label} aria-label={item.ariaLabel ?? item.label}

@@ -23,7 +23,8 @@ Create geometry, edit features and export files directly in the workbench. Give 
 - **Inspect and measure** — Solid, wireframe and transparent display, part visibility, sections and exploded views. Measure faces, edges and distances, reference selected geometry in requests, and check part clearance or interference.
 - **Review revisions and processes** — Branch, switch and restore revisions in the version tree. Review modeling steps and geometry differences.
 - **Manage designs and conversations** — Share a design across conversations and read their history; save an independent copy or generate model variants.
-- **Deliver models** — Read and write SMP, SMB, STEP, USD, DXF and STL. Export BREP, GLB, OBJ, SVG or a project ZIP, or open the solid in an external CAD application.
+- **Track engineering checks** — Remeasure dimensions, clearance and interference across revisions. Record dimension sources and fit observations.
+- **Deliver models** — Separate production and reference parts, read STEP and STL files back, and package editable projects. MiniCAD also supports SMP, SMB, USD, DXF, BREP, GLB, OBJ, SVG and external CAD applications.
 
 | Parameter controls | Geometry measurements |
 | --- | --- |
@@ -67,7 +68,7 @@ For a Desktop npm installation, uninstall through **Plugins** and reinstall by p
 
 1. **Pick a folder** — Open or create a design in MiniCAD.
 2. **Describe it** — Specify dimensions and features, or attach a drawing.
-3. **Review it** — Enable **Select** to measure geometry. Use **More → Compare versions** to inspect geometry changes. Ask the agent to export or use **More → CAD commands**.
+3. **Review it** — Enable **Select** to measure geometry. Use **More → Compare versions** to inspect geometry changes. Choose production parts and file formats in **More → Export and handoff**.
 
 > Make an 80 × 50 × 6 mm base plate with a 5 mm through hole at each corner. Each hole center is 8 mm from both adjacent edges.
 
@@ -128,6 +129,15 @@ When revising an existing part, ask the agent to compare the candidate with its 
 Once an assembly is saved, ask the agent to define fixed or revolute joints. For example, ask it to join an upper arm to its base about the axis on the drawing and preview a 30° shoulder angle. Downstream parts move with the joint. Each saved revision holds the relationships with its geometry, and restoring a revision restores both. After a direct edit to connected geometry, the agent can inspect relationships that require review and rebind them.
 
 Independent numeric parameters are adjustable directly. When an agent publishes a panel, a single control can drive multiple parameters. The slider range only affects dragging. You can enter values outside that range. Applying edits enforces command input rules and any checks specified by the panel. Other models can use published controls for dimensions, colors or joint angles.
+
+## Check, compare and hand off a design
+
+1. Mark surrounding objects as **Reference part** in **Object properties**. They remain in the assembly for clearance and interference checks. Select a parameter under **More → Parameters and formulas** and enter the measurement, drawing number or design decision in **Dimension source**.
+2. In **More → Checks and feedback**, set limits on overall or individual part dimensions and volume, or select two parts to check clearance and interference volume. Previews and saved revisions recalculate these checks. You can save an out-of-range design. Missing measurement targets appear as **Needs review**. Explicit checks on panels and write commands still block invalid changes. Feedback records the model and revision you measured.
+3. Fork a workspace from a revision in **Version history**. Compare production part dimensions, summed solid volumes and checks under **More → Export and handoff**. If the original model is still at the fork point, choose **Adopt design** in the variant's version history to create a new revision in the original. The variant stays editable.
+4. STEP and STL exports omit reference parts by default. You can select all parts or one member. Check the dimensions, solid count or mesh closure after readback. **Revision ZIP** archives one revision. **Project ZIP** includes saved revisions of all models, workspaces, references and resources. Extract the project with its hidden directories into a new folder and open that folder from the design library. Unsaved changes, temporary trials and DSH conversations stay in the original environment.
+
+Agents can send `set_check`, `remove_check` and `feedback` through `cad_execute`. Read the current actor, changes and undone revisions with `cad_context`, and inspect `inspection` and `product` with `cad_document`. Pass `scope: "all"` to `cad_export` to include reference parts, or `format: "project"` to package the design. Scripts can compare variants with `workspace.options()` and package a project with `workspace.export("project")`.
 
 ## Open in an external CAD application
 

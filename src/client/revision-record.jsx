@@ -158,6 +158,8 @@ export function RevisionRecord({ project, entry, runs, historyError, historyLoad
       </Button>}
       {entry && scope === "version" && <Button variant="ghost" size="sm" disabled={disabled}
         onClick={() => onSelect(entry.revision, "fork")}>{t("forkWorkspace")}</Button>}
+      {project.workspace && entry?.revision === project.head && scope === "version" &&
+        <Button variant="outline" size="sm" disabled={disabled} onClick={() => onSelect(undefined, "adopt")}>{t("adoptWorkspace")}</Button>}
       {project.workspace && scope === "version" && <Button variant="ghost" size="sm" disabled={disabled}
         onClick={() => onSelect(undefined, "archive")}>{t("archiveWorkspace")}</Button>}
       {entry && entry.revision !== project.head && <Button variant="ghost" size="sm"

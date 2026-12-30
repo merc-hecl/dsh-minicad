@@ -107,7 +107,7 @@ function ObjectList({ canvas: c, commands, selectObject }) {
     else selectObject();
   }
   function row(o) {
-    const name = [o.properties.code, o.name].filter(Boolean).join(" · ");
+    const name = [o.properties.code, o.name, o.properties.reference && tr("参照", "Reference")].filter(Boolean).join(" · ");
     const isolated = view.isolate === o.id;
     return <div className="mc-canvas-line mc-part-row" key={o.id} data-hidden={!o.visible || undefined}>
       <Button variant="ghost" size="sm" aria-pressed={c.selected?.id === o.id} disabled={c.locked} onClick={() => focus(o, false)}>

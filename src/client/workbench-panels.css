@@ -257,6 +257,8 @@ html[data-input-modality="keyboard"] :is(.mc-native-input, .mc-version-library, 
 .mc-review .mc-canvas-pair svg { vertical-align: middle; color: var(--mc-accent); }
 .mc-preview-results { flex: none; max-height: min(24vh, 220px); border-top: 1px solid var(--mc-border); }
 .mc-preview-results .mc-review { padding-block: 6px; }
+.mc-check { min-width: 0; padding-block: 6px; border-bottom: 1px solid var(--mc-border); overflow-wrap: anywhere; }
+.mc-check[data-status="failed"], .mc-check[data-status="unresolved"] { border-inline-start: 2px solid var(--mc-accent); padding-inline-start: 6px; }
 :is(.mc-canvas-bar,.mc-canvas-panel) button[aria-pressed="true"], .mc-parameter-row[data-changed] > label {
   color: var(--mc-accent);
 }

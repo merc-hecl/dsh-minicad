@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { InspectionResults } from "./inspections.jsx";
 import { DisclosureRow, IconWarningOutlineRegular } from "@deepseek-ai/dsh-client-ui-primitives";
 
 const fmt = n => Number(n.toFixed(4));
@@ -66,6 +67,7 @@ export function PreviewReview({ preview, tr, language }) {
   const review = preview?.review;
   if (!review) return null;
   const count = (preview.validation?.results?.filter(r => !r.passed).length ?? 0) +
+    (preview.inspection?.items.filter(item => item.status !== "passed").length ?? 0) +
     review.patterns.filter(p => p.clearance < -1e-7).length;
   const title = [tr("预览结果","Preview"), review.parts.length > 0 && review.parts.length + tr(" 个零件变化"," part changes"),
     count > 0 && count + tr(" 项需关注"," warnings")].filter(Boolean).join(" · ");
@@ -73,6 +75,7 @@ export function PreviewReview({ preview, tr, language }) {
     <DisclosureRow expandable expandOnRowClick open={expanded} onToggle={() => setExpanded(!expanded)}
       title={preview.validation?.passed === false ? tr("预览检查未通过","Preview checks failed") : title}>
       <ChangeReview review={review} validation={preview.validation} tr={tr} language={language} />
+      <InspectionResults items={preview.inspection?.items} tr={tr} language={language} />
     </DisclosureRow>
   </div>;
 }

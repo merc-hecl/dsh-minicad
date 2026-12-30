@@ -2,6 +2,8 @@ import { accepts, commandContext, dependenciesOf, issuesFor, objectRef, selectio
 import { adjustmentFields } from "../shared/parameter-panel.js";
 import { validDimension } from "../shared/dimensions.js";
 import { ObjectMetadata, ParameterTools } from "./engineering-controls.jsx";
+import { Delivery } from "./delivery.jsx";
+import { Inspections } from "./inspections.jsx";
 import { DesignTree, ObjectProperties, Timeline } from "./design-controls.jsx";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Button, Input, Menu, Switch, Tooltip, DisclosureRow, IconCloseOutlineRegular, IconChevronDownOutlineRegular, IconChevronLeftOutlineRegular } from "@deepseek-ai/dsh-client-ui-primitives";
@@ -42,7 +44,7 @@ function parse(text, n) {
 function Picker({ value, label, items, onChange }) {
   const [open, setOpen] = useState(false);
   return <Menu portal dense autoFocus minWidthFromAnchor className="mc-inspection-model-menu" open={open}
-    onClose={() => setOpen(false)} items={items} selectedIds={value ? [value] : []}
+    onClose={() => setOpen(false)} items={items} selectedIds={items.some(item => item.id === value) ? [value] : []}
     anchor={<Button type="button" variant="outline" className="mc-inspection-model-picker" size="sm" aria-expanded={open}
       disabled={!items.length} onClick={() => setOpen(!open)}>
       <span>{items.find(item => item.id === value)?.label || label}</span><IconChevronDownOutlineRegular size={14} />
@@ -166,6 +168,8 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
     history: tr("建模历史", "Modeling history"),
     parameters: tr("参数与公式", "Parameters and formulas"),
     properties: tr("对象属性", "Object properties"),
+    delivery: tr("导出与交接", "Export and handoff"),
+    inspections: tr("工程检查与反馈", "Checks and feedback"),
   }[tab];
   const picksGeometry = !!spec?.fields.some(field => geometry(field.type) || ["points", "vector"].includes(field.type));
   useEffect(() => {
@@ -509,7 +513,11 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
           {componentsOpen ? <DesignTree components={components} features={features} view={view} openFeature={openFeature}
             commandName={id => commandById(id) ? label(commandById(id)) : id} update={update} run={run} tr={tr} locked={locked} /> :
             <Timeline model={model} selected={selectedStep} setSelected={setSelectedStep} openFeature={openFeature} run={run} locked={locked} tr={tr} />}
-        </> : tab === "properties" ? <>
+        </> : tab === "inspections" ? <Inspections key={project.modelFile + ":" + project.head} project={project} tr={tr}
+          run={run} Picker={Picker} language={language} />
+        : tab === "delivery" ? <Delivery key={project.modelFile + ":" + project.head} project={project} tr={tr}
+          request={request} download={download} Picker={Picker} language={language} />
+        : tab === "properties" ? <>
             {activeObject && <ObjectMetadata key={project.head + ":" + activeObject.id} model={model} object={activeObject}
               run={run} tr={tr} openFeature={openFeature} locked={locked} language={language}
               controls={controls} adjustDimensions={adjustDimensions} openParameter={openParameter} />}
@@ -565,7 +573,8 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
               </div>
             </div>
           </DisclosureRow>
-          {selectedParameter && model && <ParameterTools key={selectedParameter.id} parameter={selectedParameter} request={request} run={run} target={target} tr={tr} language={language} />}
+          {selectedParameter && model && <ParameterTools key={project.head + ":" + selectedParameter.id} parameter={selectedParameter}
+            basis={String(model.properties?.[selectedParameter.uid]?.basis ?? "")} request={request} run={run} target={target} tr={tr} language={language} />}
           {selectedParameter && <Button size="sm" variant="ghost" onClick={() => {
             if (project.head) run({ operations: [{ op: "remove_parameter", id: parameter }] }, tr("删除参数","Delete parameter") + " · " + parameter);
             else { setInitial(initial.filter(p => p.id !== parameter)); setParameterPage("list"); }

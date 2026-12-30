@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Button, DisclosureRow, Input } from "@deepseek-ai/dsh-client-ui-primitives";
+import { Button, DisclosureRow, Input, Switch } from "@deepseek-ai/dsh-client-ui-primitives";
 
 function Section({ title, children }) {
   const [open, setOpen] = useState(false);
@@ -15,7 +15,10 @@ export function ObjectMetadata({ model, object, run, tr, openFeature, locked, co
     ["material", tr("材料", "Material"), object.properties.material ?? ""],
   ];
   const [values, setValues] = useState(() => Object.fromEntries(fields.map(([key, , value]) => [key, value])));
-  const changes = fields.filter(([key, , value]) => value !== values[key].trim());
+  const [reference, setReference] = useState(!!object.properties.reference);
+  const changes = Object.fromEntries(fields.filter(([key, , value]) => value !== values[key].trim())
+    .map(([key]) => [key, values[key].trim() || null]));
+  if (reference !== !!object.properties.reference) changes.reference = reference;
   const features = model?.features.filter(f => object.featureIds.includes(f.id)) ?? [];
   const parameters = model?.parameters.filter(p => object.parameterIds.includes(p.id)) ?? [];
   return <div className="mc-command-stack">
@@ -23,9 +26,12 @@ export function ObjectMetadata({ model, object, run, tr, openFeature, locked, co
       <span>{label}</span>
       <Input aria-label={label} value={values[key]} onChange={e => setValues({ ...values, [key]: e.target.value })} />
     </label>)}
-    <Button size="sm" variant="outline" disabled={locked || !values.name.trim() || !changes.length}
-      onClick={() => run({ operations: [{ op: "properties", object: object.id,
-        properties: Object.fromEntries(changes.map(([key]) => [key, values[key].trim() || null])) }] },
+    {object.type === "Part" && <div className="mc-canvas-pair">
+      <span>{tr("参照件", "Reference part")}</span>
+      <Switch label={tr("参照件", "Reference part")} checked={reference} disabled={locked} onChange={setReference} />
+    </div>}
+    <Button size="sm" variant="outline" disabled={locked || !values.name.trim() || !Object.keys(changes).length}
+      onClick={() => run({ operations: [{ op: "properties", object: object.id, properties: changes }] },
       tr("对象属性", "Object properties") + " · " + values.name)}>{tr("保存属性", "Save properties")}</Button>
     {controls.filter(f => f.parameterIds.some(id => object.parameterIds.includes(id))).map(f =>
       <Button key={f.id} variant="ghost" size="sm" className="mc-command-row" onClick={() => adjustDimensions(f.id)}>
@@ -40,9 +46,10 @@ export function ObjectMetadata({ model, object, run, tr, openFeature, locked, co
   </div>;
 }
 
-export function ParameterTools({ parameter, target, request, run, tr, language }) {
+export function ParameterTools({ parameter, basis, target, request, run, tr, language }) {
   const { id, definition } = parameter;
   const [unit, setUnit] = useState(parameter.unit ?? "");
+  const [source, setSource] = useState(basis);
   const [samples, setSamples] = useState("");
   const [items, setItems] = useState([]);
   const [impact, setImpact] = useState([]);
@@ -65,6 +72,13 @@ export function ParameterTools({ parameter, target, request, run, tr, language }
     finally { setBusy(false); }
   }
   return <>
+    <div className="mc-command-actions">
+      <Input aria-label={tr("尺寸依据", "Dimension source")} placeholder={tr("尺寸依据", "Dimension source")}
+        value={source} onChange={e => setSource(e.target.value)} />
+      <Button size="sm" variant="outline" disabled={busy || source.trim() === basis} onClick={() => run({ operations: [
+        { op: "properties", object: parameter.uid, properties: { basis: source.trim() || null } },
+      ] }, tr("尺寸依据", "Dimension source") + " · " + id)}>{tr("保存依据", "Save source")}</Button>
+    </div>
     <div className="mc-command-actions">
       <Input aria-label={tr("单位", "Unit")} placeholder={tr("单位", "Unit")} value={unit} onChange={e => setUnit(e.target.value)} />
       <Button size="sm" variant="outline" disabled={busy || unit.trim() === (parameter.unit ?? "")} onClick={() => run({ operations: [
