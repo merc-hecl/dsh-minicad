@@ -180,6 +180,28 @@ test("direct panel adjustments preview without saving, use a fixed baseline, ret
   } finally { await worker.dispose(); await rm(dataDir, { recursive: true, force: true }); }
 });
 
+test("a saved panel with an unsupported recipe stays inactive without changing the saved model", async () => {
+  const dataDir = await mkdtemp(join(tmpdir(), "minicad-panel-retired-"));
+  const worker = createWorker({ dataDir });
+  try {
+    const project = await worker.call("create");
+    const target = { projectId: project.id, modelFile: "model.smp", expectedRevision: 1 };
+    const saved = await worker.call("edit", { ...target, expectedRevision: 0,
+      operations: [{ op: "box", size: [40, 30, 6], name: "安装板" }] });
+    const file = join(project.directory, saved.revisions[0].folder, "panel.json");
+    const panel = { id: "retired", title: label("厚度"), fields: [{ key: "t", type: "number", label: label("厚度") }],
+      values: { t: 6 }, retiredOperations: [{ thickness: { parameter: "t" } }] };
+    await writeFile(file, JSON.stringify(panel));
+    assert.equal((await worker.call("get", target)).parameterPanel, null);
+    assert.equal((await worker.call("read_panel", target)).parameterPanel, null);
+    await assert.rejects(worker.call("apply_panel", { ...target, panelId: panel.id, values: { t: 8 } }), { code: "PANEL_CONFLICT" });
+    const reopened = await worker.call("get", target);
+    assert.equal(reopened.head, saved.head);
+    assert.deepEqual(reopened.design.metrics, saved.design.metrics);
+    assert.deepEqual(JSON.parse(await readFile(file, "utf8")), panel);
+  } finally { await worker.dispose(); await rm(dataDir, { recursive: true, force: true }); }
+});
+
 test("structured recipes resolve pinned geometry references and reject a mismatched default without replacing the usable panel", { timeout: 120000 }, async () => {
   const dataDir = await mkdtemp(join(tmpdir(), "minicad-panel-recipe-"));
   const worker = createWorker({ dataDir });

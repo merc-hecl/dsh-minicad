@@ -98,11 +98,6 @@ export function designGraph(model, root, state) {
     const key = add("relationship", relation.id, "relationship:" + relation.id, relation.kind, relation.issue ? "unresolved" : "active");
     for (const endpoint of relation.endpoints) link("part:" + endpoint.entity.id, key, endpoint.role);
   }
-  for (const element of state?.building?.elements ?? []) {
-    const key = add("element", element.id, "element:" + element.id, element.kind);
-    if (element.wallId) link("element:" + element.wallId, key, "hosts");
-    if (state.parts?.some(p => p.id === element.id)) link(key, "part:" + element.id, "body");
-  }
   if (!root) return { nodes, edges };
   const focus = nodes.find(node => node.key === root || node.uid === root)?.key;
   if (!focus) throw Object.assign(localizedError("工程对象不存在", "Engineering object not found", ": " + root),

@@ -31,7 +31,6 @@ export interface Workspace {
     document(runId?: string): Promise<{ objects: DesignObject[]; featureModel: object | null; revision: number }>;
     graph(root?: string, runId?: string): Promise<{ nodes: object[]; edges: object[]; upstream?: string[]; downstream?: string[]; dependentParts?: string[] }>;
     relationships(runId?: string): Promise<{ relationships: object[] }>;
-    building(runId?: string): Promise<{ building: object | null }>;
     featureOperations(op?: string): { operations: string[] } | { op: string; schema: object };
     editOperations(op?: string, group?: string): object;
     measurementTypes(kind?: string): object;
@@ -55,14 +54,12 @@ export interface Workspace {
     setGeometryIdFormat(formats: { faceFormat?: string; edgeFormat?: string }, summary: string): Promise<Workspace>;
     edit(operations: Operation[], summary: string, checks?: Check[]): Promise<Workspace>;
     editDirect(operations: Operation[], summary: string, checks?: Check[], parameters?: object): Promise<Workspace>;
-    editBuilding(operations: Operation[], summary: string, checks?: Check[]): Promise<Workspace>;
     editRelationships(operations: Operation[], summary: string, checks?: Check[]): Promise<Workspace>;
     validate(operations: Operation[], checks?: Check[]): Promise<object>;
     trial(operations: Operation[], checks?: Check[]): Promise<Trial>;
     trialBuild(source: string, options?: BuildOptions): Promise<Trial>;
     trialImport(file: string, metadataFile?: string, checks?: Check[]): Promise<Trial>;
     trialDirect(operations: Operation[], checks?: Check[], parameters?: object): Promise<Trial>;
-    trialBuilding(operations: Operation[], checks?: Check[]): Promise<Trial>;
     trialRelationships(operations: Operation[], checks?: Check[]): Promise<Trial>;
     commit(runId: string, summary: string, checks?: Check[]): Promise<Workspace>;
     undo(): Promise<Workspace>;

@@ -7,13 +7,13 @@
       config:
         id: minicad
         name: MiniCAD
-        description: 参数化零件设计与图纸建模
+        description: 机械零件与装配体的参数化设计和图纸建模
         order: 20
         plugins:
           - id: persona
             name: '@deepseek-ai/dsh-persona'
             config:
-              prefix: You are MiniCAD, a CAD design and modeling assistant powered by the {{model}} model. Work with the user to turn their requirements into precise, verifiable models.
+              prefix: You are MiniCAD, a mechanical CAD assistant powered by the {{model}} model. Work with the user to design precise, verifiable mechanical parts and assemblies.
           - id: agent-instructions
             name: '@deepseek-ai/dsh-agent-instructions'
             config:

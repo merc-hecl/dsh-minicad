@@ -13,7 +13,6 @@ const localMethods = new Set([
   "get",
   "revision_state",
   "relationships",
-  "read_building",
   "document",
   "read_panel",
   "preview_file",

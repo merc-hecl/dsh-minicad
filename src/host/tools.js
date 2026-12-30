@@ -18,7 +18,6 @@ import { apiTopics } from "../kernel/api.js";
 import { jsonValue } from "../kernel/files.js";
 import { parameterPanelSchema } from "../shared/parameter-panel.js";
 import { relationshipKinds, relationshipOperationsSchema } from "../shared/relationships.js";
-import { buildingElementKinds, buildingOperationsSchema } from "../shared/building.js";
 import { batchSchema, featureOperationsSchema, readFeatureOperations, requestsSchema } from "../shared/features.js";
 import { modelingPrompt } from "./prompts.js";
 export const inject = ["tools", "minicad", "systemPrompt"];
@@ -107,14 +106,13 @@ export function createCadTools(dispatch, projectForSession, ctx) {
       },
       signal,
     );
-    const publishesModel = ["build", "import", "edit", "edit_relationships", "edit_building", "execute", "commit", "apply_panel"].includes(method);
+    const publishesModel = ["build", "import", "edit", "edit_relationships", "execute", "commit", "apply_panel"].includes(method);
     if (!publishesModel || (!result.committed && method !== "apply_panel")) return result;
     return { modelFile: result.modelFile, head: result.head, committed: result.committed,
       parameterPanelRecipes: result.parameterPanelRecipes, parameterPanel: result.parameterPanel,
       metrics: result.design.metrics, validation: result.design.validation, review: result.design.review,
       ...(result.design.parts === undefined ? {} : { parts: result.design.parts }),
       ...(result.design.relationships !== undefined || method === "edit_relationships" ? { relationships: result.design.relationships ?? [] } : {}),
-      ...(result.design.building ? { building: result.design.building } : {}),
       ...(result.design.featureModel ? { featureModel: result.design.featureModel } : {}),
       ...(result.design.properties ? { properties: result.design.properties } : {}),
       diagnostics: result.diagnostics };
@@ -133,7 +131,7 @@ export function createCadTools(dispatch, projectForSession, ctx) {
     adjustment, call("apply_panel"));
   register(
     "cad_publish_panel",
-    "Publish a panel for modelFile at expectedRevision. Put title, fields and exactly one recipe inside panel. Use a key listed in cad_read_project.parameterPanelRecipes. An empty fields array clears or omits the panel. Give each field a unique key, type, label and saved initial value. Use zh/en titles and labels, including groups and options, and preserve user-provided names. Field types are number, integer, choice (with options) and toggle. Optional min/max set the slider range only. Numeric input can go beyond it. Integer sliders use whole numbers and need two valid values. The optional step sets the numeric input increment. Bind supported structured values with {parameter:'key'}. For buildingOperations, query cad_read_building and copy the current level or element, replacing adjustable numbers with parameter bindings, for example {op:'set_level',level:{elevation:0,height:{parameter:'wallHeight'}}} for a level at zero. An inherited wall height is adjusted through the level. For relationshipOperations, use an update with the saved relationship ID and limits from cad_relationships. Joint angles are absolute degrees. For source, define build(parameters,cad); part scopes to one member and cad.current is the pinned baseline. Defaults must preserve current geometry and model parameters. Optional checks block saves outside the specified limits.",
+    "Publish a panel for modelFile at expectedRevision. Put title, fields and exactly one recipe inside panel. Use a key listed in cad_read_project.parameterPanelRecipes. An empty fields array clears or omits the panel. Give each field a unique key, type, label and saved initial value. Use zh/en titles and labels, including groups and options, and preserve user-provided names. Field types are number, integer, choice (with options) and toggle. Optional min/max set the slider range only. Numeric input can go beyond it. Integer sliders use whole numbers and need two valid values. The optional step sets the numeric input increment. Bind supported structured values with {parameter:'key'}. For relationshipOperations, use an update with the saved relationship ID and limits from cad_relationships. Joint angles are absolute degrees. For source, define build(parameters,cad); part scopes to one member and cad.current is the pinned baseline. Defaults must preserve current geometry and model parameters. Optional checks block saves outside the specified limits.",
     schema({ ...target, panel: parameterPanelSchema }, ["modelFile", "expectedRevision", "panel"]),
     call("publish_panel"),
   );
@@ -258,18 +256,6 @@ export function createCadTools(dispatch, projectForSession, ctx) {
     "Execute shared commands atomically. Supply operations for modeling OR requests for queries and exports (optional candidate runId). Use set_parameter with a number or {expression:'width / 2'}. Command bounds still apply. set_parameter accepts unit and properties. Patch direct or parametric objects with {op:'properties',object:'part:rail',properties:{material:'40Cr',code:'GR-01'}}. Use an id from cad_document.objects or a graph key. Null clears a field. Topology inputs support {ref,kind,derivedFrom:source} or newSince:source; source is a feature or topology reference. An array instance may be addressed by object UID instead of item index. Example operations: [{op:'upsert',id:'rim',name:'Rim',command:'sketch.circle',inputs:{radius:8}},{op:'upsert',id:'boss',name:'Boss',command:'part.extrude',inputs:{profile:'@rim',height:4}}]. Features reference earlier objects, @base references the pinned input model. New features become active unless inserted before another. Use activate to change output. Suppress blocks dependents. Use repair with id, field and value to replace a failed reference. Use component to create or rename a group, assign to move a feature, roll with id to pause after a feature and insert there, roll without id to resume. Include summary for writes. Use commit:false for a candidate, cad_commit to publish. Example requests: [{command:'measure.volume',inputs:{body:'@boss'}}].",
     schema({ ...readTarget, ...buildOptions, operations: featureOperationsSchema, requests: requestsSchema, summary }, ["modelFile", "expectedRevision"]),
     call("execute"),
-  );
-  register(
-    "cad_read_building",
-    "Read the level and building element parameters in millimeters. Filter by kind or stable elementId. Read the saved head by default or supply either revision for history or runId for a candidate. Match solid elements to cad_query parts by the same ID. An opening with filling:none cuts its wall and has no separate solid.",
-    schema({ modelFile, revision: savedRevision, runId: string, elementId: string, kind: { type: "string", enum: buildingElementKinds } }, ["modelFile"]),
-    call("read_building"),
-  );
-  register(
-    "cad_edit_building",
-    "Build or revise a single-story building in an empty or already architectural SMP model. Use millimeters in the XY plan with Z up. Start with {op:'set_level',level:{elevation,height}}. Use upsert with a complete element and stable ID, or remove by ID. A wall is a straight prism between its centerline endpoints, with no automatic corner joins. Plan butt joints explicitly. A slab is a simple polygon with its top at the level elevation. An opening's offset is measured from the wall start to the near jamb. It cuts the host wall and can hold a simplified door or window solid. Apply related edits in one batch. Use commit:false to inspect the candidate before cad_commit; invalid openings retain the saved version.",
-    schema({ ...target, ...buildOptions, operations: buildingOperationsSchema, summary }, ["modelFile", "expectedRevision", "operations", "summary"]),
-    call("edit_building"),
   );
   register(
     "cad_measurement_types",

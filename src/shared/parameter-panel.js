@@ -1,12 +1,11 @@
 import { object, text, operationsSchema, checksSchema, validate } from "./cad-schema.js";
 import { localizedError } from "./errors.js";
 import { relationshipKinds, relationshipUpdatesSchema } from "./relationships.js";
-import { buildingPanelOperationsSchema } from "./building.js";
 import { featurePanelSchema } from "./features.js";
 import { intersectLimits, validDimension } from "./dimensions.js";
 
 const label = object({ zh: text, en: text });
-const recipes = ["operations", "relationshipOperations", "buildingOperations", "featureOperations", "source"];
+const recipes = ["operations", "relationshipOperations", "featureOperations", "source"];
 const keyLabel = { key: text, label, group: label };
 const numeric = type => object({ ...keyLabel, type: { const: type }, value: { type },
   min: { type: "number" }, max: { type: "number" }, step: { type: "number", exclusiveMinimum: 0 }, unit: text }, ["key", "label", "type", "value"]);
@@ -23,8 +22,6 @@ export const parameterPanelSchema = object({
   featureOperations: featurePanelSchema,
   relationshipOperations: { ...relationshipUpdatesSchema,
     description: "Ordered updates of existing relationships on the pinned baseline. Bind adjustable values with {parameter:'key'}, e.g. [{op:'update',id:'joint-id',values:{angle:{parameter:'angle'}}}]." },
-  buildingOperations: { ...buildingPanelOperationsSchema,
-    description: "Set the level or upsert existing building elements. Use {parameter:'key'} in numeric fields and keep all other fields from cad_read_building." },
   source: { ...text, description: "Self-contained build(parameters,cad) function; cad.current is the pinned baseline." },
   part: { ...text, description: "For source only: stable assembly part ID. For operations, put part on each operation." },
   checks: checksSchema,
@@ -32,7 +29,6 @@ export const parameterPanelSchema = object({
 
 export function supportedPanelRecipes(state) {
   if (!state) return [];
-  if (state.building) return ["buildingOperations"];
   if (state.featureModel) return ["featureOperations"];
   const adjustable = state.relationships?.some(item => !item.issue && relationshipKinds[item.kind]?.values);
   return adjustable ? ["operations", "relationshipOperations", "source"] : ["operations", "source"];

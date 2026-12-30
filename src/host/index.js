@@ -62,7 +62,7 @@ export async function apply(ctx, config = {}) {
   let disposed = false;
   const renderRequests = new Map();
   const renderLifetime = new AbortController();
-  const tasks = new Set(["build", "import", "edit", "edit_building", "edit_relationships", "execute", "undo", "redo",
+  const tasks = new Set(["build", "import", "edit", "edit_relationships", "execute", "undo", "redo",
     "restore", "commit", "program", "workspace", "variants", "set_geometry_id_format", "publish_panel", "apply_panel", "trial_panel"]);
   const call = async (method, args, signal) => {
     if (!tasks.has(method) || (method === "execute" && (args.requests || args.fromWorkbench && args.commit === false)))

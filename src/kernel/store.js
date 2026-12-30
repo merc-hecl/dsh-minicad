@@ -60,29 +60,25 @@ function preservesPanel(operations, model) {
     item?.op === "set_parameter" && model.parameters.some(p => p.id === item.id && isDeepStrictEqual(p.definition, item.value)));
 }
 
-async function evaluateRecipe(api, args, { directory, shape, relationships, building, edit, revision, scope, resourceRead = () => {}, checkpoint, log, featureContext }) {
+function savedPanel(snapshot) {
+  const path = snapshot && join(snapshot.folder, "panel.json");
+  if (!path || !fs.existsSync(path)) return null;
+  const panel = readJson(path);
+  return panelRecipeKind(panel) ? panel : null;
+}
+
+async function evaluateRecipe(api, args, { directory, shape, relationships, edit, revision, scope, resourceRead = () => {}, checkpoint, log, featureContext }) {
   if (args.featureOperations !== undefined) {
     const { editFeatures, editDirectMetadata } = await import("./features.js");
     const state = featureContext.base?.state;
-    if (state && !state.featureModel && metadataOnly(args.featureOperations)) {
-      const result = editDirectMetadata(state, shape, args.featureOperations);
-      if (building) {
-        const names = new Map(result.shape.parts.map(part => [part.id, part.name]));
-        building = { ...building, elements: building.elements.map(element =>
-          names.has(element.id) ? { ...element, name: names.get(element.id) } : element) };
-      }
-      return { ...result, relationships, building };
-    }
+    if (state && !state.featureModel && metadataOnly(args.featureOperations))
+      return { ...editDirectMetadata(state, shape, args.featureOperations), relationships };
     const operations = args.featureOperations.map(item => item.op === "set_parameter" ? api.values(item, args.parameters) : item);
     return { ...editFeatures({ ...featureContext, directory, resourceRead, current: shape, operations, checkpoint }), relationships };
   }
   if (args.relationshipOperations !== undefined) {
     const { editRelationships } = await relationshipKernel();
     return editRelationships(shape, relationships, api.values(args.relationshipOperations, args.parameters));
-  }
-  if (args.buildingOperations !== undefined) {
-    const { editBuilding } = await import("./building.js");
-    return { ...editBuilding(shape, building, api.values(args.buildingOperations, args.parameters)), relationships };
   }
   const resources = {};
   if (edit) {
@@ -130,7 +126,7 @@ function revisionActor(root, entry) {
   try {
     const { tool } = readJson(join(inside(root, entry.folder), "operations.json"));
     return tool === "cad_apply_panel" ? "user"
-      : ["cad_build", "cad_edit", "cad_import", "cad_set_geometry_id_format", "cad_edit_relationships", "cad_edit_building"].includes(tool) ? "agent" : null;
+      : ["cad_build", "cad_edit", "cad_import", "cad_set_geometry_id_format", "cad_edit_relationships"].includes(tool) ? "agent" : null;
   } catch { return null; }
 }
 export class KernelRequired extends Error {
@@ -381,9 +377,9 @@ export class Store {
     result.canUndo = !!result.head;
     result.canRedo = !!model?.redo?.length;
     result.design = state;
-    const panelFile = saved && join(saved.folder, "panel.json");
+    const panel = savedPanel(saved);
     if (state?.featureModel) result.dimensionFields = dimensionFields(state.featureModel.parameters, state.featureModel.features);
-    result.parameterPanel = panelFile && fs.existsSync(panelFile) ? panelView(readJson(panelFile), result.head, result.dimensionFields) : null;
+    result.parameterPanel = panel && panelView(panel, result.head, result.dimensionFields);
     result.parameterPanelRecipes = supportedPanelRecipes(state);
     result.revisions = [
       ...(task.models[task.modelFile]?.revisions || []),
@@ -454,8 +450,7 @@ export class Store {
         if (!equalBytes(fileBytes(path), bytes)) throw new Conflict();
     if (materials.has("panel.json") && !source && processRunId) {
       const current = this.snapshot(key, expected, modelFile);
-      const panelFile = current && join(current.folder, "panel.json");
-      this.expectPanel(panelFile && fs.existsSync(panelFile) ? readJson(panelFile) : null, JSON.parse(materials.get("panel.json")).id);
+      this.expectPanel(savedPanel(current), JSON.parse(materials.get("panel.json")).id);
     }
     const revision = nextRevision(model),
       time = now(),
@@ -569,14 +564,13 @@ export class Store {
         const tolerance = Math.max(1, saved.state.metrics.volume) * 1e-8;
         const relationshipsChanged = panel.relationshipOperations &&
           !isDeepStrictEqual(saved.state.relationships ?? [], candidate.state.relationships ?? []);
-        const buildingChanged = panel.buildingOperations && !isDeepStrictEqual(saved.state.building, candidate.state.building);
         const featuresChanged = panel.featureOperations &&
           !isDeepStrictEqual({ ...saved.state.featureModel, objects: designObjects(saved.state) }, candidate.state.featureModel);
         const sameGraph = panel.featureOperations && !featuresChanged &&
           ["sizeX", "sizeY", "sizeZ", "volume", "solidCount", "faceCount"].every(k =>
             Math.abs(saved.state.metrics[k] - candidate.state.metrics[k]) <= Math.max(1, saved.state.metrics[k]) * 1e-8);
         const difference = !sameGraph && saved.state.metrics.solidCount ? api.compareShapes(original, result) : {};
-        if (trial.validation.passed === false || relationshipsChanged || buildingChanged || featuresChanged ||
+        if (trial.validation.passed === false || relationshipsChanged || featuresChanged ||
             [difference.added, difference.removed].some(region => region && region.metrics.volume > tolerance))
           throw Object.assign(localizedError("面板初始值未保持当前模型或尺寸检查失败", "Panel defaults must preserve the current geometry and model parameters and pass dimensional checks"), { validation: trial.validation });
       } finally { for (const item of [original, result].flat()) item.dispose(); }
@@ -591,7 +585,7 @@ export class Store {
     }
   }
   panelRecipe(panel) {
-    return { operations: panel.operations, relationshipOperations: panel.relationshipOperations, buildingOperations: panel.buildingOperations,
+    return { operations: panel.operations, relationshipOperations: panel.relationshipOperations,
       featureOperations: panel.featureOperations, source: panel.source, part: panel.part, checks: panel.checks };
   }
   readPanel(key, args) {
@@ -599,9 +593,7 @@ export class Store {
     const project = this.project(key, args.modelFile, args.contextId);
     this.expect(project.head, args);
     const saved = this.snapshot(key, project.head, project.modelFile);
-    const panelFile = saved && join(saved.folder, "panel.json");
-    const panel = panelFile && fs.existsSync(panelFile) ? readJson(panelFile) : null;
-    return { project, saved, panel };
+    return { project, saved, panel: savedPanel(saved) };
   }
   expectPanel(panel, panelId) {
     if (!panel || panel.id !== panelId)
@@ -631,7 +623,7 @@ export class Store {
     if (method === "preview_panel") {
       const api = await this.kernel(), scope = api.modelScope(key, project.modelFile);
       let { shape, scene, featureModel, featureChanges } = await evaluateRecipe(api, recipe, { directory: project.directory, shape: await this.shape(base),
-        relationships: base.state.relationships ?? [], building: base.state.building,
+        relationships: base.state.relationships ?? [],
         featureContext: { ...this.featureContext(key, project.modelFile, base, undefined),
           scene: args.scene && panel.featureOperations ? project.context : undefined },
         edit, revision: base.state.revision, scope: panel.baseScope || scope });
@@ -700,25 +692,21 @@ export class Store {
     const recipe = { ...args, parameters };
     const base = panelExecution?.base || (args.baseModelFile ? this.snapshot(key, args.baseRevision, args.baseModelFile) : saved);
     const relationshipEdit = args.relationshipOperations !== undefined;
-    const buildingEdit = args.buildingOperations !== undefined;
     const featureEdit = args.featureOperations !== undefined;
     if (base?.state.featureModel && !featureEdit && !args.file && !args.baseModelFile)
       throw localizedError("请通过 cad_execute 修改参数化零件", "Use cad_execute to edit a parametric part");
-    if (base?.state.building && !buildingEdit && !args.file && !metadataOnly(args.featureOperations))
-      throw localizedError("请通过 cad_edit_building 修改建筑构件", "Use cad_edit_building to edit building elements");
     const materials = new Map(panelExecution?.materials);
-    if (saved && !panelExecution && preservesPanel(args.featureOperations, saved.state.featureModel) && fs.existsSync(join(saved.folder, "panel.json"))) {
+    if (saved && !panelExecution && preservesPanel(args.featureOperations, saved.state.featureModel) && savedPanel(saved)) {
       for (const name of ["panel.json", "panel/state.json", "panel/" + geometryFile(saved.state)])
         materials.set(name, fs.readFileSync(join(saved.folder, name)));
     }
     const operation = { tool: panelExecution?.panelId ? "cad_apply_panel" : relationshipEdit ? "cad_edit_relationships"
-      : buildingEdit ? "cad_edit_building" : featureEdit ? "cad_execute" : args.file ? "cad_import" : edit ? "cad_edit" : "cad_build", kernel: api.kernelName,
+      : featureEdit ? "cad_execute" : args.file ? "cad_import" : edit ? "cad_edit" : "cad_build", kernel: api.kernelName,
       inputModel: args.baseModelFile || modelFile, inputRevision: base?.state.revision || 0,
       ...(panelExecution?.panelId ? { panelId: panelExecution.panelId, parameters, changes: panelExecution.changes } : {}),
       ...(args.part ? { part: args.part } : {}),
       ...(edit ? { operations: args.operations, ...(args.parameters !== undefined ? { parameters } : {}) } : {}),
       ...(relationshipEdit ? { operations: args.relationshipOperations } : {}),
-      ...(buildingEdit ? { operations: args.buildingOperations } : {}),
       ...(featureEdit ? { operations: args.featureOperations } : {}),
       ...(args.file ? { file: args.file, ...(args.metadataFile ? { metadataFile: args.metadataFile } : {}) } : {}),
       ...(args.checks && !featureEdit ? { checks: api.values(args.checks, parameters) } : {}) };
@@ -726,7 +714,7 @@ export class Store {
     run.inputRevision = operation.inputRevision;
     journal.save(run);
     materials.set("operations.json", jsonBytes(operation));
-    if (!edit && !args.file && !relationshipEdit && !buildingEdit && !featureEdit) {
+    if (!edit && !args.file && !relationshipEdit && !featureEdit) {
       if (typeof args.source !== "string" || !args.source.trim() || args.source.length > 2 * 1024 * 1024)
         throw localizedError("请提供定义 build(parameters, cad) 的建模源码", "Provide source defining build(parameters, cad)");
       materials.set("build/source.js", Buffer.from(args.source));
@@ -753,7 +741,7 @@ export class Store {
     } : undefined;
     const baseShape = base ? await this.shape(base) : null;
     let properties;
-    let shape = baseShape, relationships = base?.state.relationships ?? [], metadata, building, buildingChanges, featureModel, featureChanges;
+    let shape = baseShape, relationships = base?.state.relationships ?? [], metadata, featureModel, featureChanges;
     if (args.file) {
       const bytes = fs.readFileSync(inside(directory, args.file));
       resourceRead(args.file, bytes);
@@ -765,8 +753,8 @@ export class Store {
       shape = api.readShape(bytes, args.file, metadata?.parts, metadata?.entities);
       if (metadata?.geometryIds) run.geometryIds = metadata.geometryIds;
     } else {
-      ({ shape, relationships, building, changes: buildingChanges, featureModel, featureChanges, properties } = await evaluateRecipe(api, recipe, {
-        directory, shape, relationships, building: base?.state.building, edit, revision: base?.state.revision || 0,
+      ({ shape, relationships, featureModel, featureChanges, properties } = await evaluateRecipe(api, recipe, {
+        directory, shape, relationships, edit, revision: base?.state.revision || 0,
         featureContext: { ...this.featureContext(key, modelFile, base, materials) },
         scope: panelExecution?.scope || api.modelScope(key, args.baseModelFile || modelFile),
         resourceRead, checkpoint, log: (...args) => journal.log(run, format(...args)),
@@ -781,8 +769,7 @@ export class Store {
     if (!featureModel) {
       const previous = args.file ? metadata : panelExecution ? saved.state : base?.state;
       properties ??= previous?.properties;
-      const rebuilding = buildingEdit || args.source && !args.part;
-      if (panelExecution || rebuilding && previous?.parts?.some(part => part.properties)) {
+      if (panelExecution || args.source && !args.part && previous?.parts?.some(part => part.properties)) {
         const { directProperties } = await import("./engineering.js");
         shape = directProperties(shape, designObjects(previous), Boolean(panelExecution));
       }
@@ -796,7 +783,7 @@ export class Store {
     }
     const state = { ...api.describeShape(shape, !!featureModel), formatVersion: 2, unit: "mm", geometryIds: run.geometryIds,
       ...(featureModel ? { featureModel } : {}),
-      ...(relationships.length ? { relationships } : {}), ...(building ? { building } : {}) };
+      ...(relationships.length ? { relationships } : {}) };
     if (properties && !state.parts && Object.keys(properties).length) {
       state.properties = { ...properties };
       if (properties.name && state.entities?.length === 1) state.properties.name = state.entities[0].name;
@@ -809,7 +796,7 @@ export class Store {
     run.validation = state.validation;
     state.review = reviewChanges(saved?.state, state, featureChanges, panelExecution?.changes);
     const diagnostics = { logs: run.logs || [], checkpoints: run.steps.map(step => step.label).filter(Boolean),
-      ...(buildingChanges ? { buildingChanges } : {}), ...(featureChanges ? { featureChanges } : {}) };
+      ...(featureChanges ? { featureChanges } : {}) };
     if (args.commit === false) {
       journal.saveCandidate(run, state, api.saveShape(shape), inputs);
       return { modelFile, head, committed: false, runId: run.id, metrics: state.metrics,
@@ -1090,7 +1077,7 @@ export class Store {
       if (!saved) throw localizedError("版本不存在", "Version not found");
       return { ...saved.state, geometryScope: createHash("sha256").update(`${key}\0${modelFile}`).digest("hex").slice(0, 24) };
     }
-    if (method === "relationships" || method === "read_building" || method === "document" || method === "graph") {
+    if (method === "relationships" || method === "document" || method === "graph") {
       if (args.runId !== undefined && args.revision !== undefined)
         throw localizedError("请选择已保存版本或候选记录之一", "specify a saved revision or a candidate runId");
       const candidate = args.runId === undefined ? null : new ProcessJournal(directory, modelFile).candidateSnapshot(args.runId);
@@ -1104,11 +1091,8 @@ export class Store {
         if (!saved) throw localizedError("版本不存在", "Version not found");
         return { ...target, ...stateGraph(saved.state, args.root) };
       }
-      if (method === "document") return { ...target, unit: "mm", angleUnit: "deg", objects: designObjects(saved?.state),
+      return { ...target, unit: "mm", angleUnit: "deg", objects: designObjects(saved?.state),
         featureModel: saved?.state.featureModel ?? null };
-      const building = saved?.state.building;
-      return { ...target, unit: "mm", building: building ? { ...building, elements: building.elements.filter(element =>
-        (args.elementId === undefined || args.elementId === element.id) && (args.kind === undefined || args.kind === element.kind)) } : null };
     }
     if (method === "publish_panel") return this.publishPanel(key, { ...args, modelFile });
     if (method === "read_panel") {
@@ -1219,8 +1203,6 @@ export class Store {
     }
     if (method === "edit_relationships")
       return this.build(key, { ...args, modelFile, relationshipOperations: args.operations });
-    if (method === "edit_building")
-      return this.build(key, { ...args, modelFile, buildingOperations: args.operations });
     if (method === "execute" || method === "validate_commands") {
       const { expectedRevision, requests, checks, summary, commit, fromWorkbench, preserveSelection } = args;
       let { operations } = args;
