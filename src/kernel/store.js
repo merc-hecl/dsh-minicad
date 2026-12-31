@@ -102,9 +102,9 @@ async function evaluateRecipe(api, args, { directory, shape, relationships, edit
   return { shape: args.part ? api.replacePart(shape, args.part, result) : result, relationships };
 }
 
-function buildValidation(api, shape, args, scope, revision) {
+function buildValidation(api, shape, args, scope, revision, featureModel) {
   const checks = api.values(args.checks || [], args.parameters);
-  return checks.length ? { checks, ...api.checkShape(shape, checks, scope, revision) }
+  return checks.length ? { checks, ...api.checkShape(shape, checks, scope, revision, featureModel) }
     : { passed: null, checks: [], results: [] };
 }
 
@@ -647,9 +647,9 @@ export class Store {
       }
       const parts = api.partInfo(shape);
       const metrics = shape.solids?.().length ? api.solidMetrics(shape) : undefined;
-      const validation = buildValidation(api, shape, { ...recipe, parameters: { ...featureModel?.values, ...values } }, scope, project.head);
+      const validation = buildValidation(api, shape, { ...recipe, parameters: { ...featureModel?.values, ...values } }, scope, project.head, featureModel);
       const review = reviewChanges(saved.state, { parts, featureModel, metrics }, featureChanges, changes);
-      const inspection = inspectDesign(api, shape, saved.state, [], featureModel?.values, scope, project.head);
+      const inspection = inspectDesign(api, shape, saved.state, [], featureModel, scope, project.head);
       if (scene) return { parts, preview: scene.preview, ranges: scene.ranges, values: featureModel.values, review, validation, inspection };
       const mesh = api.previewShape(shape, { interactive: args.interactive === true });
       return { parts, preview: Buffer.from(encodePreview(mesh)).toString("base64"), review, validation, inspection };
@@ -806,9 +806,9 @@ export class Store {
     journal.capture(run, state, "", run.purpose === "panel_apply" ? "panel_apply" : "result");
     journal.finish(run, "validating");
     const scope = api.modelScope(key, args.commit === false ? `${modelFile}@${run.id}` : modelFile);
-    state.validation = buildValidation(api, shape, recipe, scope, run.candidateRevision);
+    state.validation = buildValidation(api, shape, recipe, scope, run.candidateRevision, featureModel);
     state.inspection = inspectDesign(api, shape, (panelExecution ? saved : base)?.state, args.featureOperations,
-      featureModel?.values, scope, run.candidateRevision);
+      featureModel, scope, run.candidateRevision);
     run.validation = state.validation;
     state.review = reviewChanges(saved?.state, state, featureChanges, panelExecution?.changes);
     const diagnostics = { logs: run.logs || [], checkpoints: run.steps.map(step => step.label).filter(Boolean),
@@ -850,7 +850,7 @@ export class Store {
       api.requireNames(shape);
       state.validation = checks.length ? { checks, ...api.checkShape(
         shape,
-        checks, api.modelScope(key, `${args.modelFile}@${run.id}`), run.candidateRevision,
+        checks, api.modelScope(key, `${args.modelFile}@${run.id}`), run.candidateRevision, state.featureModel,
       ) } : { passed: null, checks: [], results: [] };
       requirePassedChecks(state.validation);
       state.preview = api.previewShape(shape);
@@ -1297,10 +1297,10 @@ export class Store {
           featureContext: { ...this.featureContext(key, modelFile, base), scene: args.scene ? view ?? {} : undefined },
         });
         const { preview, metrics, parts, geometryType } = api.describeShape(shape, true);
-        const validation = buildValidation(api, shape, { checks, parameters: featureModel?.values ?? {} }, api.modelScope(key, modelFile), row.head);
+        const validation = buildValidation(api, shape, { checks, parameters: featureModel?.values ?? {} }, api.modelScope(key, modelFile), row.head, featureModel);
         requirePassedChecks(validation);
         const result = { head: row.head, modelFile, metrics, parts, geometryType, validation, committed: false, featureChanges, output: featureModel?.output ?? "base",
-          inspection: inspectDesign(api, shape, base?.state, operations, featureModel?.values, api.modelScope(key, modelFile), row.head),
+          inspection: inspectDesign(api, shape, base?.state, operations, featureModel, api.modelScope(key, modelFile), row.head),
           review: reviewChanges(base?.state, { metrics, parts, featureModel }, featureChanges),
           values: featureModel?.values ?? {}, ranges: scene?.ranges,
           ...(args.pairs ? { fit: api.inspectFit(shape, args.pairs) } : {}) };
@@ -1385,6 +1385,7 @@ export class Store {
             args.measurements,
             scope,
             revision,
+            saved.state.featureModel,
           ),
         };
       if (method === "check")
@@ -1395,6 +1396,7 @@ export class Store {
             args.checks,
             scope,
             revision,
+            saved.state.featureModel,
           ),
         };
       return {

@@ -340,6 +340,8 @@ const measurementSchema = {
     measure("interference_volume", "Overlap volume in mm3 between two different assembly members. Use their stable part IDs.", { from: text, to: text }),
     measure("clearance", "Minimum separation in mm between two assembly members by part ID. Contact and overlap give zero.", { from: text, to: text }),
     measure("area", "Area in mm2 of a face, solid or the whole model when entity is omitted.", {}, { entity }),
+    measure("region_area", "Total area in mm2 of a saved face selection at its feature. Use the feature ID of select.region or a traced face input path from cad_graph. Default path is selection.", { featureId: text }, { path: text }),
+    measure("region_length", "Total length in mm of a saved edge selection at its feature. Use an edge selection feature ID or a traced edge input path from cad_graph. Default path is selection.", { featureId: text }, { path: text }),
     measure("length", "Length in mm of a selected edge, measured along the curve.", { entity }),
     measure("radius", "Radius in mm of geometry that exposes a radius. Select a circular edge or cylindrical face for a bore.", { entity }),
     measure("diameter", "Twice the radius in mm of geometry that exposes a radius. Select a circular edge or cylindrical face for a bore.", { entity }),
@@ -373,6 +375,8 @@ const measurementExamples = {
   coordinate: { entity: faceOf("base", { position: "bottom" }), axis: "z", at: "min" },
   thickness: { point: [0, 0, 2], direction: [0, 0, 1], target: { part: "base", one: true } },
   size: { axis: "z" },
+  region_area: { featureId: "contact" },
+  region_length: { featureId: "round", path: "edges" },
 };
 const checkGuidance = "Use a measurement with expected and optional tolerance (default 1e-6), or use min and/or max. Targets and tolerances use the measurement's unit.";
 const measurementDefinitions = new Map(measurementSchema.anyOf.map(rule => [rule.properties.kind.const, rule]));

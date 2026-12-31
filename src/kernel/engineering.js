@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { localizedError } from "../shared/errors.js";
-import { designObjects, resolveObjects } from "../shared/design.js";
+import { activeTopology, designObjects, resolveObjects } from "../shared/design.js";
 import { assembly, patchProperties } from "./assembly.js";
 import { setSolidNames } from "./naming.js";
 import { isPattern } from "../shared/feature-dimensions.js";
@@ -76,11 +76,15 @@ export function designGraph(model, root, state) {
       for (const item of outputs.get(ref) ?? [])
         if (!selected.size || selected.has(item.id)) link("object:" + item.id, key, "uses");
     }
-    for (const trace of f.evolution ?? []) {
+    for (const trace of activeTopology(f)) {
       const id = f.uid + ":" + trace.path;
       const topology = add("topology", id, id, trace.path);
       nodes.at(-1).trace = trace;
       link("feature:" + trace.ref, topology, trace.mode);
+      for (const source of trace.sources ?? []) {
+        if (source.ref !== trace.ref) link("feature:" + source.ref, topology, "origin");
+        if (source.object) link("object:" + source.object, topology, "instance");
+      }
       link(topology, key, "selection");
     }
     for (const p of f.dependencies?.parameters ?? [])
@@ -171,14 +175,25 @@ export function lifecycle(before, after) {
   };
 }
 
+function topologyChange(a, b) {
+  if (!a) return "added";
+  if (!b) return "removed";
+  if (a.ref !== b.ref || a.kind !== b.kind || a.object !== b.object || a.mode !== b.mode ||
+      a.index !== b.index || a.pick !== b.pick || !isDeepStrictEqual(a.sources, b.sources) ||
+      !isDeepStrictEqual(a.source, b.source) || !isDeepStrictEqual(a.selector, b.selector)) return "reselected";
+  if (a.indices.length < b.indices.length && b.commonSource) return "split";
+  if (a.indices.length > b.indices.length && a.commonSource) return "merged";
+  return "updated";
+}
+
 export function topologyChanges(before, after) {
   const traces = model => new Map((model?.features ?? []).flatMap(feature =>
-    (feature.evolution ?? []).map(trace => [feature.uid + ":" + trace.path, trace])));
+    activeTopology(feature).map(trace => [feature.uid + ":" + trace.path, trace])));
   const a = traces(before), b = traces(after);
   return [...new Set([...a.keys(), ...b.keys()])].flatMap(uid => {
     const prior = a.get(uid), current = b.get(uid);
     if (isDeepStrictEqual(prior, current)) return [];
-    return [{ uid, before: prior, after: current }];
+    return [{ uid, change: topologyChange(prior, current), before: prior, after: current }];
   });
 }
 

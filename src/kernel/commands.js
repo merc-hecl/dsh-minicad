@@ -217,6 +217,12 @@ const registry = [
   command(156, "select.derivedFrom", "来源面追踪", "Derived from", "selection", "body:shape source:shape", ({ body, source }) => body.faces().derivedFrom(source)),
   command(157, "select.joining", "实体交界边", "Where bodies meet", "selection", "body:shape first:shape second:shape", ({ body, first, second }) => body.edges().joining(first, second)),
   command(158, "select.colored", "面着色", "Face colors", "part", "body:part faces:faces color:text", ({ body, faces, color }) => body.colored(color, {faces})),
+  command(null, "select.region", "面区域", "Face region", "selection", "body:part faces:faces", ({ body, faces }) => {
+    const items = body.faces();
+    if (faces.some(face => !items.some(item => item.equals(face))))
+      throw localizedError("所选面不属于目标实体", "Selected face is outside the target body");
+    return items.intersection(faces);
+  }),
   command(159, "measure.volume", "体积", "Volume", "query", "body:part", ({ body }) => body.volume),
   command(160, "measure.area", "表面积", "Area", "query", "body:shape", ({ body }) => body.area),
   command(161, "measure.center", "体积质心", "Center of mass", "query", "body:shape", ({ body }) => xyz(body.center())),

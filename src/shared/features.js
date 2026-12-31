@@ -4,7 +4,8 @@ import { localizedError } from "./errors.js";
 const properties = { type: "object", additionalProperties: true };
 const setParameter = value => ({ op: { const: "set_parameter" }, id: text, value });
 const byId = op => object({ op: { const: op }, id: text });
-const inputs = { type: "object", properties: {}, additionalProperties: true };
+const inputs = { type: "object", properties: {}, additionalProperties: true,
+  description: "Command fields from cad_command_schema. A face or edge input accepts {ref,kind,index,scope} with a zero-based index and scope single (default) or region for all descendants. Use @id for a saved selection." };
 const call = { command: text, inputs };
 export const isInspectionEdit = item => ["set_check", "remove_check", "feedback"].includes(item?.op);
 

@@ -1,14 +1,30 @@
 export type Operation = { op: string; [field: string]: unknown };
 export type DimensionEdit = { op: "set_dimension"; id: string; field: string; instance?: string; value: number | { parameter: string } | null };
 export type InputRepair = { op: "repair"; id: string; field: string; path?: (string | number)[]; value: unknown };
+export type TopologyReference = {
+    ref: string; kind: "faces" | "edges"; item?: number; object?: string; scope?: "single" | "region";
+    index?: number; selector?: object; pick?: number; derivedFrom?: string | TopologyReference; newSince?: string | TopologyReference;
+};
+export type TopologySource = { ref: string; command?: string; uid?: string; object?: string; instance?: string; transforms: string[]; adjacent?: TopologySource[] };
+export type TopologyMember = { index: number; type: string; center: number[]; normal?: number[]; area?: number; length?: number };
+export type TopologyTrace = {
+    path: string; ref: string; kind: "faces" | "edges"; scope: "single" | "region"; mode: string;
+    indices: number[]; members: TopologyMember[]; area?: number; length?: number; sources?: TopologySource[]; commonSource: boolean;
+};
+export type TopologyChange = {
+    uid: string; change: "added" | "removed" | "split" | "merged" | "reselected" | "updated";
+    before?: TopologyTrace; after?: TopologyTrace;
+};
 export type RepairChoice = {
-    kind: "move" | "source" | "geometry" | "member" | "inherit" | "transfer" | "restore" | "parameter";
+    kind: "move" | "source" | "geometry" | "region" | "member" | "inherit" | "transfer" | "restore" | "parameter";
+    count?: number; area?: number; length?: number; normal?: number[];
     name?: string; index?: number; type?: string; center?: number[]; operations: Operation[];
 };
 export type FeatureIssue = {
     code: string; message: { zh: string; en: string }; featureId?: string; index?: number; command?: string; name: string;
     input?: { field: string; path: (string | number)[]; ref?: string; parameter?: string; override?: boolean; instance?: string };
     parameter?: string; instance?: string; memberIndex?: number; thickness?: number; causes: string[]; affected: { id: string; name: string }[];
+    topology?: { reason: "split" | "merged" | "missing" | "ambiguous"; ref: string; kind: string; scope?: "single" | "region"; indices: number[]; sources?: TopologySource[] };
     choices: RepairChoice[]; dimensions: DimensionTrace[];
 };
 export type BlockedFeature = { id: string; name: string; blockedBy: string[] };
@@ -18,7 +34,7 @@ export type FeatureEdit = { id: string; name: string; field: string } & (
 );
 export type Diagnosis = { committed: false; modelFile: string; head: number } & (
     { valid: false; issue: FeatureIssue } |
-    { valid: true; output: string; review: ChangeReview; featureChanges: { rebuiltFeatureIds: string[]; reusedFeatureIds: string[]; blocked: BlockedFeature[]; edits: FeatureEdit[] } }
+    { valid: true; output: string; review: ChangeReview; featureChanges: { rebuiltFeatureIds: string[]; reusedFeatureIds: string[]; blocked: BlockedFeature[]; edits: FeatureEdit[]; topology: TopologyChange[] } }
 );
 export type DimensionTrace = {
     id: string; field: string; kind: string; type: "number" | "int"; unit?: string; instance?: string;
@@ -26,6 +42,7 @@ export type DimensionTrace = {
     group?: { value: number; binding?: string; overridden: boolean; inherited: number; exceptions: number };
 };
 export type GeometryTrace = {
+    regions?: { uid: string; featureId: string; name: string; path: string; ref: string; count: number; area?: number; length?: number }[];
     reference: string; status: "resolved" | "ambiguous" | "unresolved" | "untracked"; objectId?: string; partId?: string;
     features: { id: string; name: string; label: { zh: string; en: string }; role: string; command: string; parameterIds: string[]; references: Record<string, unknown> }[];
     parameterIds: string[]; independent: string[]; dimensions: DimensionTrace[];
@@ -34,7 +51,8 @@ export type GeometryTrace = {
     sketch?: { featureId: string; curve: SketchCurve; constraints: SketchConstraint[]; fields: string[]; group?: { field: string; curves: string[] } };
 };
 export type Request = { command: string; inputs: Record<string, unknown> };
-export type Measurement = { kind: string; [field: string]: unknown };
+export type RegionMeasurement = { kind: "region_area" | "region_length"; featureId: string; path?: string };
+export type Measurement = RegionMeasurement | { kind: string; [field: string]: unknown };
 type CheckValue = number | { parameter: string };
 export type SketchPoint = { id: string; x: number; y: number; fixed?: boolean };
 export type SketchCurve = { id: string; construction?: boolean } & (
@@ -53,7 +71,7 @@ export type SketchSolution = { dof: number; conflicts: string[]; redundant: stri
 );
 export type Check = { name?: string; basis?: string; measurement: Measurement; expected?: CheckValue; tolerance?: CheckValue; min?: CheckValue; max?: CheckValue };
 export type Inspection = {
-    items: ({ id: string; check: Check } & (
+    items: ({ id: string; check: Check; topology?: string; count?: number } & (
         | { status: "passed" | "failed"; value: number; unit: string; min: number | null; max: number | null }
         | { status: "unresolved"; error: { zh: string; en: string } }
     ))[];
@@ -78,6 +96,7 @@ export type DesignObject = {
 };
 export type PartMetrics = { size: number[]; center: number[]; volume: number; faceCount: number };
 export type ChangeReview = {
+    topology?: { uid: string; change: TopologyChange["change"]; featureId: string; name: string; path: string; kind: string; scope: string; from: number; to: number; area?: number; length?: number }[];
     edits?: FeatureEdit[];
     blocked?: BlockedFeature[];
     baseRevision: number; size?: number[]; previousSize?: number[]; volume?: number | null; volumeDelta?: number; rebuilt?: number; reused?: number;

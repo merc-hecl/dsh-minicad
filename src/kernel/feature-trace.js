@@ -1,5 +1,5 @@
 import * as cad from "@classcad/smlibwasm";
-import { designObjects } from "../shared/design.js";
+import { activeTopology, designObjects } from "../shared/design.js";
 import { localizedError } from "../shared/errors.js";
 import { bindReference, topologyItems } from "./inspection.js";
 import { editFeatures } from "./features.js";
@@ -7,17 +7,9 @@ import { lookup } from "./commands.js";
 import { dimensionSource, effectiveDimensions, effectiveInputs, isDrill, isPattern, layouts, refId } from "../shared/feature-dimensions.js";
 import { traceDimensions } from "./feature-dimensions.js";
 import { traceSketch } from "./sketch-trace.js";
+import { copies, replayMatches, transformItem } from "./topology.js";
 
-const copies = new Set(["part.translate", "part.rotate", "part.scale", "part.mirror"]);
 const bools = new Set(["part.cut", "part.fuse", "part.intersect", "part.merge"]);
-
-function replayMatches(original, candidates) {
-  const near = (x, y) => Math.abs(x - y) < 1e-6 * Math.max(1, Math.abs(x), Math.abs(y));
-  const signature = x => [x.area ?? x.length, ...x.center(), ...x.bbox().size];
-  const values = signature(original);
-  return candidates.filter(candidate => candidate.geomType === original.geomType &&
-    signature(candidate).every((n, i) => near(n, values[i])));
-}
 
 function inputs(feature) {
   const refs = new Set();
@@ -67,6 +59,7 @@ function tracePath(features, objects, picked) {
 
 function unwrapCopies(features, objects, picked) {
   const transforms = [];
+  const path = [picked[0]];
   for (let i = features.length - 1; i >= 0; i--) {
     const f = features[i];
     if (!copies.has(f.command)) continue;
@@ -76,17 +69,35 @@ function unwrapCopies(features, objects, picked) {
     const kind = picked[0] instanceof cad.Face ? "faces" : "edges";
     const matched = output[kind]().filter(s => picked.derivedFrom(s).length);
     if (matched.length !== 1) break;
-    const { by, axis, angle, plane, origin, factor } = args;
-    const item = matched[0];
-    const source = f.command === "part.translate" ? item.translate(...by.map(n => -n))
-      : f.command === "part.rotate" ? item.rotate(axis, -angle)
-      : f.command === "part.scale" ? item.scale(1 / factor, origin) : item.mirror(plane);
+    const source = transformItem(matched[0], f.command, args, true);
     const matches = replayMatches(source, args.body[kind]());
     if (matches.length !== 1) break;
     picked = new cad.ShapeList(matches[0]);
+    path.push(matches[0]);
     transforms.push(f.id);
   }
-  return { picked, transforms };
+  return { picked, transforms, path };
+}
+
+function traceRegions(model, objects, kind, path, featureIds) {
+  const regions = [];
+  for (const feature of model.features) {
+    for (const trace of activeTopology(feature)) {
+      if (trace.kind !== kind || trace.scope !== "region" || !featureIds.includes(trace.ref)) continue;
+      if (trace.path.includes(".derivedFrom") || trace.path.includes(".newSince")) continue;
+      if (feature.command === "select.region" && trace.path !== "selection") continue;
+      const output = objects.get(trace.ref);
+      const body = Array.isArray(output) ? output[objects.members(trace.ref)?.findIndex(m => m.uid === trace.object)] : output;
+      if (!body) continue;
+      const items = topologyItems(body, kind);
+      const matches = items.derivedFrom(path);
+      const included = matches.length === 1 ? matches : matches.filter(m => path.some(p => replayMatches(p, [m]).length));
+      if (!trace.indices.some(i => items[i] && included.some(s => s.equals(items[i])))) continue;
+      regions.push({ uid: feature.uid + ":" + trace.path, featureId: feature.id, name: feature.name,
+        path: trace.path, ref: trace.ref, count: trace.indices.length, area: trace.area, length: trace.length });
+    }
+  }
+  return regions;
 }
 
 function locations(features, objects, roles, picked) {
@@ -182,6 +193,8 @@ export function traceGeometry(options, shape, reference, scope, revision) {
       if (walls.length === 1) picked = new cad.ShapeList(walls[0]);
     }
     const unwrapped = unwrapCopies(features, objects, picked);
+    const path = picked[0] === item ? unwrapped.path : unwrapCopies(features, objects, new cad.ShapeList(item)).path;
+    result.regions = traceRegions(featureModel, objects, kind, path, object.featureIds);
     picked = unwrapped.picked;
     const roles = tracePath(features, objects, picked);
     for (const id of unwrapped.transforms) roles.set(id, "operation");

@@ -5,6 +5,7 @@ import { traceDimensions } from "./feature-dimensions.js";
 import { designGraph } from "./engineering.js";
 import { lookup } from "./commands.js";
 import { topologyItems } from "./inspection.js";
+import { describeItem } from "./topology.js";
 
 export function repairInput(feature, change) {
   const { field, value } = change;
@@ -62,11 +63,16 @@ function geometryChoices(feature, input, value, details, objects) {
   const items = topologyItems(body, kind);
   let indices = details.indices ?? details.candidates?.map(c => c.index).filter(Number.isInteger);
   if (!indices?.length) indices = Array.from(items, (_, i) => i);
-  const base = { ref, kind, ...(uid && { object: uid }) };
-  return indices.filter(i => items[i]).map(index => ({
-    kind: "geometry", index, type: items[index].geomType, center: [...items[index].center()],
+  const base = { ref, kind, ...(uid && { object: uid }), ...(value.scope === "region" && { scope: value.scope }) };
+  const choices = indices.filter(i => items[i]).map(index => ({
+    kind: "geometry", ...describeItem(items[index], index),
     operations: [replace(feature, input, { ...base, index })],
   }));
+  const field = lookup(feature.command).fields.find(f => f.key === input.field);
+  if (details.reason === "split" && field?.multiple && details.commonSource && indices.length > 1)
+    choices.push({ kind: "region", count: indices.length,
+      operations: [replace(feature, input, { ...base, index: indices[0], scope: "region" })] });
+  return choices;
 }
 
 function memberChoices(feature, input, value, details, objects) {
@@ -131,8 +137,10 @@ function repairs(error, model, previous, feature, index, input, objects) {
   if (code === "FEATURE_REFERENCE_MISSING") return lostSource(model, feature, input, index, value);
   if (code === "PARAMETER_MISSING") return parameterChoices(model, previous, feature, input);
   if (code === "INSTANCE_MISSING") return memberChoices(feature, input, value, details, objects);
-  if (value?.kind && ["REFERENCE_UNRESOLVED", "GEOMETRY_SELECTION_EMPTY", "GEOMETRY_SELECTION_AMBIGUOUS", "TOPOLOGY_MISSING"].includes(code))
-    return geometryChoices(feature, input, value, details, objects);
+  if (details.kind && ["REFERENCE_UNRESOLVED", "GEOMETRY_SELECTION_EMPTY", "GEOMETRY_SELECTION_AMBIGUOUS", "TOPOLOGY_MISSING"].includes(code)) {
+    const target = value?.kind ? value : { ref: details.ref, kind: details.kind, object: details.object };
+    return geometryChoices(feature, input, target, details, objects);
+  }
   return [];
 }
 
@@ -160,6 +168,8 @@ export function featureIssue(error, model, previous, index, objects, graph, oper
     traceDimensions(feature, source, instance, undefined, model.values).filter(d => Number.isFinite(d.value));
   dimensions.sort((a, b) => Number(b.field === field) - Number(a.field === field));
   return { code, message: error.localized, featureId: feature.id, name: feature.name, command: feature.command,
+    ...(details.reason && details.kind && { topology: { reason: details.reason, kind: details.kind, ref: details.ref,
+      scope: details.scope, sources: details.sources, indices: details.indices ?? [] } }),
     ...(details.thickness && { thickness: details.thickness }),
     index, input, causes, affected, choices, dimensions, ...(memberId && { instance: memberId }),
     ...(member >= 0 && { memberIndex: member }) };

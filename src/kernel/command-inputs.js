@@ -3,6 +3,7 @@ import * as c from "@classcad/smlibwasm";
 import { selector, validate } from "../shared/cad-schema.js";
 import { localizedError } from "../shared/errors.js";
 import { select, topologyItems } from "./inspection.js";
+import { bindTopology, selectionTrace, unresolved } from "./topology.js";
 import { solveSketch, requireSolution } from "./sketch-solver.js";
 
 const vector = v => Array.isArray(v) && [2, 3].includes(v.length) && v.every(Number.isFinite);
@@ -27,37 +28,45 @@ export function invalid(path) {
   throw localizedError("无效的命令参数", "Invalid command input", ": " + path);
 }
 
-function signature(item, box) {
-  const center = [...item.center()], size = [...box.size], min = [...box.min];
-  const direction = item.geomType === "plane" ? [...item.normalAt()] : item.geomType === "line" ? [...item.direction] : [];
-  const extent = [...item.bbox().size].map((n, i) => size[i] > 1e-8 ? n / size[i] : 0);
-  return { type: item.geomType, direction, extent, center: center.map((n, i) => size[i] > 1e-8 ? (n - min[i]) / size[i] : 0) };
-}
-
-function boundItem(body, kind, index, bindings, path, ref, member, evolution) {
-  const items = topologyItems(body, kind);
-  const key = JSON.stringify([path, ref, kind, index, member]);
-  const anchor = bindings[key], box = body.bbox();
-  if (!anchor) {
-    if (!Number.isInteger(index) || !items[index])
-      throw Object.assign(localizedError("引用的几何不存在", "Referenced geometry not found"),
-        { code: "REFERENCE_UNRESOLVED", details: { path, ref, kind, index } });
-    bindings[key] = signature(items[index], box);
-    evolution?.push({ path, ref, kind, mode: "binding", indices: [index] });
-    return items[index];
+function selectTopology(body, input, context, path, object) {
+  const { ref, kind, index, selector: filter, pick, derivedFrom, newSince, scope } = input;
+  if (scope !== undefined && (!["single", "region"].includes(scope) || kind === "solids")) invalid(path);
+  if (index !== undefined) {
+    if (kind === "solids" || !Number.isInteger(index) || filter || pick !== undefined || derivedFrom !== undefined || newSince !== undefined) invalid(path);
+    return bindTopology(body, input, context, path, object);
   }
-  const matches = Array.from(items).filter(item => item.geomType === anchor.type).map(item => {
-    const { center, direction, extent } = signature(item, box);
-    const dot = direction.reduce((sum, n, i) => sum + n * anchor.direction[i], 0);
-    const deviation = direction.length ? 1 - (kind === "edges" ? Math.abs(dot) : dot) : 0;
-    const sizeDifference = Math.hypot(...extent.map((n, i) => n - anchor.extent[i]));
-    return { item, index: items.indexOf(item), center: [...item.center()], distance: Math.hypot(...center.map((n, i) => n - anchor.center[i])) + deviation + sizeDifference * 0.15 };
-  }).sort((a, b) => a.distance - b.distance);
-  if (!matches.length || matches[0].distance > 0.25 || matches[1]?.distance - matches[0].distance < 1e-6)
-    throw Object.assign(localizedError("几何引用已失效或存在多个匹配项，请重新选择", "Geometry missing or ambiguous. Reselect geometry", ": " + path),
-      { code: "REFERENCE_UNRESOLVED", details: { path, ref, kind, index, candidates: matches.slice(0, 5).map(({ index, center, distance }) => ({ index, center, distance })) } });
-  evolution?.push({ path, ref, kind, mode: "binding", indices: [matches[0].index] });
-  return matches[0].item;
+  if (derivedFrom !== undefined && newSince !== undefined) invalid(path);
+  const mode = derivedFrom !== undefined ? "derivedFrom" : newSince !== undefined ? "newSince" : "selector";
+  if (kind === "solids" && mode !== "selector") invalid(path);
+  const items = topologyItems(body, kind);
+  const source = mode === "selector" ? null : reference(input[mode], context, path + "." + mode);
+  const lineage = source ? items[mode](source) : items;
+  for (const rule of [filter ?? {}].flat()) validate(rule, selector, path);
+  const record = { path, ref, kind, mode, ...(object && { object }), ...(source && { source: input[mode] }),
+    ...(filter && { selector: filter }), scope: scope ?? (filter?.one ? "single" : "region"), total: lineage.length };
+  let selected;
+  try { selected = select(body, kind, filter, body, lineage, !!source); }
+  catch (error) {
+    error.details = { ...error.details, ...record };
+    if (error.code === "GEOMETRY_SELECTION_EMPTY") error.details.reason = "missing";
+    if (error.code === "GEOMETRY_SELECTION_AMBIGUOUS" && !Array.isArray(filter)) {
+      const matches = select(body, kind, { ...filter, one: false }, body, lineage);
+      const trace = selectionTrace(items, matches, record);
+      Object.assign(error.details, trace, { reason: trace.commonSource ? "split" : "ambiguous" });
+    }
+    throw error;
+  }
+  if (!selected.length) unresolved("missing", record, "TOPOLOGY_MISSING");
+  if (pick !== undefined && kind !== "solids") {
+    if (!Number.isInteger(pick) || scope === "region") invalid(path);
+    return bindTopology(body, input, context, path, object, selected);
+  }
+  if (kind === "solids") return selected;
+  const trace = selectionTrace(items, selected, record);
+  if (trace.scope === "single" && selected.length !== 1)
+    unresolved(trace.commonSource ? "split" : "ambiguous", trace, "GEOMETRY_SELECTION_AMBIGUOUS");
+  context.evolution?.push(trace);
+  return selected;
 }
 
 function reference(value, context, path) {
@@ -68,6 +77,14 @@ function reference(value, context, path) {
   if (!context.objects.has(ref)) invalid(path);
   let output = context.objects.get(ref);
   const members = context.objects.members?.(ref);
+  const selection = context.objects.feature(ref)?.evolution?.find(t => t.path === "selection");
+  if (selection && !kind && (item !== undefined || pick !== undefined || input.object)) {
+    const source = context.objects.get(selection.ref);
+    const body = Array.isArray(source) ? source[context.objects.members(selection.ref).findIndex(m => m.uid === selection.object)] : source;
+    const position = input.object ? members.findIndex(m => m.uid === input.object) : item ?? pick;
+    if (!body || !Number.isInteger(position) || position < 0 || input.scope !== undefined) invalid(path);
+    return bindTopology(body, { ref: selection.ref, kind: selection.kind, pick: position }, context, path, selection.object, output);
+  }
   if (members && (item !== undefined || input?.object)) {
     const key = JSON.stringify([path, ref, "item", item]);
     const uid = input.object ?? context.bindings[key]?.uid ?? members[item]?.uid;
@@ -82,36 +99,9 @@ function reference(value, context, path) {
   }
   if (kind !== undefined) {
     if (!["faces", "edges", "solids"].includes(kind) || Array.isArray(output)) invalid(path);
-    if (derivedFrom !== undefined || newSince !== undefined) {
-      if (index !== undefined || kind === "solids" || derivedFrom !== undefined && newSince !== undefined) invalid(path);
-      const mode = derivedFrom !== undefined ? "derivedFrom" : "newSince";
-      const source = reference(input[mode], context, path + "." + mode);
-      const items = topologyItems(output, kind);
-      const lineage = items[mode](source);
-      for (const rule of [filter ?? {}].flat()) validate(rule, selector, path);
-      output = filter ? select(output, kind, filter, output, lineage, true) : lineage;
-      const indices = Array.from(output, value => items.findIndex(item => value.equals(item)));
-      const record = { path, ref, kind, mode, source: input[mode], indices, total: lineage.length };
-      context.evolution?.push(record);
-      if (!output.length) throw Object.assign(localizedError("拓扑引用无匹配结果", "No matching topology"),
-        { code: "TOPOLOGY_MISSING", details: record });
-    } else if (index !== undefined) {
-      if (kind === "solids" || filter) invalid(path);
-      output = boundItem(output, kind, index, context.bindings, path, ref, item, context.evolution);
-    } else {
-      for (const rule of [filter ?? {}].flat()) validate(rule, selector, path);
-      try { output = select(output, kind, filter); }
-      catch (error) {
-        error.details = { ...error.details, path, ref, kind };
-        if (error.code === "GEOMETRY_SELECTION_AMBIGUOUS" && !Array.isArray(filter)) {
-          const items = topologyItems(output, kind);
-          const matches = select(output, kind, { ...filter, one: false });
-          error.details.indices = Array.from(matches, item => items.findIndex(s => s.equals(item)));
-        }
-        throw error;
-      }
-    }
-  } else if (index !== undefined || filter || derivedFrom !== undefined || newSince !== undefined) invalid(path);
+    output = selectTopology(output, input, context, path, members?.[item]?.uid);
+    if (kind !== "solids") return output;
+  } else if (index !== undefined || filter || derivedFrom !== undefined || newSince !== undefined || input?.scope !== undefined) invalid(path);
   if (pick !== undefined) {
     if (!Array.isArray(output) || !Number.isInteger(pick) || !output[pick])
       throw Object.assign(localizedError("选取项已失效", "Picked item unavailable"),
@@ -153,13 +143,17 @@ function resolve(value, field, context) {
   if (type === "file") return context.file(value);
   const multiple = type.endsWith("s");
   const accepts = shapes[type === "sketches" ? "sketch" : multiple ? type.slice(0, -1) : type];
-  const result = [reference(value, context, path)].flat();
-  if (!multiple && result.length > 1 && value?.kind) {
-    const body = context.objects.get(value.ref);
-    const items = Array.isArray(body) ? [] : topologyItems(body, value.kind);
-    throw Object.assign(localizedError("请指定唯一的几何引用", "Select one geometry reference"),
-      { code: "GEOMETRY_SELECTION_AMBIGUOUS", details: { path, ref: value.ref, kind: value.kind, matchCount: result.length,
-        indices: items.length ? result.map(item => items.findIndex(s => s.equals(item))) : [] } });
+  const geometry = !multiple && ["faces", "edges"].includes(value?.kind) && value.scope === undefined ?
+    { ...value, scope: "single" } : value;
+  let result = [reference(geometry, context, path)].flat();
+  if (multiple && ["faces", "edges"].includes(type) && Array.isArray(value) && value.length > 1 && result.every(accepts))
+    result = new c.ShapeList().union(result);
+  if (!multiple && result.length > 1) {
+    const ref = typeof value === "string" ? value.slice(1) : value?.ref;
+    const trace = context.evolution?.find(t => t.path === path) ??
+      context.objects.feature(ref)?.evolution?.find(t => t.path === "selection");
+    if (trace) unresolved(trace.commonSource ? "split" : "ambiguous",
+      { ...trace, path, scope: "single" }, "GEOMETRY_SELECTION_AMBIGUOUS");
   }
   if (!list(result, item => accepts(item) || field.acceptsMesh && shapes.mesh(item)) || (!multiple && result.length !== 1)) invalid(path + " (" + type + ")");
   if (result.length < field.minItems) invalid(path);
@@ -196,8 +190,10 @@ export function executeCommand(spec, inputs, context) {
     const kind = result[0] instanceof c.Face ? "faces" : "edges";
     const items = topologyItems(args.body, kind);
     const ref = typeof inputs.body === "string" ? inputs.body.slice(1) : inputs.body.ref;
-    context.evolution.push({ path: "selection", ref, kind, mode: spec.id,
-      indices: Array.from(result, value => items.findIndex(item => item.equals(value))) });
+    const member = context.bindings[JSON.stringify(["body", ref, "item", inputs.body.item])]?.uid;
+    const sources = spec.id === "select.region" && context.evolution.length === 1 && context.evolution[0].sources;
+    context.evolution.push(selectionTrace(items, result, { path: "selection", ref, kind, mode: spec.id,
+      scope: "region", ...(sources && { sources }), ...(member && { object: member }) }));
   }
   if (result == null || (spec.mode === "feature" && Array.isArray(result) && !result.length)) invalid(spec.id);
   return result;

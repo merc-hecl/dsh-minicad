@@ -59,6 +59,15 @@ function holePatterns(model) {
 
 export function reviewChanges(before, after, changes, adjustments) {
   const model = after.featureModel;
+  const owners = new Map(model?.features.map(f => [f.uid, f]));
+  const topology = (changes?.topology ?? []).flatMap(({ uid, change, before, after }) => {
+    if (!before || !after || change === "updated" && before.indices.length === after.indices.length && before.scope === after.scope) return [];
+    const owner = owners.get(uid.split(":")[0]);
+    if (!owner || owner.command === "select.region" && after.path !== "selection") return [];
+    return [{ uid, change, featureId: owner.id, name: owner.name, path: after.path, kind: after.kind,
+      scope: after.scope, from: before.indices.length, to: after.indices.length,
+      ...(after.kind === "faces" ? { area: after.area } : { length: after.length }) }];
+  });
   const parameters = [];
   const names = model && dimensionNames(model, model.features);
   for (const p of model?.parameters ?? []) {
@@ -70,6 +79,7 @@ export function reviewChanges(before, after, changes, adjustments) {
   }
   return {
     baseRevision: before?.revision ?? 0, parameters, patterns: holePatterns(model),
+    ...(topology.length && { topology }),
     ...(adjustments?.length && { adjustments }),
       ...(changes?.blocked?.length && { blocked: changes.blocked }),
       ...(changes?.edits?.length && { edits: changes.edits }),

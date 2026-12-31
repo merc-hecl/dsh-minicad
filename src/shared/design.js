@@ -83,6 +83,11 @@ export function supportsTopology(object) {
   return !!object && ["Part", "Shell", "Sketch", "Face", "Wire", "Edge"].includes(object.type);
 }
 
+export function activeTopology(feature) {
+  if (!feature || feature.suppressed || feature.deferred || feature.blockedBy?.length) return [];
+  return feature.evolution ?? [];
+}
+
 export function selectionRef({ ref, item, kind, index }) {
   return { ref, ...(item == null ? {} : { item }), kind, index };
 }

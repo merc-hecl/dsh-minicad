@@ -147,13 +147,14 @@ function presentation(output, name, members) {
 }
 
 function needsHistory(input) {
-  return input && typeof input === "object" && (input.derivedFrom || input.newSince || Object.values(input).some(needsHistory));
+  return input && typeof input === "object" && (input.derivedFrom || input.newSince ||
+    input.ref && (input.scope || input.index !== undefined || input.pick !== undefined) || Object.values(input).some(needsHistory));
 }
 
 function historyInputs(features, requests) {
   const required = new Set();
   for (const item of [...features, ...requests]) {
-    if (!["select.new", "select.derivedFrom", "select.joining"].includes(item.command) && !needsHistory(item.inputs)) continue;
+    if (lookup(item.command).output !== "selection" && !needsHistory(item.inputs)) continue;
     for (const ref of dependencies(lookup(item.command), item.inputs).features) required.add(ref);
   }
   for (let i = features.length - 1; i >= 0; i--) {
@@ -176,10 +177,12 @@ function evaluate(options) {
   }
   const results = new Map(), signatures = new Map(), rebuiltFeatureIds = [], reusedFeatureIds = [];
   const currentFeatures = new Map(model.features.map(item => [item.id, item]));
-  const objects = { members: id => currentFeatures.get(id)?.outputs, has: id => results.has(id), get: id => results.get(id)?.(),
-    trace: options.trace ? new Map() : undefined };
-  const prior = new Map(previous?.features.map(feature => [feature.id, feature]));
+  const history = historyInputs(model.features, requests);
   const original = model.baseRevision ? snapshot(model.baseRevision, model.baseModelFile) : null;
+  const baseMembers = original?.state.parts?.map(p => ({ uid: "base:" + p.id }));
+  const objects = { feature: id => currentFeatures.get(id), members: id => id === "base" ? baseMembers : currentFeatures.get(id)?.outputs,
+    has: id => results.has(id), get: id => results.get(id)?.(), trace: options.trace || history.size ? new Map() : undefined };
+  const prior = new Map(previous?.features.map(feature => [feature.id, feature]));
   if (original) {
     const source = previous ? readShape(readFileSync(join(original.folder, "model.smp")), "model.smp", original.state.parts, original.state.entities) : current;
     results.set("base", () => source.parts ? source.parts.map(member => member.shape) : source);
@@ -187,7 +190,6 @@ function evaluate(options) {
   }
   const cursor = model.rollback ? model.features.findIndex(f => f.id === model.rollback) : model.features.length;
   const full = operations.some(change => change.op === "rebuild");
-  const history = historyInputs(model.features, requests);
   for (const [index, feature] of model.features.entries()) {
     try {
       const { id, command, inputs, bindings } = feature;
@@ -214,11 +216,15 @@ function evaluate(options) {
       const key = signature();
       const cache = "features/cache/" + key + ".smp";
       const previousFeature = prior.get(id);
-      const replay = full || history.has(id) || needsHistory(inputs) || isDrill(command) && previousFeature?.fingerprint !== key;
+      const changed = previousFeature?.uid !== feature.uid || previousFeature.fingerprint !== key;
+      const tracked = feature.dependencies.links.some(link => link.ref &&
+        link.path.reduce((v, key) => v[key], inputs[link.field])?.kind);
+      const replay = full || history.has(id) && parents.length > 0 || needsHistory(inputs) ||
+        changed && (isDrill(command) || tracked || spec.output === "selection");
       const folder = base?.run ? join(base.folder, "..") : base?.folder;
-      const shared = !replay && options.cache?.get(key);
+      const shared = !replay && !history.has(id) && !feature.evolution?.length && options.cache?.get(key);
       const cached = !shared && !replay && folder && fileBytes(join(folder, cache));
-      const unchanged = !replay && previousFeature?.fingerprint === key;
+      const unchanged = !replay && !changed;
       let output = shared;
       function rebuildSeed(patch) {
         const steps = seedSteps(feature, currentFeatures);

@@ -24,10 +24,10 @@ export function evaluateBatch(context, args) {
         });
         const scope = "experiment:" + index;
         return { index, id, metrics: solidMetrics(shape), featureChanges,
-          inspection: inspectDesign({ checkShape, values }, shape, context.base?.state, edits, featureModel.values, scope, expectedRevision),
+          inspection: inspectDesign({ checkShape, values }, shape, context.base?.state, edits, featureModel, scope, expectedRevision),
           results: requests && queryObjects(requests, objects, featureModel),
-          measurements: measurements && measureShape(shape, values(measurements, featureModel.values), scope, expectedRevision),
-          validation: checks && checkShape(shape, values(checks, featureModel.values), scope, expectedRevision) };
+          measurements: measurements && measureShape(shape, values(measurements, featureModel.values), scope, expectedRevision, featureModel),
+          validation: checks && checkShape(shape, values(checks, featureModel.values), scope, expectedRevision, featureModel) };
       } catch (error) {
         return { index, id, error: diagnostic(error) };
       }

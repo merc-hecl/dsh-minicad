@@ -1,4 +1,5 @@
 import { localizedError } from "../shared/errors.js";
+import { activeTopology } from "../shared/design.js";
 import { Assembly, inspectFit } from "./assembly.js";
 import { solidNames, entityInfo } from "./naming.js";
 import { colorHex } from "./colors.js";
@@ -469,7 +470,7 @@ function thickness(shape, request) {
     "方向与表面相切或未找到有效壁厚", "tangent direction or no material segment",
   );
 }
-export function measureShape(shape, requests, scope, revision) {
+export function measureShape(shape, requests, scope, revision, featureModel) {
   validate(requests, measurementsSchema, "measurements");
   const minimumPairs = new Map(), maximumPairs = new Map();
   function distancePair(request) {
@@ -489,6 +490,19 @@ export function measureShape(shape, requests, scope, revision) {
   function measure(request) {
     let value, unit;
     switch (request.kind) {
+      case "region_area":
+      case "region_length": {
+        const { featureId, path = "selection" } = request;
+        const feature = featureModel?.features.find(f => f.id === featureId);
+        const trace = activeTopology(feature).find(t => t.path === path);
+        const area = request.kind === "region_area";
+        const value = area ? trace?.area : trace?.length;
+        if (!trace?.indices.length || !Number.isFinite(value) || trace.indices.includes(-1))
+          throw Object.assign(localizedError("区域引用不可用，请重新选择", "Region unavailable. Reselect geometry"),
+            { code: "TOPOLOGY_MISSING", details: { featureId, path } });
+        return { kind: request.kind, value, unit: area ? "mm2" : "mm", count: trace.indices.length,
+          topology: feature.uid + ":" + path };
+      }
       case "count": {
         const topologyKind = request.entityKind === "holes" ? "faces" : request.entityKind;
         const all = topologyItems(shape, topologyKind);
@@ -609,13 +623,14 @@ export function measureShape(shape, requests, scope, revision) {
     }
   });
 }
-export function checkShape(shape, checks, scope, revision) {
+export function checkShape(shape, checks, scope, revision, featureModel) {
   validate(checks, checksSchema, "checks");
   const measured = measureShape(
     shape,
     checks.map((check) => check.measurement),
     scope,
     revision,
+    featureModel,
   );
   const results = checks.map((check, i) => {
     const { value, unit } = measured[i];
