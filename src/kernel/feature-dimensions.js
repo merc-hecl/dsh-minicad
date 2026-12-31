@@ -22,7 +22,7 @@ export function setDimension(feature, change) {
   if (instance && !sketch && !layouts.has(feature.command))
     throw localizedError("该特征没有阵列实例", "Feature has no pattern instances");
   const members = isDrill(feature.command) ? feature.instances : feature.outputs;
-  if (instance && !sketch && !members?.some(m => m.uid === instance))
+  if (value !== null && instance && !sketch && !members?.some(m => m.uid === instance))
     throw Object.assign(localizedError("阵列实例已失效", "Pattern instance unavailable"),
       { code: "INSTANCE_MISSING", details: { featureId: feature.id, instance } });
   const previous = feature.overrides ?? [];

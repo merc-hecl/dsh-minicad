@@ -71,6 +71,8 @@ export function reviewChanges(before, after, changes, adjustments) {
   return {
     baseRevision: before?.revision ?? 0, parameters, patterns: holePatterns(model),
     ...(adjustments?.length && { adjustments }),
+      ...(changes?.blocked?.length && { blocked: changes.blocked }),
+      ...(changes?.edits?.length && { edits: changes.edits }),
     parts: changedMetrics(before?.parts, after.parts),
     ...(before?.metrics && { previousSize: [before.metrics.sizeX, before.metrics.sizeY, before.metrics.sizeZ] }),
     ...(after.metrics && { size: [after.metrics.sizeX, after.metrics.sizeY, after.metrics.sizeZ], volume: after.metrics.volume }),

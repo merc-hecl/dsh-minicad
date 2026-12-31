@@ -35,7 +35,7 @@ import { encodePreview, decodePreview, previewInfo, PREVIEW_VERSION } from "../s
 import { ProcessJournal } from "./process.js";
 import { projectArchive } from "./project-archive.js";
 import { deliveryParts, productSummary } from "../shared/delivery.js";
-import { isInspectionEdit } from "../shared/features.js";
+import { isInspectionEdit, repairsSchema } from "../shared/features.js";
 import { inspectDesign } from "./inspection-plan.js";
 import { readApi } from "./api.js";
 import { format, isDeepStrictEqual } from "node:util";
@@ -64,6 +64,7 @@ function metadataOnly(operations) {
 function preservesPanel(operations, model) {
   if (metadataOnly(operations)) return true;
   return model && Array.isArray(operations) && operations.length > 0 && operations.every(item =>
+    ["set_dimension", "rebuild"].includes(item?.op) ||
     item?.op === "set_parameter" && model.parameters.some(p => p.id === item.id && isDeepStrictEqual(p.definition, item.value)));
 }
 
@@ -619,12 +620,17 @@ export class Store {
     const values = panelValues(panel, args.values);
     if (project.workingTreeChanged) throw new Conflict();
     const native = nativePanelChanges(project, args.nativeValues);
-    if (method === "apply_panel" && !native.length && isDeepStrictEqual(values, panel.values)) return { ...project, committed: false };
+    const repairs = args.repairs ?? [];
+    if (args.repairs !== undefined) {
+      if (!panel.featureOperations) throw localizedError("该面板没有特征操作", "Panel has no feature operations");
+      validate(repairs, repairsSchema, "repairs");
+    }
+    if (method === "apply_panel" && !native.length && !repairs.length && isDeepStrictEqual(values, panel.values)) return { ...project, committed: false };
     const base = panel.featureOperations ? this.snapshot(key, panel.baseRevision, project.modelFile)
       : { folder: join(saved.folder, "panel"), state: readModelState(join(saved.folder, "panel/state.json")) };
     const recipe = { ...this.panelRecipe(panel), parameters: values };
-    if (native.length) recipe.featureOperations = [...panel.featureOperations,
-      ...native.map(change => ({ op: "set_parameter", id: change.key, value: change.to }))];
+    if (native.length || repairs.length) recipe.featureOperations = [...panel.featureOperations,
+      ...native.map(change => ({ op: "set_parameter", id: change.key, value: change.to })), ...repairs];
     const edit = Boolean(panel.operations);
     const changes = [...panelChanges(panel, panel.values, values), ...native];
     if (method === "preview_panel") {
@@ -649,7 +655,7 @@ export class Store {
       return { parts, preview: Buffer.from(encodePreview(mesh)).toString("base64"), review, validation, inspection };
     }
     const materials = new Map([
-      ["panel.json", jsonBytes({ ...panel, values, ...(native.length ? { baseRevision: null } : {}) })],
+      ["panel.json", jsonBytes({ ...panel, values, ...(native.length || repairs.length ? { baseRevision: null } : {}) })],
       ...[geometryFile(base.state), "state.json"].map(name => [`panel/${name}`, fs.readFileSync(join(base.folder, name))]),
     ]);
     const language = args.language === "en" ? "en" : "zh";
@@ -1032,6 +1038,14 @@ export class Store {
     return { modelFile: args.modelFile, revision: args.expectedRevision, items };
   }
   async dispatch(method, args = {}) {
+    if (method === "validate_commands" && args.diagnose === true) {
+      const { diagnose, ...request } = args;
+      try { return { ...await this.dispatch(method, request), valid: true }; }
+      catch (error) {
+        if (!error.details?.issue) throw error;
+        return { valid: false, committed: false, head: args.expectedRevision, modelFile: args.modelFile, issue: error.details.issue };
+      }
+    }
     if (metadataWrites.has(method) || (method === "workspace" && ["archive", "reopen"].includes(args.action)))
       return this.exclusive(() => this.mutate(method, args));
     if (method === "commands" || method === "command_schema") {

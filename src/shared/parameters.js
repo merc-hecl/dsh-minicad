@@ -79,10 +79,16 @@ export function resolveParameters(parameters) {
       throw localizedError("参数名须以字母或下划线开头，仅使用字母、数字和下划线", "Use a letter or underscore followed by letters, numbers or underscores", ": " + id);
     active.add(id);
     const definition = parameters.get(id), dependencies = new Set();
-    const value = typeof definition === "number" ? definition : evaluate(definition.expression, key => {
-      dependencies.add(key);
-      return resolve(key);
-    });
+    let value;
+    try {
+      value = typeof definition === "number" ? definition : evaluate(definition.expression, key => {
+        dependencies.add(key);
+        return resolve(key);
+      });
+    } catch (error) {
+      if (!error.details) error.details = { path: [...active] };
+      throw error;
+    }
     active.delete(id);
     resolved.set(id, { id, definition, value, dependencies: [...dependencies] });
     return value;

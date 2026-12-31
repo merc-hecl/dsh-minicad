@@ -39,7 +39,9 @@ function boundItem(body, kind, index, bindings, path, ref, member, evolution) {
   const key = JSON.stringify([path, ref, kind, index, member]);
   const anchor = bindings[key], box = body.bbox();
   if (!anchor) {
-    if (!Number.isInteger(index) || !items[index]) invalid(path);
+    if (!Number.isInteger(index) || !items[index])
+      throw Object.assign(localizedError("引用的几何不存在", "Referenced geometry not found"),
+        { code: "REFERENCE_UNRESOLVED", details: { path, ref, kind, index } });
     bindings[key] = signature(items[index], box);
     evolution?.push({ path, ref, kind, mode: "binding", indices: [index] });
     return items[index];
@@ -71,7 +73,7 @@ function reference(value, context, path) {
     const uid = input.object ?? context.bindings[key]?.uid ?? members[item]?.uid;
     item = members.findIndex(member => member.uid === uid);
     if (item < 0) throw Object.assign(localizedError("引用的实例已失效", "Referenced instance unavailable"),
-      { code: "INSTANCE_MISSING", details: { ref, path, uid, available: members.map(m => m.uid) } });
+      { code: "INSTANCE_MISSING", details: { ref, path, memberUid: uid, available: members.map(m => m.uid) } });
     context.bindings[key] = { uid };
   }
   if (item !== undefined) {
@@ -98,11 +100,22 @@ function reference(value, context, path) {
       output = boundItem(output, kind, index, context.bindings, path, ref, item, context.evolution);
     } else {
       for (const rule of [filter ?? {}].flat()) validate(rule, selector, path);
-      output = select(output, kind, filter);
+      try { output = select(output, kind, filter); }
+      catch (error) {
+        error.details = { ...error.details, path, ref, kind };
+        if (error.code === "GEOMETRY_SELECTION_AMBIGUOUS" && !Array.isArray(filter)) {
+          const items = topologyItems(output, kind);
+          const matches = select(output, kind, { ...filter, one: false });
+          error.details.indices = Array.from(matches, item => items.findIndex(s => s.equals(item)));
+        }
+        throw error;
+      }
     }
   } else if (index !== undefined || filter || derivedFrom !== undefined || newSince !== undefined) invalid(path);
   if (pick !== undefined) {
-    if (!Array.isArray(output) || !Number.isInteger(pick) || !output[pick]) invalid(path);
+    if (!Array.isArray(output) || !Number.isInteger(pick) || !output[pick])
+      throw Object.assign(localizedError("选取项已失效", "Picked item unavailable"),
+        { code: "REFERENCE_UNRESOLVED", details: { path, ref, kind, pick } });
     output = output[pick];
   }
   return output;
@@ -141,6 +154,13 @@ function resolve(value, field, context) {
   const multiple = type.endsWith("s");
   const accepts = shapes[type === "sketches" ? "sketch" : multiple ? type.slice(0, -1) : type];
   const result = [reference(value, context, path)].flat();
+  if (!multiple && result.length > 1 && value?.kind) {
+    const body = context.objects.get(value.ref);
+    const items = Array.isArray(body) ? [] : topologyItems(body, value.kind);
+    throw Object.assign(localizedError("请指定唯一的几何引用", "Select one geometry reference"),
+      { code: "GEOMETRY_SELECTION_AMBIGUOUS", details: { path, ref: value.ref, kind: value.kind, matchCount: result.length,
+        indices: items.length ? result.map(item => items.findIndex(s => s.equals(item))) : [] } });
+  }
   if (!list(result, item => accepts(item) || field.acceptsMesh && shapes.mesh(item)) || (!multiple && result.length !== 1)) invalid(path + " (" + type + ")");
   if (result.length < field.minItems) invalid(path);
   return multiple ? result : result[0];
@@ -183,18 +203,32 @@ export function executeCommand(spec, inputs, context) {
   return result;
 }
 
-export function dependencies(spec, inputs) {
+export function dependencies(spec, inputs, overrides) {
   const features = new Set(), parameters = new Set();
-  function scan(input, geometry) {
-    if (geometry && typeof input === "string" && input.startsWith("@")) features.add(input.slice(1));
+  const links = [];
+  function scan(input, geometry, field, path) {
+    const ref = geometry && (typeof input === "string" && input.startsWith("@") ? input.slice(1) : input?.ref);
+    if (typeof ref === "string") {
+      features.add(ref);
+      links.push({ field, path, ref });
+    }
     if (!input || typeof input !== "object") return;
-    if (input.parameter) parameters.add(input.parameter);
-    if (geometry && typeof input.ref === "string") features.add(input.ref);
-    for (const [key, item] of Object.entries(input)) scan(item, geometry && (Array.isArray(input) || key === "derivedFrom" || key === "newSince"));
+    if (typeof input.parameter === "string") {
+      parameters.add(input.parameter);
+      links.push({ field, path, parameter: input.parameter });
+    }
+    const array = Array.isArray(input);
+    for (const [key, item] of Object.entries(input))
+      scan(item, geometry && (array || key === "derivedFrom" || key === "newSince"), field, [...path, array ? Number(key) : key]);
   }
   for (const { key, type, contract } of spec.fields) {
     if (type === "drawing") validate(inputs[key], contract.schema, key);
-    scan(inputs[key], type === "vector" || !Object.hasOwn(literals, type) && type !== "file" && type !== "drawing");
+    scan(inputs[key], type === "vector" || !Object.hasOwn(literals, type) && type !== "file" && type !== "drawing", key, []);
   }
-  return { features: [...features], parameters: [...parameters] };
+  for (const { field, instance, value } of overrides ?? []) {
+    if (!value?.parameter) continue;
+    parameters.add(value.parameter);
+    links.push({ field, path: [], parameter: value.parameter, override: true, ...(instance && { instance }) });
+  }
+  return { features: [...features], parameters: [...parameters], links };
 }

@@ -138,8 +138,16 @@ export function adjustmentRequest(project, fields, draft, language, commit, inte
   const values = Object.fromEntries(fields.filter(f => f.published).map(f => [f.key, draft[f.id]]));
   const changes = fields.filter(f => !f.published && draft[f.id] !== f.value);
   if (fields[0]?.operation) {
-    const operations = changes.map(f => ({ ...f.operation, value: draft[f.id] === null ? null : draft[f.id] / f.scale }));
-    const summary = panelChangeSummary(changes.map(f => ({ ...f, from: f.value, to: draft[f.id] ?? f.inherited })), language);
+    const operations = changes.map(f => {
+      const value = draft[f.id];
+      return { ...f.operation, value: value === null || value?.parameter ? value : value / f.scale };
+    });
+    const summary = panelChangeSummary(changes.map(f => {
+      const value = draft[f.id];
+      const binding = value?.parameter;
+      const text = binding ? "=" + binding : undefined;
+      return { ...f, from: f.value, to: value ?? f.inherited, ...(binding && { toLabel: { zh: text, en: text } }) };
+    }), language);
     const { partGroup, member, groupSize } = fields[0];
     const scope = groupSize ? language === "zh" ? "整组" : "Group" : member;
     return { method: "execute", args: { ...target, operations, summary: [partGroup, scope, summary].filter(Boolean).join(" · "), commit, scene: !commit } };

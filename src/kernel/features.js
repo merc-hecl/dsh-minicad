@@ -13,6 +13,7 @@ import { lookup } from "./commands.js";
 import { resolveParameters } from "../shared/parameters.js";
 import { effectiveInputs, isDrill, layouts, seedSteps } from "../shared/feature-dimensions.js";
 import { checkDimensions, setDimension } from "./feature-dimensions.js";
+import { featureIssue, parameterIssue, repairInput } from "./feature-repair.js";
 import { readShape, saveShape, values } from "./model.js";
 import { assembly, patchProperties } from "./assembly.js";
 import { setSolidNames } from "./naming.js";
@@ -45,7 +46,6 @@ function updateDefinitions(previous, operations) {
     }
     if (op === "remove_parameter") {
       if (!parameters.delete(id)) missing("parameter", id);
-      metadata.delete(id);
       continue;
     }
     if (op === "rebuild" || op === "properties" || isInspectionEdit(change)) continue;
@@ -73,13 +73,7 @@ function updateDefinitions(previous, operations) {
     if (op === "set_dimension") { setDimension(old, change); continue; }
     if (op === "rename") { old.name = change.name; continue; }
     if (op === "assign") { old.component = change.component; continue; }
-    if (op === "repair") {
-      if (!lookup(old.command).fields.some(field => field.key === change.field)) invalid(change.field);
-      old.inputs = { ...old.inputs, [change.field]: change.value };
-      old.bindings = Object.fromEntries(Object.entries(old.bindings).filter(([key]) => JSON.parse(key)[0].split(".")[0] !== change.field));
-      if (change.field === "file") old.asset = undefined;
-      continue;
-    }
+    if (op === "repair") { repairInput(old, change); continue; }
     if (op === "activate") {
       if (lookup(old.command).output === "selection") invalid(id);
       active = id;
@@ -108,7 +102,12 @@ function updateDefinitions(previous, operations) {
     if (!old && !before && !rollback && lookup(command).output !== "selection") active = id;
   }
   for (const item of features) if (item.component !== "root" && !components.has(item.component)) missing("component", item.component);
-  const resolved = resolveParameters(parameters);
+  let resolved;
+  try { resolved = resolveParameters(parameters); }
+  catch (error) {
+    if (error.details?.path) error.details.issue = parameterIssue(error, previous, operations);
+    throw error;
+  }
   for (const item of resolved) {
     Object.assign(item, metadata.get(item.id));
     item.uid ??= randomUUID();
@@ -194,13 +193,13 @@ function evaluate(options) {
       const { id, command, inputs, bindings } = feature;
       const spec = lookup(command);
       if (spec.mode !== "feature" && spec.output !== "selection") invalid(command);
-      feature.dependencies = dependencies(spec, inputs);
+      feature.dependencies = dependencies(spec, inputs, feature.overrides);
       const parents = feature.dependencies.features;
       for (const ref of parents) if (!signatures.has(ref)) missing("feature", ref);
-      for (const d of feature.overrides ?? []) {
-        const p = d.value?.parameter;
-        if (p && !feature.dependencies.parameters.includes(p)) feature.dependencies.parameters.push(p);
-      }
+      for (const parameter of feature.dependencies.parameters)
+        if (!Object.hasOwn(model.values, parameter))
+          throw Object.assign(localizedError("参数不存在", "Missing parameter", ": " + parameter),
+            { code: "PARAMETER_MISSING", details: { parameter } });
       const overrides = values(feature.overrides ?? [], model.values);
       checkDimensions(feature, currentFeatures, overrides);
       const resolved = values(effectiveInputs(feature), model.values);
@@ -264,12 +263,14 @@ function evaluate(options) {
     } catch (error) {
       const failure = featureError(error, feature, index);
       for (const other of model.features.slice(index + 1)) {
-        try { other.dependencies = dependencies(lookup(other.command), other.inputs); }
-        catch { break; }
+        try { other.dependencies = dependencies(lookup(other.command), other.inputs, other.overrides); }
+        catch { continue; }
       }
       const graph = designGraph(model, "feature:" + feature.id);
       Object.assign(failure.details, { uid: feature.uid, upstream: graph.upstream, downstream: graph.downstream,
         parameters: Object.fromEntries((feature.dependencies?.parameters ?? []).map(id => [id, model.values[id]])) });
+      if (feature.dependencies)
+        failure.details.issue = featureIssue(failure, model, previous, index, objects, graph, operations);
       throw failure;
     }
   }
@@ -278,7 +279,21 @@ function evaluate(options) {
   model.output = available.some(item => item.id === selected) ? selected : available.at(-1)?.id ?? (model.baseRevision ? "base" : undefined);
   model.objects = documentObjects(model, original?.state, previous, objects);
   model.objects = applyProperties(model, operations);
-  return { model, objects, featureChanges: { rebuiltFeatureIds, reusedFeatureIds } };
+  const blocked = model.features.filter(f => !f.deferred && !f.suppressed && f.blockedBy.length)
+    .map(f => ({ id: f.id, name: f.name, blockedBy: f.blockedBy }));
+  const edits = operations.filter(op => op.op === "repair" || op.op === "set_dimension").map(op => {
+    const { id, field, path, instance, value } = op;
+    const owner = currentFeatures.get(id);
+    const old = prior.get(id);
+    const members = [owner, old].map(f => f?.instances ?? f?.outputs);
+    const memberIndex = instance && members.map(list => list?.findIndex(m => m.uid === instance)).find(i => i >= 0);
+    const target = { id, name: owner?.name ?? old?.name ?? id, field, ...(path?.length && { path }),
+      ...(instance && { instance, memberIndex }) };
+    if (op.op === "set_dimension") return { ...target, op: op.op, value };
+    const source = typeof value === "string" ? value : value?.ref;
+    return { ...target, op: op.op, source, kind: value?.kind, index: value?.index ?? value?.item, parameter: value?.parameter };
+  });
+  return { model, objects, featureChanges: { rebuiltFeatureIds, reusedFeatureIds, blocked, edits } };
 }
 
 export function editDirectMetadata(state, shape, operations) {

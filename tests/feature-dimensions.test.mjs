@@ -1,12 +1,8 @@
 import { test } from "node:test";
+import { readFile } from "node:fs/promises";
+import { fixture } from "./feature-fixture.mjs";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { join } from "node:path";
-import { tmpdir } from "node:os";
 import * as cad from "@classcad/smlibwasm";
-import { createWorkspace } from "dsh-minicad/workspace";
-import { createCadTools } from "dsh-minicad/tools";
-import { Store } from "../src/kernel/store.js";
 import { effectiveInputs, sketchEdits } from "../src/shared/feature-dimensions.js";
 import { adjustmentRequest, featureFields } from "../src/shared/parameter-panel.js";
 
@@ -18,17 +14,6 @@ const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-5, a + " vs " + b);
 const holes = async (workspace, runId) => (await workspace.geometry("holes", {}, runId)).items;
 const sorted = items => items.map(h => Number(h.hole.diameter.toFixed(6))).sort((a, b) => a - b);
 const grid = { body: "@stock", xCount: 2, yCount: 2, xSpacing: bind("pitch"), ySpacing: 34, diameter: bind("common") };
-
-async function fixture(t) {
-  const dir = await mkdtemp(join(tmpdir(), "minicad-dimensions-"));
-  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 3 }));
-  const project = await new Store(dir).dispatch("create", { sessionId: "editor" });
-  const call = (name, args) => new Store(dir).dispatch(name, { projectId: project.id, ...args });
-  const open = expectedRevision => createWorkspace(call, { modelFile: project.modelFile, expectedRevision });
-  const tools = new Map(createCadTools(call, async () => project).map(tool => [tool.name, tool]));
-  const invoke = (name, args) => tools.get(name).execute(args, { agent: { id: "next" } });
-  return { start: open(0), open, invoke, call };
-}
 
 async function plate(workspace, length, corner, extra) {
   const all = await holes(workspace);

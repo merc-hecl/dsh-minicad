@@ -53,7 +53,7 @@ export function designGraph(model, root, state) {
     nodes.push({ key, kind, id, uid: uid ?? key, name, state, properties: model.properties?.[uid] });
     return key;
   };
-  const link = (from, to, relation) => edges.push({ from, to, relation });
+  const link = (from, to, relation, inputs) => edges.push({ from, to, relation, ...(inputs?.length && { inputs }) });
   if (model.baseRevision) add("feature", "base", model.baseUid, "base");
   for (const p of model.parameters) {
     const key = add("parameter", p.id, p.uid, p.id);
@@ -65,10 +65,10 @@ export function designGraph(model, root, state) {
   const outputs = Map.groupBy(objects, item => item.ref);
   for (const f of model.features) {
     const key = add("feature", f.id, f.uid, f.name, f.suppressed ? "suppressed" : f.deferred ? "deferred" : f.blockedBy?.length ? "blocked" : "active");
-    Object.assign(nodes.at(-1), { command: f.command, fingerprint: f.fingerprint });
+    Object.assign(nodes.at(-1), { command: f.command, fingerprint: f.fingerprint, blockedBy: f.blockedBy });
     if (f.component !== "root") link("component:" + f.component, key, "contains");
     for (const ref of f.dependencies?.features ?? []) {
-      link("feature:" + ref, key, "input");
+      link("feature:" + ref, key, "input", f.dependencies.links?.filter(input => input.ref === ref));
       const selected = new Set(Object.entries(f.bindings).filter(([path]) => {
         const [, source, kind] = JSON.parse(path);
         return source === ref && kind === "item";
@@ -83,7 +83,8 @@ export function designGraph(model, root, state) {
       link("feature:" + trace.ref, topology, trace.mode);
       link(topology, key, "selection");
     }
-    for (const p of f.dependencies?.parameters ?? []) link("parameter:" + p, key, "dimension");
+    for (const p of f.dependencies?.parameters ?? [])
+      link("parameter:" + p, key, "dimension", f.dependencies.links?.filter(input => input.parameter === p));
   }
   for (const item of objects) {
     const key = add("object", item.id, item.id, item.name);

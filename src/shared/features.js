@@ -30,7 +30,10 @@ export const featureOperationsSchema = {
     object({ op: { const: "assign" }, id: text, component: text }),
     object({ op: { const: "rename" }, id: text, name: text }),
     object({ op: { const: "roll" }, id: text }, ["op"]),
-    object({ op: { const: "repair" }, id: text, field: text, value: {} }),
+    object({ op: { const: "repair" }, id: text, field: text,
+      path: { type: "array", items: { anyOf: [text, { type: "integer", minimum: 0 }] },
+        description: "Path within field, e.g. [1] for the second reference in edges. Omit to replace the full input." },
+      value: {} }, ["op", "id", "field", "value"]),
     byId("remove_feature"),
     byId("activate"),
     byId("rebind"),
@@ -39,6 +42,16 @@ export const featureOperationsSchema = {
     object({ op: { const: "rebuild" } }),
   ] },
 };
+export const repairsSchema = {
+  type: "array", minItems: 1, items: { anyOf: featureOperationsSchema.items.anyOf.filter(schema =>
+    ["repair", "set_dimension", "move", "set_parameter"].includes(schema.properties.op.const)) },
+};
+
+export function withRepairs(request, repairs) {
+  const { method, args } = request;
+  const key = method === "execute" ? "operations" : "repairs";
+  return { method, args: { ...args, [key]: [...(args[key] ?? []), ...repairs] } };
+}
 export function readFeatureOperations(op) {
   const schemas = featureOperationsSchema.items.anyOf;
   const operations = schemas.map(schema => schema.properties.op.const);

@@ -18,7 +18,7 @@ import { apiTopics } from "../kernel/api.js";
 import { jsonValue } from "../kernel/files.js";
 import { parameterPanelSchema } from "../shared/parameter-panel.js";
 import { relationshipKinds, relationshipOperationsSchema } from "../shared/relationships.js";
-import { batchSchema, featureOperationsSchema, readFeatureOperations, requestsSchema } from "../shared/features.js";
+import { batchSchema, featureOperationsSchema, readFeatureOperations, repairsSchema, requestsSchema } from "../shared/features.js";
 import { modelingPrompt } from "./prompts.js";
 import { drawingSchema, dragSchema, sketchContract } from "../shared/sketch.js";
 export const inject = ["tools", "minicad", "systemPrompt"];
@@ -120,7 +120,7 @@ export function createCadTools(dispatch, projectForSession, ctx) {
       diagnostics: result.diagnostics };
   };
   const readRelationships = call("relationships");
-  const adjustment = schema({ ...target, panelId: string, values: parameters, summary,
+  const adjustment = schema({ ...target, panelId: string, values: parameters, summary, repairs: repairsSchema,
     language: { type: "string", enum: ["zh", "en"] } }, ["modelFile", "expectedRevision", "panelId", "values"]);
   register("cad_read_panel",
     "Read a saved parameter panel at the current head. parameterPanel is null or includes id, fields, values keyed by field key, recipe, bindings and checks. Use its id as panelId and supply the complete values object when adjusting.",
@@ -230,6 +230,7 @@ export function createCadTools(dispatch, projectForSession, ctx) {
     schema({ modelFile, revision: savedRevision, runId: string }, ["modelFile"]), call("document"),
   );
   register("cad_graph",
+    "Input and dimension edges include inputs with a field, nested path and any override instance. Blocked features identify their direct blockers with blockedBy. " +
     "Query engineering nodes and dependency edges. Optional root is a UID or parameter:id, component:id, feature:id, object:id or part:id. Returns upstream and downstream closure. For parameter roots, dependentParts lists assembly members using that parameter. Trial review.parts lists changes to measured part properties.",
     schema({ modelFile, revision: savedRevision, runId: string, root: string }, ["modelFile"]), call("graph"));
   register("cad_workspace",
@@ -252,13 +253,14 @@ export function createCadTools(dispatch, projectForSession, ctx) {
     "Update the session’s private scene without changing the user’s view or the revision. patch accepts active and isolate (object IDs or null), visibility (object ID to boolean), component, editing (feature ID or null), selection (array of {object,kind:'edges'|'faces',index} with object-local indices).",
     schema({ ...target, patch: parameters }), call("set_context"));
   register("cad_validate",
-    "Evaluate feature operations and checks without writing history. Returns actual rebuild impact, output, metrics and validation. On failure inspect details.featureId, issues or reference candidates.",
-    schema({ ...target, operations: featureOperationsSchema, checks: checksSchema }, ["modelFile", "expectedRevision", "operations"]),
+    "Evaluate feature operations and checks without writing history. With diagnose:true, a failed dependency or rebuild returns valid:false and issue with the input path, causes, affected features, dimensions and repair choices. Append the selected choice.operations to the original operations and validate again. Success includes featureChanges and blocked dependents.",
+    schema({ ...target, operations: featureOperationsSchema, checks: checksSchema, diagnose: { type: "boolean" } }, ["modelFile", "expectedRevision", "operations"]),
     call("validate_commands"));
   register("cad_undo", "Move to the parent revision. Keep the branch available for redo.", schema(target), call("undo"));
   register("cad_redo", "Reapply the last undone revision.", schema(target), call("redo"));
   register(
     "cad_execute",
+    "On a feature failure, details.issue.choices contains repair operations to append to the same edit for a new preview. " +
     "Use set_dimension with id, field and optional instance from cad_trace.dimensions. A number or {parameter} overrides that scope, null restores inheritance. " +
     "Execute shared commands atomically. Supply operations for modeling OR requests for queries and exports (optional candidate runId). Use set_parameter with a number or {expression:'width / 2'}. Command bounds still apply. set_parameter accepts unit and properties. Patch direct or parametric objects with {op:'properties',object:'part:rail',properties:{material:'40Cr',code:'GR-01'}}. Use an id from cad_document.objects or a graph key. Null clears a field. Topology inputs support {ref,kind,derivedFrom:source} or newSince:source; source is a feature or topology reference. An array instance may be addressed by object UID instead of item index. Example operations: [{op:'upsert',id:'rim',name:'Rim',command:'sketch.circle',inputs:{radius:8}},{op:'upsert',id:'boss',name:'Boss',command:'part.extrude',inputs:{profile:'@rim',height:4}}]. Features reference earlier objects, @base references the pinned input model. New features become active unless inserted before another. Use activate to change output. Suppress blocks dependents. Use repair with id, field and value to replace a failed reference. Use component to create or rename a group, assign to move a feature, roll with id to pause after a feature and insert there, roll without id to resume. Include summary for writes. Use commit:false for a candidate, cad_commit to publish. Example requests: [{command:'measure.volume',inputs:{body:'@boss'}}].",
     schema({ ...readTarget, ...buildOptions, operations: featureOperationsSchema, requests: requestsSchema, summary }, ["modelFile", "expectedRevision"]),

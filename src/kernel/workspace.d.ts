@@ -1,5 +1,25 @@
 export type Operation = { op: string; [field: string]: unknown };
 export type DimensionEdit = { op: "set_dimension"; id: string; field: string; instance?: string; value: number | { parameter: string } | null };
+export type InputRepair = { op: "repair"; id: string; field: string; path?: (string | number)[]; value: unknown };
+export type RepairChoice = {
+    kind: "move" | "source" | "geometry" | "member" | "inherit" | "transfer" | "restore" | "parameter";
+    name?: string; index?: number; type?: string; center?: number[]; operations: Operation[];
+};
+export type FeatureIssue = {
+    code: string; message: { zh: string; en: string }; featureId?: string; index?: number; command?: string; name: string;
+    input?: { field: string; path: (string | number)[]; ref?: string; parameter?: string; override?: boolean; instance?: string };
+    parameter?: string; instance?: string; memberIndex?: number; thickness?: number; causes: string[]; affected: { id: string; name: string }[];
+    choices: RepairChoice[]; dimensions: DimensionTrace[];
+};
+export type BlockedFeature = { id: string; name: string; blockedBy: string[] };
+export type FeatureEdit = { id: string; name: string; field: string } & (
+    { op: "set_dimension"; value: DimensionEdit["value"]; instance?: string; memberIndex?: number } |
+    { op: "repair"; path?: (string | number)[]; source?: string; kind?: string; index?: number; parameter?: string }
+);
+export type Diagnosis = { committed: false; modelFile: string; head: number } & (
+    { valid: false; issue: FeatureIssue } |
+    { valid: true; output: string; review: ChangeReview; featureChanges: { rebuiltFeatureIds: string[]; reusedFeatureIds: string[]; blocked: BlockedFeature[]; edits: FeatureEdit[] } }
+);
 export type DimensionTrace = {
     id: string; field: string; kind: string; type: "number" | "int"; unit?: string; instance?: string;
     value: number; binding?: string; overridden: boolean; base: number; parameter?: string;
@@ -58,6 +78,8 @@ export type DesignObject = {
 };
 export type PartMetrics = { size: number[]; center: number[]; volume: number; faceCount: number };
 export type ChangeReview = {
+    edits?: FeatureEdit[];
+    blocked?: BlockedFeature[];
     baseRevision: number; size?: number[]; previousSize?: number[]; volume?: number | null; volumeDelta?: number; rebuilt?: number; reused?: number;
     adjustments?: { key: string; label: { zh: string; en: string }; from: number | string | boolean; to: number | string | boolean; unit?: string }[];
     parameters: { id: string; label?: string | { zh: string; en: string }; unit?: string; from: number; to: number }[];
@@ -87,8 +109,8 @@ export interface Workspace {
     setContext(patch: object): Promise<object>;
     readPanel(): Promise<PanelResult & { parameterPanelRecipes: string[]; parameterPanel: (Panel & PanelDefinition & { values: PanelValues; recipe: string; baseRevision: number }) | null }>;
     publishPanel(panel: PanelDefinition): Promise<PanelResult>;
-    previewPanel(panelId: string, values: PanelValues, summary?: string): Promise<Trial>;
-    applyPanel(panelId: string, values: PanelValues, summary?: string): Promise<Workspace>;
+    previewPanel(panelId: string, values: PanelValues, summary?: string, repairs?: Operation[]): Promise<Trial>;
+    applyPanel(panelId: string, values: PanelValues, summary?: string, repairs?: Operation[]): Promise<Workspace>;
     geometry(kind: string, selector?: object, runId?: string): Promise<{ items: object[] }>;
     trace(reference: string, runId?: string): Promise<GeometryTrace>;
     fit(pairs: { from: string; to: string }[], tolerance?: number, runId?: string): Promise<{ items: object[] }>;
@@ -104,6 +126,7 @@ export interface Workspace {
     editDirect(operations: Operation[], summary: string, checks?: Check[], parameters?: object): Promise<Workspace>;
     editRelationships(operations: Operation[], summary: string, checks?: Check[]): Promise<Workspace>;
     validate(operations: Operation[], checks?: Check[]): Promise<object>;
+    diagnose(operations: Operation[], checks?: Check[]): Promise<Diagnosis>;
     trial(operations: Operation[], checks?: Check[]): Promise<Trial>;
     trialBuild(source: string, options?: BuildOptions): Promise<Trial>;
     trialImport(file: string, metadataFile?: string, checks?: Check[]): Promise<Trial>;

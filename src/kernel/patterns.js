@@ -21,13 +21,13 @@ function members(args, context) {
     return JSON.stringify([i % args.xCount, Math.floor(i / args.xCount)]);
   });
   const items = matchMembers(feature.uid + (drill ? ":hole" : ""), drill ? feature.instances : feature.outputs, keys, []);
-  for (const { instance } of overrides) {
+  for (const { instance, field } of overrides) {
     if (!instance) continue;
     const member = items.find(item => item.uid === instance);
     if (member && keys.indexOf(member.key) === keys.lastIndexOf(member.key)) continue;
     throw Object.assign(localizedError("局部尺寸对应的实例已移除或位置重复，请先恢复继承",
       "Overridden instance missing or duplicated. Restore inheritance first"), {
-      code: "INSTANCE_MISSING", details: { instance, available: items.map(item => item.uid) },
+      code: "INSTANCE_MISSING", details: { instance, field, available: items.map(item => item.uid) },
     });
   }
   if (drill) feature.instances = items;
@@ -58,19 +58,19 @@ function cutter(inputs, thickness, span) {
   const radius = diameter / 2;
   const length = depth ?? span;
   if (!(diameter > 0) || !(length > 0) || depth != null && depth >= thickness - 1e-7)
-    holeError("孔径或盲孔深度无效", "Invalid diameter or blind hole depth", { diameter, depth, thickness });
+    holeError("孔径或盲孔深度无效", "Invalid diameter or blind hole depth", { field: diameter > 0 ? "depth" : "diameter", diameter, depth, thickness });
   const bore = boreDiameter != null || boreDepth != null;
   const sink = sinkDiameter != null || angle != null;
   const limit = Math.min(thickness, length);
   if (bore) {
     if (sink || !(boreDiameter > diameter && boreDepth > 0 && boreDepth < limit))
-      holeError("柱形沉孔尺寸无效", "Invalid counterbore dimensions", { boreDiameter, boreDepth, diameter, limit });
+      holeError("柱形沉孔尺寸无效", "Invalid counterbore dimensions", { field: boreDiameter > diameter ? "boreDepth" : "boreDiameter", boreDiameter, boreDepth, diameter, limit });
     return cad.CounterBoreHole(radius, boreDiameter / 2, boreDepth, length);
   }
   if (sink) {
     const h = (sinkDiameter - diameter) / (2 * Math.tan(angle * Math.PI / 360));
     if (!(sinkDiameter > diameter && angle > 0 && angle < 180 && h < limit))
-      holeError("锥形沉孔尺寸无效", "Invalid countersink dimensions", { sinkDiameter, diameter, angle, limit });
+      holeError("锥形沉孔尺寸无效", "Invalid countersink dimensions", { field: sinkDiameter > diameter ? "angle" : "sinkDiameter", sinkDiameter, diameter, angle, limit });
     return cad.CounterSinkHole(radius, sinkDiameter / 2, length, angle);
   }
   return cad.Hole(radius, length);
@@ -102,7 +102,11 @@ export function drill(args, context) {
     const span = hits.at(-1).distance - offset + 1;
     const frame = new cad.Plane(entry.point, basis.xDir, basis.zDir);
     if (member) member.position = [...entry.point];
-    return cutter(inputs, thickness, span).on(frame);
+    try { return cutter(inputs, thickness, span).on(frame); }
+    catch (error) {
+      if (member && error.code === "INVALID_HOLE") error.details.instance = member.uid;
+      throw error;
+    }
   });
   const result = body.cut(tools);
   const faces = result.faces();
