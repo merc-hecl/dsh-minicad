@@ -4,10 +4,11 @@ import { localizedError } from "../shared/errors.js";
 import { bindReference, topologyItems } from "./inspection.js";
 import { editFeatures } from "./features.js";
 import { lookup } from "./commands.js";
+import { dimensionSource, effectiveDimensions, effectiveInputs, isDrill, isPattern, layouts, refId } from "../shared/feature-dimensions.js";
+import { traceDimensions } from "./feature-dimensions.js";
+import { traceSketch } from "./sketch-trace.js";
 
-const copies = new Set(["part.translate", "part.rotate", "part.scale", "part.mirror",
-  "part.polar", "part.locations", "part.grid", "part.hex"]);
-const patterns = new Set(["part.polar", "part.locations", "part.grid", "part.hex"]);
+const copies = new Set(["part.translate", "part.rotate", "part.scale", "part.mirror"]);
 const bools = new Set(["part.cut", "part.fuse", "part.intersect", "part.merge"]);
 
 function replayMatches(original, candidates) {
@@ -29,8 +30,7 @@ function inputs(feature) {
   return [...refs];
 }
 
-function tracePath(features, objects, item) {
-  const picked = new cad.ShapeList(item);
+function tracePath(features, objects, picked) {
   const matched = new Set();
   for (const feature of features) {
     const parts = [objects.get(feature.id)].flat().filter(s => s instanceof cad.Part);
@@ -43,14 +43,19 @@ function tracePath(features, objects, item) {
     if (!f || roles.has(id)) return;
     roles.set(id, role);
     const parents = inputs(f);
-    if (copies.has(f.command) || role === "input" && bools.has(f.command)) {
+    if (copies.has(f.command) || isPattern(f.command) || role === "input" && bools.has(f.command)) {
       for (const ref of parents) include(ref, "input");
     }
     for (const parent of parents)
       if (ids.get(parent)?.command.startsWith("sketch.")) include(parent, "profile");
+    for (const key of ["plane", "axis", "origin", "normal", "direction"]) {
+      const parent = refId(f.inputs[key]);
+      if (ids.get(parent)?.command.startsWith("datum.")) include(parent, "datum");
+    }
   }
   for (const f of features) {
     if (!matched.has(f.id) || f.command === "select.colored" || f.command === "part.compound") continue;
+    if (isDrill(f.command) && !picked.derivedFrom(objects.trace.get(f.id).tools).length) continue;
     const prior = inputs(f).filter(id => matched.has(id));
     const base = typeof f.inputs.body === "string" ? f.inputs.body.slice(1) : f.inputs.body?.ref;
     if (!prior.length) include(f.id, "origin");
@@ -60,10 +65,67 @@ function tracePath(features, objects, item) {
   return roles;
 }
 
-function originDetails(model, roles) {
+function unwrapCopies(features, objects, picked) {
+  const transforms = [];
+  for (let i = features.length - 1; i >= 0; i--) {
+    const f = features[i];
+    if (!copies.has(f.command)) continue;
+    const output = objects.get(f.id);
+    if (!(output instanceof cad.Part) || !picked.derivedFrom(output).length) continue;
+    const { args } = objects.trace.get(f.id);
+    const kind = picked[0] instanceof cad.Face ? "faces" : "edges";
+    const matched = output[kind]().filter(s => picked.derivedFrom(s).length);
+    if (matched.length !== 1) break;
+    const { by, axis, angle, plane, origin, factor } = args;
+    const item = matched[0];
+    const source = f.command === "part.translate" ? item.translate(...by.map(n => -n))
+      : f.command === "part.rotate" ? item.rotate(axis, -angle)
+      : f.command === "part.scale" ? item.scale(1 / factor, origin) : item.mirror(plane);
+    const matches = replayMatches(source, args.body[kind]());
+    if (matches.length !== 1) break;
+    picked = new cad.ShapeList(matches[0]);
+    transforms.push(f.id);
+  }
+  return { picked, transforms };
+}
+
+function locations(features, objects, roles, picked) {
+  const matches = [];
+  for (const f of features) {
+    if (!roles.has(f.id) || !layouts.has(f.command)) continue;
+    const holes = isDrill(f.command);
+    const members = holes ? f.instances : f.outputs;
+    const bodies = holes ? objects.trace.get(f.id).tools : objects.get(f.id);
+    for (const [index, shape] of bodies.entries()) {
+      if (!picked.derivedFrom(shape).length) continue;
+      matches.push({ featureId: f.id, index, count: members.length, ...members[index] });
+    }
+  }
+  return matches;
+}
+
+function primaryField(feature, picked, objects) {
+  if (!feature) return;
+  if (feature.command === "part.box") {
+    const face = picked[0] instanceof cad.Face;
+    const body = objects.get(feature.id);
+    const source = (face ? body.faces() : body.edges()).filter(item => picked.derivedFrom(item).length);
+    if (source.length !== 1) return;
+    const axis = face ? source[0].normalAt() : source[0].direction;
+    return ["length", "width", "height"][[...axis].findIndex(v => Math.abs(v) > 0.999999)];
+  }
+  if (feature.command === "part.cylinder") return ["plane", "line"].includes(picked[0].geomType) ? "height" : "radius";
+}
+
+function originDetails(model, roles, instance, sketch) {
   const parameters = new Map(model.parameters.map(p => [p.id, p]));
+  const byId = new Map(model.features.map(f => [f.id, f]));
+  const pattern = byId.get(instance?.featureId);
+  const source = pattern && dimensionSource(pattern, byId);
+  const patch = pattern && effectiveDimensions(pattern, instance.uid);
   const parameterIds = new Set();
   const features = [];
+  const dimensions = [];
   for (const f of model.features) {
     const role = roles.get(f.id);
     if (!role || f.command === "select.colored") continue;
@@ -73,15 +135,25 @@ function originDetails(model, roles) {
       if (value.parameter) ids.add(value.parameter);
       else Object.values(value).forEach(collect);
     }
-    collect(f.inputs);
-    if (!copies.has(f.command) || patterns.has(f.command)) for (const id of ids) parameterIds.add(id);
+    const profile = sketch?.featureId === f.id ? sketch : undefined;
+    const args = { ...effectiveInputs(f) };
+    if (f === pattern && layouts.get(f.command) === "locations") args.points = [args.points[instance.index]];
+    if (profile) collect(profile.constraints);
+    else if (f === source) collect({ ...args, ...patch });
+    else collect(args);
+    if (!copies.has(f.command)) for (const id of ids) parameterIds.add(id);
+    if (f === pattern && source)
+      dimensions.push(...traceDimensions(f, source, instance, undefined, model.values));
+    else if (!layouts.has(f.command) && f !== source && (profile || role === "origin" && !sketch))
+      dimensions.push(...traceDimensions(f, f, undefined, profile, model.values));
     const spec = lookup(f.command);
-    features.push({ id: f.id, name: f.name, command: f.command, label: spec.label, role, parameterIds: [...ids] });
+    const references = Object.fromEntries(["plane", "face", "axis", "origin", "normal", "direction", "xDir"].filter(k => args[k] != null).map(k => [k, args[k]]));
+    features.push({ id: f.id, name: f.name, command: f.command, label: spec.label, role, parameterIds: [...ids], references });
   }
   for (const id of parameterIds)
     for (const dep of parameters.get(id)?.dependencies ?? []) parameterIds.add(dep);
   const independent = [...parameterIds].filter(id => Number.isFinite(parameters.get(id)?.definition));
-  return { features, parameterIds: [...parameterIds], independent };
+  return { features, parameterIds: [...parameterIds], independent, dimensions, instance, sketch };
 }
 
 export function traceGeometry(options, shape, reference, scope, revision) {
@@ -93,19 +165,39 @@ export function traceGeometry(options, shape, reference, scope, revision) {
   const member = state.parts?.find(p => index >= p[prefix + "Start"] && index < p[prefix + "Start"] + p[prefix + "Count"]);
   const object = designObjects(state).find(o => o.ref === (state.featureModel?.output ?? "base") &&
     (member ? o.partId === member.id : o.item == null));
-  const result = { reference, kind, objectId: object?.id, partId: member?.id, features: [], parameterIds: [], independent: [] };
+  const result = { reference, kind, objectId: object?.id, partId: member?.id, features: [], parameterIds: [], independent: [], dimensions: [] };
   if (!object || !state.featureModel || object.type !== "Part") return { ...result, status: "untracked" };
   return cad.scope(() => {
     // SMP snapshots preserve geometry but lose the kernel's operation history.
-    const { objects, featureModel } = editFeatures({ ...options, operations: [{ op: "rebuild" }] });
+    const { objects, featureModel } = editFeatures({ ...options, trace: true, operations: [{ op: "rebuild" }] });
     const output = objects.get(featureModel.output);
     const body = member ? output[object.item] : output;
     const matches = replayMatches(topologyItems(shape, kind)[index], topologyItems(body, kind));
     if (matches.length !== 1) return { ...result, status: matches.length ? "ambiguous" : "unresolved" };
     const features = featureModel.features.filter(f => object.featureIds.includes(f.id) && objects.has(f.id));
-    const roles = tracePath(features, objects, matches[0]);
+    const item = matches[0];
+    let picked = new cad.ShapeList(item);
+    if (item instanceof cad.Edge && item.geomType === "circle") {
+      const walls = body.faces().filter(f => ["cylinder", "cone"].includes(f.geomType) && f.edges().some(e => e.equals(item)));
+      if (walls.length === 1) picked = new cad.ShapeList(walls[0]);
+    }
+    const unwrapped = unwrapCopies(features, objects, picked);
+    picked = unwrapped.picked;
+    const roles = tracePath(features, objects, picked);
+    for (const id of unwrapped.transforms) roles.set(id, "operation");
     const origins = [...roles.values()].filter(role => role === "origin").length;
-    return { ...result, status: !origins ? "unresolved" : origins > 1 ? "ambiguous" : "resolved",
-      ...originDetails(featureModel, roles) };
+    const instances = locations(features, objects, roles, picked);
+    const profile = features.find(f => roles.has(f.id) && f.command === "sketch.constrained");
+    const placement = profile && features.find(f => roles.has(f.id) && f.command === "sketch.onPlane" && refId(f.inputs.profile) === profile.id);
+    const sketch = profile && traceSketch(profile, objects, picked[0], placement);
+    const ambiguous = origins > 1 || instances.length > 1;
+    const details = originDetails(featureModel, roles, instances.length === 1 ? instances[0] : undefined, sketch);
+    if (ambiguous || !origins) return { ...result, ...details, instance: undefined, dimensions: [],
+      status: ambiguous ? "ambiguous" : "unresolved" };
+    const origin = features.find(f => roles.get(f.id) === "origin");
+    if (isDrill(origin.command)) details.placement = objects.trace.get(origin.id).placement;
+    const primary = primaryField(origin, picked, objects);
+    if (primary) details.dimensions.sort((a, b) => Number(b.field === primary) - Number(a.field === primary));
+    return { ...result, ...details, status: "resolved" };
   });
 }

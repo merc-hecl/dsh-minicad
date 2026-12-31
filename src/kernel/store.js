@@ -109,8 +109,8 @@ function buildValidation(api, shape, args, scope, revision) {
 
 function metricComparison(base, target) {
   const before = base.featureModel?.values ?? {}, after = target.featureModel?.values ?? {};
-  const definitions = state => new Map(state.featureModel?.features.map(({ id, name, command, inputs, suppressed }) =>
-    [id, { name, command, inputs, suppressed }]));
+  const definitions = state => new Map(state.featureModel?.features.map(({ id, name, command, inputs, overrides, suppressed }) =>
+    [id, { name, command, inputs, overrides: overrides ?? [], suppressed }]));
   const previous = definitions(base), next = definitions(target);
   const features = [...new Set([...previous.keys(), ...next.keys()])].filter(id =>
     !isDeepStrictEqual(previous.get(id), next.get(id))).map(id => ({

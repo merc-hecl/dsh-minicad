@@ -1,5 +1,6 @@
 import { designObjects } from "../shared/design.js";
 import { dimensionNames } from "../shared/dimensions.js";
+import { dimensionSource, effectiveDimensions, effectiveInputs, isDrill, layouts } from "../shared/feature-dimensions.js";
 
 function dimensions(part) {
   if (!part) return null;
@@ -28,17 +29,30 @@ function holePatterns(model) {
   const features = new Map(model?.features.map(f => [f.id, f]));
   const value = field => field?.parameter ? model.values[field.parameter] : field;
   const results = [];
-  if (!model?.features.some(f => f.command === "part.polar")) return results;
+  if (!model?.features.some(f => layouts.get(f.command) === "polar")) return results;
   const output = new Set(designObjects({ featureModel: model }).filter(o => o.ref === model.output).flatMap(o => o.featureIds));
   for (const f of features.values()) {
-    if (f.command !== "part.polar" || !output.has(f.id) || f.suppressed || f.deferred || f.blockedBy.length) continue;
-    const { body, count, radius } = f.inputs;
-    const seed = features.get(typeof body === "string" ? body.slice(1) : body.ref);
-    if (!["part.hole", "part.counterbore", "part.countersink"].includes(seed?.command) || value(count) < 2) continue;
-    const diameter = 2 * value(seed.inputs.sinkRadius ?? seed.inputs.boreRadius ?? seed.inputs.radius);
-    const pitch = 2 * Math.abs(value(radius)) * Math.sin(Math.PI / value(count));
-    if (Number.isFinite(diameter) && Number.isFinite(pitch))
-      results.push({ featureId: f.id, name: f.name, diameter, pitch, clearance: pitch - diameter });
+    if (layouts.get(f.command) !== "polar" || !output.has(f.id) || f.suppressed || f.deferred || f.blockedBy.length) continue;
+    const { count, radius } = f.inputs;
+    const seed = dimensionSource(f, features);
+    const drill = isDrill(f.command);
+    if (value(count) < 2 || !drill && !["part.hole", "part.counterbore", "part.countersink"].includes(seed?.command)) continue;
+    const base = effectiveInputs(seed);
+    const members = drill ? f.instances : f.outputs;
+    const diameters = members.map(member => {
+      const d = { ...base, ...effectiveDimensions(f, member.uid) };
+      return drill ? value(d.sinkDiameter ?? d.boreDiameter ?? d.diameter) : 2 * value(d.sinkRadius ?? d.boreRadius ?? d.radius);
+    });
+    const spacing = 2 * Math.abs(value(radius)) * Math.sin(Math.PI / value(count));
+    let minimum;
+    for (const [i, diameter] of diameters.entries()) {
+      const j = (i + 1) % members.length;
+      const pitch = drill ? Math.hypot(...members[i].position.map((n, k) => n - members[j].position[k])) : spacing;
+      const clearance = pitch - (diameter + diameters[j]) / 2;
+      if (!minimum || clearance < minimum.clearance)
+        minimum = { diameter, otherDiameter: diameters[j], pitch, clearance };
+    }
+    if (Number.isFinite(minimum?.clearance)) results.push({ featureId: f.id, name: f.name, ...minimum });
   }
   return results;
 }

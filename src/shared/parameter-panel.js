@@ -2,7 +2,7 @@ import { object, text, operationsSchema, checksSchema, validate } from "./cad-sc
 import { localizedError } from "./errors.js";
 import { relationshipKinds, relationshipUpdatesSchema } from "./relationships.js";
 import { featurePanelSchema } from "./features.js";
-import { intersectLimits, validDimension } from "./dimensions.js";
+import { intersectLimits, numericRules, validDimension } from "./dimensions.js";
 
 const label = object({ zh: text, en: text });
 const recipes = ["operations", "relationshipOperations", "featureOperations", "source"];
@@ -98,10 +98,52 @@ export function adjustmentFields(project) {
   return fields;
 }
 
+const dimensionLabels = {
+  diameter: ["直径", "Diameter"], radius: ["半径", "Radius"], depth: ["孔深", "Depth"],
+  boreDiameter: ["沉孔直径", "Counterbore diameter"], boreDepth: ["沉孔深度", "Counterbore depth"],
+  sinkDiameter: ["锥口直径", "Countersink diameter"], angle: ["角度", "Angle"],
+  x: ["X 坐标", "X position"], y: ["Y 坐标", "Y position"], dx: ["水平距离", "Horizontal distance"],
+  dy: ["竖直距离", "Vertical distance"], distance: ["距离", "Distance"], length: ["长度", "Length"],
+  width: ["宽度", "Width"], height: ["高度", "Height"], thickness: ["厚度", "Thickness"],
+  wallThickness: ["壁厚", "Wall thickness"], sides: ["边数", "Sides"], bottomRadius: ["底面半径", "Bottom radius"],
+  topRadius: ["顶面半径", "Top radius"], majorRadius: ["主半径", "Major radius"], minorRadius: ["截面半径", "Minor radius"],
+};
+
+export function featureFields(trace, scope) {
+  const single = scope === "instance";
+  const tool = trace.features.some(f => ["part.hole", "part.counterbore", "part.countersink"].includes(f.command));
+  return trace.dimensions.filter(d => d.instance || !single && !trace.sketch?.group).map(d => {
+    const owner = trace.features.find(f => f.id === d.id);
+    const target = single ? d : d.group ?? d;
+    const instance = single ? d.instance : undefined;
+    const operation = { op: "set_dimension", id: d.id, field: d.field, ...(instance && { instance }) };
+    const diameter = tool && ["radius", "sinkRadius", "boreRadius"].includes(d.kind);
+    const scale = diameter ? 2 : 1;
+    const key = diameter ? d.kind === "radius" ? "diameter" : d.kind.replace("Radius", "Diameter") : d.kind;
+    const [zh, en] = trace.placement && ["x", "y"].includes(key)
+      ? [key.toUpperCase() + " 偏移", key.toUpperCase() + " offset"] : dimensionLabels[key] ?? [key, key];
+    const suffix = trace.dimensions.filter(item => item.kind === d.kind).length > 1 ? " · " + d.field : "";
+    const label = { zh: zh + suffix, en: en + suffix };
+    const member = trace.instance ? "#" + (trace.instance.index + 1) : instance;
+    return { ...numericRules(owner.command, d.kind), id: JSON.stringify([d.id, d.field, instance]), key: d.field,
+      type: d.type === "int" ? "integer" : "number", value: target.value * scale, operation, scale,
+      inherited: (single ? d.group.value : d.base) * scale, overridden: target.overridden, binding: target.binding,
+      member: single ? member : undefined, groupSize: !single ? d.group : undefined,
+      label, unit: d.unit, parameterIds: [], partGroup: owner.name };
+  });
+}
+
 export function adjustmentRequest(project, fields, draft, language, commit, interactive) {
   const target = { projectId: project.id, modelFile: project.modelFile, expectedRevision: project.head };
   const values = Object.fromEntries(fields.filter(f => f.published).map(f => [f.key, draft[f.id]]));
   const changes = fields.filter(f => !f.published && draft[f.id] !== f.value);
+  if (fields[0]?.operation) {
+    const operations = changes.map(f => ({ ...f.operation, value: draft[f.id] === null ? null : draft[f.id] / f.scale }));
+    const summary = panelChangeSummary(changes.map(f => ({ ...f, from: f.value, to: draft[f.id] ?? f.inherited })), language);
+    const { partGroup, member, groupSize } = fields[0];
+    const scope = groupSize ? language === "zh" ? "整组" : "Group" : member;
+    return { method: "execute", args: { ...target, operations, summary: [partGroup, scope, summary].filter(Boolean).join(" · "), commit, scene: !commit } };
+  }
   if (project.parameterPanel) {
     const nativeValues = Object.fromEntries(changes.map(f => [f.key, draft[f.id]]));
     return { method: commit ? "apply_panel" : "preview_panel",

@@ -4,8 +4,10 @@ import { localizedError } from "../shared/errors.js";
 import { designObjects, resolveObjects } from "../shared/design.js";
 import { assembly, patchProperties } from "./assembly.js";
 import { setSolidNames } from "./naming.js";
+import { isPattern } from "../shared/feature-dimensions.js";
 
-export function outputIdentity(feature, features, resolved) {
+export function outputIdentity(feature, features) {
+  if (isPattern(feature.command)) return feature.outputs;
   const inputs = feature.inputs;
   const parts = [feature.output].flat();
   const sources = feature.command === "part.compound" ? [inputs.bodies].flat().flatMap((item, index) => {
@@ -18,18 +20,20 @@ export function outputIdentity(feature, features, resolved) {
   }) : [];
   const keys = parts.map((type, index) => {
     if (sources.length === parts.length && sources[index]) return sources[index];
-    if (feature.command === "part.locations") return JSON.stringify(inputs.points[index]);
-    if (feature.command === "part.grid") return JSON.stringify([index % resolved.xCount, Math.floor(index / resolved.xCount)]);
     return JSON.stringify([type, index]);
   });
+  return matchMembers(feature.uid, feature.outputs, keys, sources);
+}
+
+export function matchMembers(uid, previous, keys, sources) {
   const available = new Map();
-  for (const item of feature.outputs ?? []) {
+  for (const item of previous ?? []) {
     if (!available.has(item.key)) available.set(item.key, []);
     available.get(item.key).push(item);
   }
   return keys.map((key, index) => {
     const item = available.get(key)?.shift();
-    return { key, source: sources.length === parts.length ? sources[index] : undefined, uid: item?.uid ?? (feature.outputs ? randomUUID() : feature.uid + ":" + index) };
+    return { key, source: sources.length === keys.length ? sources[index] : undefined, uid: item?.uid ?? (previous ? randomUUID() : uid + ":" + index) };
   });
 }
 

@@ -12,6 +12,12 @@ export const featureOperationsSchema = {
   type: "array", minItems: 1,
   items: { anyOf: [
     object({ ...setParameter({ anyOf: [{ type: "number" }, object({ expression: text })] }), unit: { type: "string" }, properties }, ["op", "id", "value"]),
+    object({ op: { const: "set_dimension" }, id: text,
+      field: { ...text, description: "Numeric field from cad_trace.dimensions, or a sketch dimension constraint ID." },
+      instance: { ...text, description: "Use dimensions[].instance from cad_trace (pattern UID or equal sketch curve ID). Omit for the whole group or single feature. set_parameter edits the shared source." },
+      value: { anyOf: [{ type: "number" }, object({ parameter: text }), { type: "null" }],
+        description: "Override with a number or a parameter binding. Null restores inheritance at the chosen scope." },
+    }, ["op", "id", "field", "value"]),
     byId("remove_parameter"),
     object({ op: { const: "set_check" }, id: text, check: checksSchema.items }),
     byId("remove_check"),

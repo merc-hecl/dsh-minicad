@@ -1,4 +1,18 @@
 export type Operation = { op: string; [field: string]: unknown };
+export type DimensionEdit = { op: "set_dimension"; id: string; field: string; instance?: string; value: number | { parameter: string } | null };
+export type DimensionTrace = {
+    id: string; field: string; kind: string; type: "number" | "int"; unit?: string; instance?: string;
+    value: number; binding?: string; overridden: boolean; base: number; parameter?: string;
+    group?: { value: number; binding?: string; overridden: boolean; inherited: number; exceptions: number };
+};
+export type GeometryTrace = {
+    reference: string; status: "resolved" | "ambiguous" | "unresolved" | "untracked"; objectId?: string; partId?: string;
+    features: { id: string; name: string; label: { zh: string; en: string }; role: string; command: string; parameterIds: string[]; references: Record<string, unknown> }[];
+    parameterIds: string[]; independent: string[]; dimensions: DimensionTrace[];
+    instance?: { featureId: string; index: number; count: number; key: string; uid: string; position: number[] };
+    placement?: { origin: number[]; xDir: number[]; yDir: number[]; direction: number[] };
+    sketch?: { featureId: string; curve: SketchCurve; constraints: SketchConstraint[]; fields: string[]; group?: { field: string; curves: string[] } };
+};
 export type Request = { command: string; inputs: Record<string, unknown> };
 export type Measurement = { kind: string; [field: string]: unknown };
 type CheckValue = number | { parameter: string };
@@ -48,7 +62,7 @@ export type ChangeReview = {
     adjustments?: { key: string; label: { zh: string; en: string }; from: number | string | boolean; to: number | string | boolean; unit?: string }[];
     parameters: { id: string; label?: string | { zh: string; en: string }; unit?: string; from: number; to: number }[];
     parts: { id: string; name: string; change: "added" | "modified" | "removed"; before: PartMetrics | null; after: PartMetrics | null }[];
-    patterns: { featureId: string; name: string; diameter: number; pitch: number; clearance: number }[];
+    patterns: { featureId: string; name: string; diameter: number; otherDiameter?: number; pitch: number; clearance: number }[];
 };
 export type Trial = { modelFile: string; head: number; runId: string; committed: false; metrics: Metrics; review: ChangeReview; inspection?: Inspection; validation: { passed: boolean | null; results: object[] } };
 export type BuildOptions = { parameters?: Record<string, unknown>; inputs?: string[]; part?: string; checks?: Check[] };
@@ -76,7 +90,7 @@ export interface Workspace {
     previewPanel(panelId: string, values: PanelValues, summary?: string): Promise<Trial>;
     applyPanel(panelId: string, values: PanelValues, summary?: string): Promise<Workspace>;
     geometry(kind: string, selector?: object, runId?: string): Promise<{ items: object[] }>;
-    trace(reference: string, runId?: string): Promise<{ reference: string; status: "resolved" | "ambiguous" | "unresolved" | "untracked"; objectId?: string; partId?: string; features: { id: string; name: string; label: { zh: string; en: string }; role: string; command: string; parameterIds: string[] }[]; parameterIds: string[]; independent: string[] }>;
+    trace(reference: string, runId?: string): Promise<GeometryTrace>;
     fit(pairs: { from: string; to: string }[], tolerance?: number, runId?: string): Promise<{ items: object[] }>;
     query(requests: Request[], runId?: string): Promise<{ results: object[] }>;
     measure(measurements: Measurement[], runId?: string): Promise<{ items: object[] }>;

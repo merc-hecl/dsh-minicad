@@ -3,6 +3,8 @@ import * as c from "@classcad/smlibwasm";
 import { localizedError } from "../shared/errors.js";
 import { sketchContract } from "../shared/sketch.js";
 import { sketchProfile } from "./sketch-profile.js";
+import { drill, pattern } from "./patterns.js";
+import { isDrill, isPattern } from "../shared/feature-dimensions.js";
 
 function polyProfile(points, profile) {
   let path = profile ?? new c.Profile(points[0]);
@@ -35,7 +37,10 @@ function command(example, id, zh, en, output, parameters, run) {
     return { ...field, ...fieldRules(id, field) };
   });
   const mode = formats.has(output) ? "export" : ["query", "selection"].includes(output) ? "query" : "feature";
-  return { example, id, label: { zh, en }, mode, output, fields, run };
+  const description = isDrill(id)
+    ? "Cut into body along negative local Z. Use a planar face (origin at face center), a plane, or omit both for world XY at the body top. x,y offset the origin in local mm. Omit depth for through, specify positive depth for blind. Optional boreDiameter+boreDepth or sinkDiameter+angle (included degrees). For arrays use set_dimension on an instance UID to override a hole."
+    : isPattern(id) ? "Copies of body. Use set_dimension on this pattern with a numeric seed field and optionally an output UID for one instance." : undefined;
+  return { example, id, label: { zh, en }, mode, output, fields, ...(description && { description }), run };
 }
 
 function datum(type, origin, direction, xDir) {
@@ -46,6 +51,13 @@ function datum(type, origin, direction, xDir) {
   return { datum: type, origin: point, normal: [...p.zDir], xDir: [...p.xDir], yDir: [...p.yDir] };
 }
 
+const layouts = [
+  [46, "locations", "多位置复制", "Locations", "points:points"],
+  [47, "grid", "矩形阵列", "Grid", "xSpacing ySpacing xCount:int yCount:int"],
+  [48, "polar", "圆周阵列", "Polar", "radius count:int"],
+  [49, "hex", "六角阵列", "Hexagonal", "spacing xCount:int yCount:int"],
+];
+const holeInputs = "body:part diameter face:face? plane:plane? x? y? depth? boreDiameter? boreDepth? sinkDiameter? angle?";
 const registry = [
   command(1, "part.box", "长方体", "Box", "part", "length width height", ({ length, width, height }) => c.Box(length, width, height)),
   command(2, "part.cylinder", "圆柱", "Cylinder", "part", "radius height", ({ radius, height }) => c.Cylinder(radius, height)),
@@ -92,10 +104,10 @@ const registry = [
   command(43, "part.hole", "直孔切削体", "Hole", "part", "radius depth", ({ radius, depth }) => c.Hole(radius, depth)),
   command(44, "part.counterbore", "柱形沉孔切削体", "Counterbore", "part", "radius boreRadius boreDepth depth", ({ radius, boreRadius, boreDepth, depth }) => c.CounterBoreHole(radius, boreRadius, boreDepth, depth)),
   command(45, "part.countersink", "锥形沉孔切削体", "Countersink", "part", "radius sinkRadius depth angle", ({ radius, sinkRadius, depth, angle }) => c.CounterSinkHole(radius, sinkRadius, depth, angle)),
-  command(46, "part.locations", "多位置复制", "Locations", "parts", "body:part points:points", ({ body, points }) => new c.Locations(...points).mul(body)),
-  command(47, "part.grid", "矩形阵列", "Grid", "parts", "body:part xSpacing ySpacing xCount:int yCount:int", ({ body, xSpacing, ySpacing, xCount, yCount }) => c.GridLocations(xSpacing, ySpacing, xCount, yCount).mul(body)),
-  command(48, "part.polar", "圆周阵列", "Polar", "parts", "body:part radius count:int", ({ body, radius, count }) => c.PolarLocations(radius, count).mul(body)),
-  command(49, "part.hex", "六角阵列", "Hexagonal", "parts", "body:part spacing xCount:int yCount:int", ({ body, spacing, xCount, yCount }) => c.HexLocations(spacing, xCount, yCount).mul(body)),
+  ...layouts.map(([n, key, zh, en, fields]) => command(n, "part." + key, zh, en, "parts", "body:part " + fields, pattern)),
+  command(null, "part.drill", "钻孔", "Drill", "part", holeInputs, drill),
+  ...layouts.map(([, key, zh, en, fields]) => command(null, "part.drill" + key[0].toUpperCase() + key.slice(1),
+    "钻孔 · " + zh, "Drill · " + en, "part", holeInputs + " " + fields, drill)),
   command(50, "part.translate", "平移", "Translate", "shape", "body:shape by:vector", ({ body, by }) => body.translate(...by)),
   command(51, "part.rotate", "旋转", "Rotate", "shape", "body:shape axis:axis angle", ({ body, axis, angle }) => body.rotate(axis, angle)),
   command(52, "part.scale", "缩放", "Scale", "shape", "body:shape factor origin:vector?", ({ body, factor, origin }) => body.scale(factor, origin)),

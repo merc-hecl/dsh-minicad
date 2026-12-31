@@ -165,7 +165,8 @@ export function executeCommand(spec, inputs, context) {
     }
   }
   let result;
-  try { result = spec.run(args); }
+  context.trace?.set(context.feature.id, { args });
+  try { result = spec.run(args, context); }
   catch (error) {
     error.code ??= "GEOMETRY_OPERATION_FAILED";
     error.details = { command: spec.id, inputs, topology: context.evolution, ...error.details };

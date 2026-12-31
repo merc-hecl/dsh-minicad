@@ -1,6 +1,6 @@
 import { localizedError } from "./errors.js";
 
-const positives = new Set("length width radius majorRadius minorRadius outerRadius depth sinkRadius boreRadius boreDepth rx ry size tolerance step length2".split(" "));
+const positives = new Set("length width radius diameter boreDiameter sinkDiameter majorRadius minorRadius outerRadius depth sinkRadius boreRadius boreDepth rx ry size tolerance step length2".split(" "));
 const positiveCounts = new Set(["count", "xCount", "yCount", "stripes"]);
 const ranges = {
   sides: { min: 3, integer: true }, index: { min: 0, integer: true }, kFactor: { min: 0, max: 1 }, fraction: { exclusiveMin: 0, max: 1 },
@@ -8,6 +8,7 @@ const ranges = {
 };
 
 export function numericRules(command, key) {
+  if (key === "angle" && command.startsWith("part.drill")) return { exclusiveMin: 0, exclusiveMax: 180 };
   if (positiveCounts.has(key)) return { min: command === "deform.lattice" ? 2 : 1, integer: true };
   if (positives.has(key) && !["curve.radiusArc", "deform.bend"].includes(command)) return { exclusiveMin: 0 };
   if (Object.hasOwn(ranges, key)) return ranges[key];
@@ -36,7 +37,9 @@ export function dimensionFields(parameters, features) {
   for (const { id, unit } of parameters) if (unit) fields.set(id, { id, unit });
   for (const feature of features) {
     if (feature.suppressed || feature.deferred || feature.blockedBy?.length) continue;
-    for (const [key, input] of Object.entries(feature.inputs)) {
+    const bindings = Object.entries(feature.inputs);
+    for (const { field, value } of feature.overrides ?? []) bindings.push([field, value]);
+    for (const [key, input] of bindings) {
       const id = input?.parameter;
       if (!id) continue;
       const rules = numericRules(feature.command, key);

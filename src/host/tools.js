@@ -163,7 +163,7 @@ export function createCadTools(dispatch, projectForSession, ctx) {
     call("query"),
   );
   register("cad_trace",
-    "Trace one version-scoped face or edge reference to its object, generating features, profiles and independent parameters. A role of input is a dependency of the generating operation. Check status for ambiguous, unresolved or untracked geometry. Supports runId.",
+    "Trace one version-scoped face or edge to source features, datums, sketch curve and constraints, pattern member and driving dimensions. For resolved dimensions use cad_execute set_dimension with the returned id, field and optional instance. Values use the field's units (radius and diameter differ). group describes inherited values, parameter the original binding. Check status for ambiguous, unresolved or untracked geometry. Supports runId.",
     schema({ ...readTarget, reference: string }, ["modelFile", "expectedRevision", "reference"]), call("trace"));
   register(
     "cad_set_geometry_id_format",
@@ -207,7 +207,7 @@ export function createCadTools(dispatch, projectForSession, ctx) {
   );
   register(
     "cad_feature_operations",
-    "List persistent cad_execute operation names or get the exact input schema for op. Includes set_parameter, properties (name, material, code and custom fields) and upsert. Use cad_command_schema for command-specific upsert inputs.",
+    "List persistent cad_execute operation names or get the exact input schema for op. Includes set_parameter, set_dimension, properties and upsert. Use cad_command_schema for command-specific upsert inputs.",
     schema({ op: string }, []), (_project, args) => readFeatureOperations(args.op),
   );
   register(
@@ -226,7 +226,7 @@ export function createCadTools(dispatch, projectForSession, ctx) {
     schema({ ...target, drawing: drawingSchema, drag: dragSchema }, ["modelFile", "expectedRevision", "drawing"]), call("solve_sketch"));
   register(
     "cad_document",
-    "Read objects for direct and parametric models: stable id, name, partId, properties, source, featureIds and parameterIds. featureModel holds parameters, features and geometry bindings. product summarizes non-reference parts. inspection includes saved checks, results and feedback. Specify a revision or candidate runId, otherwise reads the current model.",
+    "Read objects for direct and parametric models: stable id, name, partId, properties, source, featureIds and parameterIds. featureModel holds parameters and features with original inputs, overrides and bindings. Drill patterns list instances; part arrays list outputs. product summarizes non-reference parts. inspection includes saved checks, results and feedback. Specify a revision or candidate runId, otherwise reads the current model.",
     schema({ modelFile, revision: savedRevision, runId: string }, ["modelFile"]), call("document"),
   );
   register("cad_graph",
@@ -259,6 +259,7 @@ export function createCadTools(dispatch, projectForSession, ctx) {
   register("cad_redo", "Reapply the last undone revision.", schema(target), call("redo"));
   register(
     "cad_execute",
+    "Use set_dimension with id, field and optional instance from cad_trace.dimensions. A number or {parameter} overrides that scope, null restores inheritance. " +
     "Execute shared commands atomically. Supply operations for modeling OR requests for queries and exports (optional candidate runId). Use set_parameter with a number or {expression:'width / 2'}. Command bounds still apply. set_parameter accepts unit and properties. Patch direct or parametric objects with {op:'properties',object:'part:rail',properties:{material:'40Cr',code:'GR-01'}}. Use an id from cad_document.objects or a graph key. Null clears a field. Topology inputs support {ref,kind,derivedFrom:source} or newSince:source; source is a feature or topology reference. An array instance may be addressed by object UID instead of item index. Example operations: [{op:'upsert',id:'rim',name:'Rim',command:'sketch.circle',inputs:{radius:8}},{op:'upsert',id:'boss',name:'Boss',command:'part.extrude',inputs:{profile:'@rim',height:4}}]. Features reference earlier objects, @base references the pinned input model. New features become active unless inserted before another. Use activate to change output. Suppress blocks dependents. Use repair with id, field and value to replace a failed reference. Use component to create or rename a group, assign to move a feature, roll with id to pause after a feature and insert there, roll without id to resume. Include summary for writes. Use commit:false for a candidate, cad_commit to publish. Example requests: [{command:'measure.volume',inputs:{body:'@boss'}}].",
     schema({ ...readTarget, ...buildOptions, operations: featureOperationsSchema, requests: requestsSchema, summary }, ["modelFile", "expectedRevision"]),
     call("execute"),

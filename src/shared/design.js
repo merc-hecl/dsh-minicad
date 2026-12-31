@@ -14,7 +14,7 @@ export function fieldRules(command, field) {
   }
   if (["int", "number"].includes(type)) Object.assign(rules, numericRules(command, key));
   if (type === "vector" && directions.includes(key)) rules.nonzero = true;
-  if (type === "points") rules.minItems = key !== "points" ? 1 : ["sketch.profile", "sketch.polygon", "surface.cloud"].includes(command) ? 3 : ["part.locations", "sketch.hull"].includes(command) ? 1 : 2;
+  if (type === "points") rules.minItems = key !== "points" ? 1 : ["sketch.profile", "sketch.polygon", "surface.cloud"].includes(command) ? 3 : ["part.locations", "part.drillLocations", "sketch.hull"].includes(command) ? 1 : 2;
   if (type === "pairs") rules.minItems = 2;
   if (Object.hasOwn(defaults, key) && field.required) rules.initial = defaults[key];
   if (command === "part.translate" && key === "by") rules.initial = [0, 0, 0];

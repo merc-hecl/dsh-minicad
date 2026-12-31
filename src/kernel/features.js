@@ -11,6 +11,8 @@ import { designContext, rebuiltView } from "../shared/design.js";
 import { datumShape, documentObjects, scenePreview } from "./design-scene.js";
 import { lookup } from "./commands.js";
 import { resolveParameters } from "../shared/parameters.js";
+import { effectiveInputs, isDrill, layouts, seedSteps } from "../shared/feature-dimensions.js";
+import { checkDimensions, setDimension } from "./feature-dimensions.js";
 import { readShape, saveShape, values } from "./model.js";
 import { assembly, patchProperties } from "./assembly.js";
 import { setSolidNames } from "./naming.js";
@@ -27,8 +29,8 @@ function updateDefinitions(previous, operations) {
   const parameters = new Map(previous?.parameters.map(item => [item.id, item.definition]));
   const metadata = new Map(previous?.parameters.map(({ id, uid, unit }) => [id, { uid, unit }]));
   const properties = { ...previous?.properties };
-  const features = previous?.features.map(({ id, name, command, inputs, bindings, suppressed, asset, uid, component, outputs, evolution }) =>
-    ({ id, name, command, inputs, bindings: structuredClone(bindings), suppressed, asset, uid, component, outputs, evolution })) ?? [];
+  const features = previous?.features.map(({ id, name, command, inputs, bindings, suppressed, asset, uid, component, outputs, evolution, overrides, instances }) =>
+    ({ id, name, command, inputs, bindings: structuredClone(bindings), suppressed, asset, uid, component, outputs, evolution, overrides, instances })) ?? [];
   const components = new Map(previous?.components.map(c => [c.id, c]));
   let active = previous?.active, rollback = previous?.rollback ?? null;
   for (const change of operations) {
@@ -68,6 +70,7 @@ function updateDefinitions(previous, operations) {
       continue;
     }
     if (!old && op !== "upsert") missing("feature", id);
+    if (op === "set_dimension") { setDimension(old, change); continue; }
     if (op === "rename") { old.name = change.name; continue; }
     if (op === "assign") { old.component = change.component; continue; }
     if (op === "repair") {
@@ -98,6 +101,7 @@ function updateDefinitions(previous, operations) {
     features.splice(position, 0, op === "move" ? old : {
       id, name, command, inputs, uid: old?.uid ?? randomUUID(), component: change.component ?? old?.component ?? "root", suppressed: old?.suppressed ?? false,
       outputs: same ? old.outputs : undefined, evolution: same ? old.evolution : undefined,
+      overrides: same ? old.overrides : undefined, instances: same ? old.instances : undefined,
       bindings: same ? old.bindings : {}, asset: same && inputs.file === old.inputs.file ? old.asset : undefined,
     });
     if (!old && !before && rollback) rollback = id;
@@ -173,7 +177,8 @@ function evaluate(options) {
   }
   const results = new Map(), signatures = new Map(), rebuiltFeatureIds = [], reusedFeatureIds = [];
   const currentFeatures = new Map(model.features.map(item => [item.id, item]));
-  const objects = { members: id => currentFeatures.get(id)?.outputs, has: id => results.has(id), get: id => results.get(id)?.() };
+  const objects = { members: id => currentFeatures.get(id)?.outputs, has: id => results.has(id), get: id => results.get(id)?.(),
+    trace: options.trace ? new Map() : undefined };
   const prior = new Map(previous?.features.map(feature => [feature.id, feature]));
   const original = model.baseRevision ? snapshot(model.baseRevision, model.baseModelFile) : null;
   if (original) {
@@ -192,26 +197,48 @@ function evaluate(options) {
       feature.dependencies = dependencies(spec, inputs);
       const parents = feature.dependencies.features;
       for (const ref of parents) if (!signatures.has(ref)) missing("feature", ref);
-      const resolved = values(inputs, model.values);
+      for (const d of feature.overrides ?? []) {
+        const p = d.value?.parameter;
+        if (p && !feature.dependencies.parameters.includes(p)) feature.dependencies.parameters.push(p);
+      }
+      const overrides = values(feature.overrides ?? [], model.values);
+      checkDimensions(feature, currentFeatures, overrides);
+      const resolved = values(effectiveInputs(feature), model.values);
       feature.blockedBy = parents.filter(ref => !objects.has(ref));
       signatures.set(id, null);
       const file = spec.fields.some(field => field.type === "file") ? importAsset(feature, options) : null;
       feature.deferred = index > cursor;
       if (feature.deferred || feature.suppressed || feature.blockedBy.length) continue;
-      const signature = () => hash(JSON.stringify([cad.version, command, resolved, bindings, feature.asset, parents.map(ref => signatures.get(ref))]));
+      const signature = () => hash(JSON.stringify([cad.version, command, resolved, bindings, feature.asset,
+        parents.map(ref => signatures.get(ref)), ...(overrides.length ? [overrides] : []),
+        ...(layouts.get(command) === "locations" ? [inputs.points] : [])]));
       const key = signature();
       const cache = "features/cache/" + key + ".smp";
-      const replay = full || history.has(id) || needsHistory(inputs);
+      const previousFeature = prior.get(id);
+      const replay = full || history.has(id) || needsHistory(inputs) || isDrill(command) && previousFeature?.fingerprint !== key;
       const folder = base?.run ? join(base.folder, "..") : base?.folder;
       const shared = !replay && options.cache?.get(key);
       const cached = !shared && !replay && folder && fileBytes(join(folder, cache));
-      const previousFeature = prior.get(id);
       const unchanged = !replay && previousFeature?.fingerprint === key;
       let output = shared;
+      function rebuildSeed(patch) {
+        const steps = seedSteps(feature, currentFeatures);
+        const results = new Map();
+        const local = { ...objects, get: id => results.get(id) ?? objects.get(id) };
+        for (const step of steps) {
+          const inputs = values(effectiveInputs(step), model.values);
+          const args = step === steps[0] ? { ...inputs, ...patch } : inputs;
+          const shape = executeCommand(lookup(step.command), args, { feature: { ...step }, objects: local,
+            bindings: structuredClone(step.bindings), overrides: values(step.overrides ?? [], model.values) });
+          results.set(step.id, shape);
+        }
+        return results.get(steps.at(-1).id);
+      }
       function materialize() {
         if (output) return output;
         if (!cached) feature.evolution = [];
-        output = cached ? cad.fromSmp(cached) : executeCommand(spec, resolved, { feature, objects, bindings, evolution: feature.evolution, file: () => file });
+        output = cached ? cad.fromSmp(cached) : executeCommand(spec, resolved, { feature, objects, bindings,
+          overrides, rebuildSeed, trace: objects.trace, evolution: feature.evolution, file: () => file });
         if (output instanceof cad.Part && (!output.isValid() || !(output.volume > 0))) invalid(command);
         if (!replay && options.cache && output instanceof cad.Part) options.cache.set(signature(), output);
         return output;
@@ -230,7 +257,7 @@ function evaluate(options) {
           checkpoint?.(presentation(value, feature.name), feature.name, command);
         }
       }
-      feature.outputs = outputIdentity(feature, currentFeatures, resolved);
+      feature.outputs = outputIdentity(feature, currentFeatures);
       feature.fingerprint = signature();
       signatures.set(id, feature.fingerprint);
       results.set(id, materialize);
