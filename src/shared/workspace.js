@@ -1,5 +1,6 @@
 import { readFeatureOperations } from "./features.js";
 import { readEditOperations, readMeasurementTypes } from "./cad-schema.js";
+import { sketchSolveInput } from "./sketch.js";
 
 export function createWorkspace(call, target) {
   const { modelFile, expectedRevision } = target;
@@ -19,7 +20,7 @@ export function createWorkspace(call, target) {
       return open(model ?? project);
     },
     document: runId => request("document", snapshot(runId)),
-    solveSketch: (drawing, drag) => request("solve_sketch", { drawing, drag }),
+    solveSketch: (drawing, drag) => request("solve_sketch", sketchSolveInput(drawing, drag)),
     graph: (root, runId) => request("graph", { ...snapshot(runId), root }),
     relationships: runId => request("relationships", snapshot(runId)),
     featureOperations: op => readFeatureOperations(op),

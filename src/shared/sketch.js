@@ -50,6 +50,11 @@ export const drawingSchema = object({
   }, ["id", "kind", "refs"]) },
 });
 export const dragSchema = object({ point: text, x: numeric, y: numeric });
+
+export function sketchSolveInput(drawing, drag) {
+  return drag == null ? { drawing } : { drawing, drag };
+}
+
 export const sketchContract = {
   schema: drawingSchema,
   relations,

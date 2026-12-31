@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { arcGeometry, orderedRefs } from "../shared/sketch.js";
+import { arcGeometry, orderedRefs, sketchSolveInput } from "../shared/sketch.js";
 
 export const length = (a, b) => Math.hypot(b.x - a.x, b.y - a.y);
 export const rounded = n => Number(n.toFixed(6));
@@ -88,7 +88,7 @@ export function measure(kind, refs, entities) {
 
 export function useSketchSolve(request, target, drawing, drag) {
   const { projectId, modelFile, expectedRevision } = target;
-  const query = useMemo(() => ({ projectId, modelFile, expectedRevision, drawing, drag }),
+  const query = useMemo(() => ({ projectId, modelFile, expectedRevision, ...sketchSolveInput(drawing, drag) }),
     [projectId, modelFile, expectedRevision, drawing, drag]);
   const jobs = useRef({ active: false });
   const [reply, setReply] = useState(null);

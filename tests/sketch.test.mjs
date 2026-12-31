@@ -142,6 +142,30 @@ test("a tangent arc retains a closed analytic profile under a radius edit and ig
   assert.equal((await next.export("step")).report.readback.solids, 1);
 });
 
+test("a free circle solves before a drag, after release and after cancellation without saving a preview", async t => {
+  const { start: workspace } = await fixture(t);
+  const drawing = {
+    points: [point("center", 2, 7)],
+    curves: [{ id: "rim", kind: "circle", center: "center", radius: 7.5 }],
+    constraints: [],
+  };
+  const initial = await workspace.solveSketch(drawing, null);
+  assert.equal(initial.status, "underconstrained");
+  assert.equal(initial.dof, 3);
+  const moved = await workspace.solveSketch(drawing, { point: "center", x: 12, y: 0 });
+  const released = solvedDrawing(drawing, moved);
+  const settled = await workspace.solveSketch(released, null);
+  near(settled.points[0].x, 12);
+  near(settled.points[0].y, 0);
+  near(settled.curves[0].radius, 7.5);
+  await workspace.solveSketch(released, { point: "center", x: 24, y: 5 });
+  assert.deepEqual(await workspace.solveSketch(released, null), settled);
+  await assert.rejects(workspace.solveSketch(released, { point: "center", x: 1 }), /drag/);
+  assert.equal((await workspace.project()).head, 0);
+  const saved = await workspace.edit([profile(released), extrude(6)], "cylinder");
+  near((await saved.project()).design.metrics.volume, Math.PI * 7.5 ** 2 * 6);
+});
+
 test("the isolated preview worker solves symmetric geometry and rejects invalid references without changing the design", async t => {
   const { dataDir, project, start } = await fixture(t);
   const worker = createWorker({ dataDir });
