@@ -10,6 +10,7 @@ import { PluginIcon } from "./plugin-icon.jsx";
 import { zh, en } from "./locale.js";
 import workbenchCss from "./workbench.css";
 import workbenchPanelsCss from "./workbench-panels.css";
+import sketchCss from "./sketch.css";
 import designNavigatorCss from "./design-navigator.css";
 import directoryOpenCss from "./directory-open-action.css";
 import conversationDockCss from "./conversation-dock.css";
@@ -33,7 +34,7 @@ export function apply(ctx) {
   ctx.effect(() => {
     const style = document.createElement("style");
     style.dataset.plugin = "dsh-minicad";
-    style.textContent = `${designNavigatorCss}\n${workbenchCss}\n${workbenchPanelsCss}\n${directoryOpenCss}\n${conversationDockCss}\n${sessionRecordCss}`;
+    style.textContent = `${designNavigatorCss}\n${workbenchCss}\n${workbenchPanelsCss}\n${sketchCss}\n${directoryOpenCss}\n${conversationDockCss}\n${sessionRecordCss}`;
     document.head.append(style);
     return () => style.remove();
   }, "minicad: styles");

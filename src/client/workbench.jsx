@@ -650,6 +650,7 @@ export function Workbench({
   const tools = project ? [
     ...(compactTools ? [undo, redo, reset, display, sectionView, record] : []),
     commandAction("catalog", tr("CAD 命令","CAD commands"), designBlocked),
+    commandAction("sketch", tr("约束草图","Constrained sketch"), designBlocked || project.workingTreeChanged),
     { id: "fit", label: tr("装配检查","Fit check"), selected: canvas?.panel === "fit", disabled: designBlocked || !hasAssemblyParts || design.geometryType === "mesh",
       run: () => openCanvasPanel("fit") },
     { id: "compare", label: t("compareVersion"), selected: diffOpen,
@@ -903,7 +904,7 @@ export function Workbench({
       {commandsVisible && <CommandPanel tab={activeTab} setTab={setCommandTab} key={measurementKey} project={project} language={language} request={request} t={t}
         disabled={busy || project.workingTreeChanged}
         workspace={workspace} commandKeys={commandKeys} onPicking={setCommandPicking} adjustDimensions={adjustDimensions}
-        onClose={closeCommands} onOperation={reportOperation} preview={commandPreviewDesign} onPreview={previewCommand}
+        onClose={closeCommands} onSketchSaved={() => setCommandsOpen(false)} onOperation={reportOperation} preview={commandPreviewDesign} onPreview={previewCommand}
         onApplied={refreshAppliedModel} />}
       {parameterPanelVisible && <ParameterPanel
         key={parameterPanelKey} project={project} language={language} canvas={canvas} commands={openCommands}

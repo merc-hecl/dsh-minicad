@@ -15,6 +15,7 @@ Create geometry, edit features and export files directly in the workbench. Give 
 ## What you can do
 
 - **CAD commands** — Search and run part, sketch, curve, surface, sheet metal, deformation, selection, measurement, mold, picture and file commands covering the 213 examples in the [SMLibPy catalog](https://smlibpy.classcad.ch/).
+- **Constrained sketches** — Draw XY profiles and paths, bind dimensions to parameters and formulas, drag underconstrained points and inspect degrees of freedom, redundancies and conflicts.
 - **Model through conversation** — Create and revise exact solids from natural language or reference drawings, including sheet metal bends and flat pattern checks, independent parts, and part or face colors.
 - **Collaborative edits** — Select a part, face or edge to request a change or edit the related dimensions directly. You and the agent share geometry references, parameters, formulas and design revisions.
 - **Multi-object design** — Organize solids, surfaces, curves, sketches and datums into components. The workbench and each agent session have separate active models, selections, visibility and edit contexts. Snap to geometry, move and rotate objects on the canvas.
@@ -129,6 +130,15 @@ When revising an existing part, ask the agent to compare the candidate with its 
 Once an assembly is saved, ask the agent to define fixed or revolute joints. For example, ask it to join an upper arm to its base about the axis on the drawing and preview a 30° shoulder angle. Downstream parts move with the joint. Each saved revision holds the relationships with its geometry, and restoring a revision restores both. After a direct edit to connected geometry, the agent can inspect relationships that require review and rebind them.
 
 Independent numeric parameters are adjustable directly. When an agent publishes a panel, a single control can drive multiple parameters. The slider range only affects dragging. You can enter values outside that range. Applying edits enforces command input rules and any checks specified by the panel. Other models can use published controls for dimensions, colors or joint angles.
+
+## Edit a constrained sketch
+
+1. Open **More → Constrained sketch**. Draw points, lines, rectangles, circles or arcs. For an arc, pick its center, start and end. Snap to an endpoint to join segments. Hold Alt to suspend snapping and press Esc to end a line chain. Construction curves participate in the solve and stay out of the profile.
+2. Choose **Select** and click points or curves in sequence to add geometric constraints or dimensions. Fix a selected point or set the horizontal or vertical distance between two points. Click a dimension to edit its value or bind a project parameter. ΔX and ΔY use the second point minus the first.
+3. Drag a free point and check the remaining degrees of freedom. Edit or remove highlighted conflicting constraints. Ctrl+Z and Ctrl+Y undo and redo sketch edits locally.
+4. Choose **Profile** or **Path**. Closed profiles use even-odd fill for nested boundaries. For a new profile, enter a height and choose **Save and extrude** to create both features in one revision. You can save underconstrained sketches. To reopen a sketch, select it in **More → Modeling history** and click **Edit feature**.
+
+Use `cad_command_schema` to inspect the `drawing` input for `sketch.constrained` and `curve.constrained`. Agents can call `cad_solve_sketch` and scripts can call `workspace.solveSketch(drawing, drag)` without saving. Omit `drag` or pass a target such as `{point: "P2", x: 20, y: 8}`. A dimension can use `{parameter: "width"}`. After an `upsert` through `cad_execute` or `workspace.edit()`, inspect `inputs.drawing` and `solution` in `featureModel.features` via `cad_document` or `workspace.document()`.
 
 ## Check, compare and hand off a design
 

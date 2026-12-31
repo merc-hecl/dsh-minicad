@@ -4,6 +4,8 @@ import { validDimension } from "../shared/dimensions.js";
 import { ObjectMetadata, ParameterTools } from "./engineering-controls.jsx";
 import { Delivery } from "./delivery.jsx";
 import { Inspections } from "./inspections.jsx";
+import { SketchEditor } from "./sketch-editor.jsx";
+import { constrained } from "../shared/sketch.js";
 import { DesignTree, ObjectProperties, Timeline } from "./design-controls.jsx";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Button, Input, Menu, Switch, Tooltip, DisclosureRow, IconCloseOutlineRegular, IconChevronDownOutlineRegular, IconChevronLeftOutlineRegular } from "@deepseek-ai/dsh-client-ui-primitives";
@@ -129,7 +131,7 @@ function convertFields(spec, values, editing) {
   return Object.fromEntries(spec.fields.map(field => [field.key, convert(field, values[field.key], editing)]).filter(([, v]) => v !== undefined));
 }
 
-export function CommandPanel({ tab, setTab, project, language, request, disabled, onApplied, onOperation, onClose, preview, onPreview, workspace, commandKeys, onPicking, adjustDimensions, t }) {
+export function CommandPanel({ tab, setTab, project, language, request, disabled, onApplied, onOperation, onClose, onSketchSaved, preview, onPreview, workspace, commandKeys, onPicking, adjustDimensions, t }) {
   const tr = (zh, en) => language === "zh" ? zh : en;
   const [commands, setCommands] = useState(() => catalogs.get(request) ?? []);
   const active = useRef(false);
@@ -144,6 +146,7 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
   const [operationsOpen, setOperationsOpen] = useState(false);
   const [group, setGroup] = useState("part"), [search, setSearch] = useState("");
   const [spec, setSpec] = useState(null), [editing, setEditing] = useState(null);
+  const sketchMode = tab === "sketch" || constrained(spec?.id);
   const [name, setName] = useState(""), [draft, setDraft] = useState({});
   const [parameter, setParameter] = useState(""), [expression, setExpression] = useState("");
   const [busy, setBusy] = useState(false), [error, setError] = useState(""), [result, setResult] = useState(null);
@@ -238,11 +241,12 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
     setDraft(convertFields(item, feature?.inputs ?? states.get(item.id).inputs, true));
   }
   useEffect(() => {
+    if (tab === "sketch") return;
     if (view.editing && commands.length) {
       const feature = featureById(view.editing);
       if (feature && feature.id !== editing?.id) choose(commandById(feature.command), feature, true);
     } else if (editing) navigate(tab);
-  }, [view.editing, commands]);
+  }, [view.editing, commands, tab]);
 
   async function run(payload, summary, method = "execute") {
     if (locked) return;
@@ -259,6 +263,7 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
         if (item.data && spec.output !== "png") download(item);
       } else if (response.committed || method !== "execute") {
         if (active.current) onOperation({ phase: "done", revision: response.head });
+        if (sketchMode) onSketchSaved();
         await onApplied(project);
       } else if (active.current) {
         if (payload.operations?.some(op => op.op === "repair")) setRepair({ operations: payload.operations, summary });
@@ -276,7 +281,7 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
     downloadBlob(new Blob([data]), item.name);
   }
   function commandPlan() {
-    if (!spec) return {};
+    if (!spec || sketchMode) return {};
     try {
       const inputs = convertFields(spec, draft, false);
       const resolved = { ...inputs };
@@ -349,14 +354,14 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
     ?? scene?.ranges.find(o => editing && o.ref === editing.id && !body)
     ?? scene?.ranges.find(o => o.id === view.active);
   useEffect(() => {
-    if (!anchor || locked || spec?.mode !== "feature") { setManipulator(null); return; }
+    if (!anchor || locked || sketchMode || spec?.mode !== "feature") { setManipulator(null); return; }
     const transform = ["part.translate", "part.rotate"].includes(spec.id);
     const field = spec.fields.find(f => f.key === dimension);
     const key = transform ? spec.id === "part.translate" ? "by" : "angle" : dimension;
     setManipulator(key ? { center: anchor.center, command: spec.id, value: draft[key] ?? "", axis: draft.axis, key,
       label: tr(fields[key], title(key)), unit: field?.unit, modify } : null);
     return () => setManipulator(null);
-  }, [anchor, locked, spec, draft, dimension, language, setManipulator]);
+  }, [anchor, locked, spec, sketchMode, draft, dimension, language, setManipulator]);
 
   function change(op, text, extra) {
     return <Button type="button" size="sm" variant="ghost" disabled={locked}
@@ -405,7 +410,7 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
   const canGoBack = !!spec || tab === "parameters" && parameterPage !== "list";
   const backLabel = tr(`返回「${pageTitle}」`, `Back to ${pageTitle}`);
   React.useImperativeHandle(commandKeys, () => (event, action) => {
-    if (busy) return;
+    if (busy || sketchMode) return;
     if (action === "undo" || action === "redo") {
       if (!locked) run({}, action === "undo" ? tr("撤销","Undo") : tr("重做","Redo"), action);
       return;
@@ -433,6 +438,9 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
       if (project.canRedo) run({}, tr("重做", "Redo"), "redo");
     } else if (project.canUndo) run({}, tr("撤销", "Undo"), "undo");
   });
+  if (sketchMode) return <SketchEditor key={editing?.id ?? "new"} project={project} target={target} request={request}
+    feature={editing} command={spec?.id} component={editing?.component ?? view.component ?? "root"} initial={initial}
+    locked={locked} error={error} clearError={() => setError("")} run={run} close={onClose} tr={tr} language={language} Picker={Picker} />;
   return (
   <section className="mc-parameter-panel mc-command-panel mc-panel" aria-busy={busy}>
     <header className="mc-view-header">
