@@ -147,7 +147,7 @@ test("engineering graph preserves identities and on-demand checks use the reques
   assert.equal((await call("get")).head, 3);
 });
 
-test("trial workspaces, historical forks, isolated edits, adoption conflicts, archive and STEP", async t => {
+test("independent edits, historical forks, archive and STEP preserve the original workspace", async t => {
   const { base, call } = await fixture(t);
   const original = await base.edit(initial, "原版");
   const trial = await original.trial([set("width", 12)]);
@@ -158,15 +158,15 @@ test("trial workspaces, historical forks, isolated edits, adoption conflicts, ar
   const c = await modified.edit([set("width", 18)], "调整");
   assert.equal((await call("get")).head, 1);
   assert.equal((await b.document()).featureModel.values.width, 10);
-  assert.equal((await original.compare(c)).targetRevision, 3);
-  const adopted = await c.adopt("采用 A");
-  assert.equal(adopted.revision, 2);
-  await assert.rejects(b.adopt("采用 B"), { code: "REVISION_CONFLICT" });
-  const historical = await adopted.fork({ revision: 1 });
+  assert.equal((await modified.compareRevision(c.revision)).targetRevision, 3);
+  const updated = await original.edit([set("width", 14)], "修改宽度");
+  assert.equal((await updated.document()).featureModel.values.width, 14);
+  await assert.rejects(original.edit([set("width", 8)], "修改宽度"), { code: "REVISION_CONFLICT" });
+  const historical = await updated.fork({ revision: 1 });
   assert.equal((await historical.document()).featureModel.values.width, 10);
   await historical.archive();
   assert.ok((await call("get")).models.find(m => m.modelFile === historical.modelFile).workspace.archived);
-  const exported = await call("export", { modelFile: adopted.modelFile, revision: 2, format: "step" });
+  const exported = await c.export("step");
   const shape = cad.fromStep(await readFile(exported.path, "utf8"));
   assert.ok(shape.isValid());
   assert.ok(Math.abs(shape.volume - 5400) < 1e-5);
@@ -342,7 +342,7 @@ test("instance references keep the selected member when locations reorder", asyn
   await assert.rejects(next.edit([copies([points[1]])], "移除引用对象"), { code: "INSTANCE_MISSING" });
 });
 
-test("programmable edits keep a pinned direct solid across fork, trial, adoption, restore and export", async t => {
+test("programmable edits keep a pinned direct solid across fork, trial, commit, restore and export", async t => {
   const { base, call } = await fixture(t);
   const plate = await base.editDirect([{ op: "box", name: "底板", size: [60, 40, 6] }], "底板");
   const bored = await plate.edit([set("radius", 3),
@@ -357,14 +357,14 @@ test("programmable edits keep a pinned direct solid across fork, trial, adoption
   assert.equal((await branch.geometry("holes", {}, trial.runId)).items[0].hole.diameter, 10);
   assert.ok(Math.abs((await branch.measure([measurement], trial.runId)).items[0].value - 60) < 1e-6);
   const edited = await branch.commit(trial.runId, "扩孔", [check]);
-  const adopted = await edited.adopt("采用扩孔");
-  const next = await adopted.edit([set("radius", 4)], "孔径 8");
+  const next = await edited.edit([set("radius", 4)], "孔径 8");
   const file = await next.export("step");
   const shape = cad.fromStep(await readFile(file.path, "utf8"));
   assert.ok(Math.abs(shape.volume - (2400 - Math.PI * 16) * 6) < 1e-5);
   shape.dispose();
-  const restored = await next.restore(2);
+  const restored = await next.restore(branch.revision);
   assert.equal((await restored.document()).featureModel.values.radius, 3);
+  assert.equal((await bored.project()).head, bored.revision);
   const api = await call("api", { topic: "workspace", symbol: "Workspace.evaluate" });
   assert.match(api.declarations, /evaluate\(cases:/);
 });

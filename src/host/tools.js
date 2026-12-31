@@ -233,8 +233,8 @@ export function createCadTools(dispatch, projectForSession, ctx) {
     "Query engineering nodes and dependency edges. Optional root is a UID or parameter:id, component:id, feature:id, object:id or part:id. Returns upstream and downstream closure. For parameter roots, dependentParts lists assembly members using that parameter. Trial review.parts lists changes to measured part properties.",
     schema({ modelFile, revision: savedRevision, runId: string, root: string }, ["modelFile"]), call("graph"));
   register("cad_workspace",
-    "Fork an editable independent model from the head, revision or pending runId. Use its modelFile for all CAD commands. Adopt copies its head into its unchanged origin as a new revision. Archive and reopen retain history.",
-    schema({ ...target, action: { type: "string", enum: ["fork", "adopt", "archive", "reopen"] }, revision: savedRevision, runId: string, name: string, summary },
+    "Fork an independent model from the head, revision or pending runId. Edit it using its own modelFile. Archive and reopen retain history.",
+    schema({ ...target, action: { type: "string", enum: ["fork", "archive", "reopen"] }, revision: savedRevision, runId: string, name: string, summary },
       ["modelFile", "expectedRevision", "action"]), call("workspace"));
   register("cad_evaluate",
     "Read-only batch of independent solid experiments based on the same revision. Each case supplies parameters (id to number) and/or operations. Optional shared command queries, measurements and checks. Returns per-case metrics, requested results, rebuild impact and errors.",
@@ -283,8 +283,8 @@ export function createCadTools(dispatch, projectForSession, ctx) {
   );
   register(
     "cad_compare",
-    "Compare a saved base revision to a saved targetRevision (optionally in targetModelFile) or a pending runId in the same model. Supply exactly one of targetRevision and runId. Reports volume (mm3) and world-space bounds (mm) of material added and removed, null for empty. For assemblies changedParts and unresolvedParts report member results by ID independently of the union. Mode members indicates only member differences and metrics are available. Mode metrics indicates metrics only.",
-    schema({ modelFile, baseRevision: savedRevision, targetRevision: savedRevision, targetModelFile: modelFile, runId: string }, ["modelFile", "baseRevision"]),
+    "Inspect material changes within one model from a saved baseRevision to a targetRevision or pending runId. Supply exactly one of targetRevision and runId. Reports volume (mm3) and world-space bounds (mm) of material added and removed, null for empty. For assemblies changedParts and unresolvedParts report member results by ID independently of the union. Mode members indicates only member differences and metrics are available. Mode metrics indicates metrics only.",
+    schema({ modelFile, baseRevision: savedRevision, targetRevision: savedRevision, runId: string }, ["modelFile", "baseRevision"]),
     call("compare_geometry"),
   );
   register(

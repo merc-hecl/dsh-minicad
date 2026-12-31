@@ -58,7 +58,6 @@ export interface Workspace {
     project(): Promise<{ id: string; modelFile: string; head: number; selectedModelFile: string; workspace: object | null; models: { modelFile: string; head: number; workspace: object | null }[]; revisions: object[]; parameterPanel: Panel | null; parameterPanelRecipes: string[]; design: { metrics: Metrics; review: ChangeReview; inspection?: Inspection; [field: string]: unknown } | null }>;
     open(modelFile: string): Promise<Workspace>;
     document(runId?: string): Promise<{ objects: DesignObject[]; featureModel: object | null; revision: number; inspection?: Inspection; product?: ProductSummary }>;
-    options(): Promise<{ modelFile: string; name: string; revision: number; product: ProductSummary; checks: Inspection["items"] }[]>;
     solveSketch(drawing: SketchDrawing, drag?: { point: string; x: number; y: number }): Promise<SketchSolution & { modelFile: string; revision: number }>;
     graph(root?: string, runId?: string): Promise<{ nodes: object[]; edges: object[]; upstream?: string[]; downstream?: string[]; dependentParts?: string[] }>;
     relationships(runId?: string): Promise<{ relationships: object[] }>;
@@ -105,9 +104,8 @@ export interface Workspace {
         report?: { included: {id?: string; name: string}[]; excluded: {id?: string; name: string}[]; unit: "mm";
             readback?: {size: number[]; volume: number | null; solids?: number; triangles?: number; closed?: boolean} };
     }>;
-    compare(other: Workspace): Promise<Comparison>;
+    compareRevision(targetRevision: number): Promise<Comparison>;
     compareTrial(runId: string): Promise<Comparison>;
-    adopt(summary: string): Promise<Workspace>;
     archive(): Promise<void>;
     reopen(): Promise<void>;
 }

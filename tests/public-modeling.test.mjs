@@ -195,6 +195,19 @@ test("a public workspace program publishes, measures, branches, commits, restore
   assert.equal(result.archived, false);
 });
 
+test("public tools limit revision inspection and writes to the requested model", async t => {
+  const call = await design(t);
+  const fork = await call("cad_workspace", { ...target, action: "fork" });
+  await assert.rejects(call("cad_workspace", { ...target, modelFile: fork.modelFile, action: "adopt" }));
+  await assert.rejects(call("cad_compare", { modelFile, baseRevision: 1, targetModelFile: fork.modelFile, targetRevision: 1 }));
+  const edited = await call("cad_execute", { ...target, summary: "加宽",
+    operations: [{ op: "set_parameter", id: "width", value: 16 }] });
+  assert.equal(edited.head, 2);
+  const diff = await call("cad_compare", { modelFile, baseRevision: 1, targetRevision: 2 });
+  assert.ok(Math.abs(diff.added.volume - 320) < 1e-5);
+  assert.equal((await call("cad_read_project", { modelFile: fork.modelFile })).head, 1);
+});
+
 test("an external workspace script can edit a registered model without importing the kernel", async t => {
   const dataDir = await mkdtemp(join(tmpdir(), "minicad-workspace-"));
   t.after(() => rm(dataDir, { recursive: true, force: true }));
@@ -203,7 +216,7 @@ test("an external workspace script can edit a registered model without importing
   const project = { dataDir, projectId, modelFile };
   const branch = await withWorkspace(project, async base => {
     const plate = await base.editDirect([{ op: "box", size: [20, 10, 4], name: "底板" }], "底板");
-    const fork = await plate.fork({ name: "独立方案" });
+    const fork = await plate.fork({ name: "独立工作空间" });
     return fork.modelFile;
   });
   const result = await withWorkspace({ ...project, modelFile: branch }, branch => branch.project());

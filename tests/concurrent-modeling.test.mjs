@@ -110,10 +110,10 @@ test("workbench operations follow the selected workspace while the design keeps 
   await manage("reopen");
   const reopened = await worker.call("select_model", branch);
   assert.equal(reopened.workspace.archived, false);
-  const adopted = await manage("adopt");
-  assert.equal(adopted.modelFile, original.modelFile);
-  assert.equal(adopted.head, 2);
-  assert.equal(adopted.activeSessionId, sessionId);
+  await assert.rejects(manage("adopt"), /Unsupported workspace action/);
+  assert.equal(reopened.activeSessionId, sessionId);
+  assert.equal((await worker.call("get", { projectId })).modelFile, branch.modelFile);
+  assert.equal((await worker.call("get", { ...original, fromWorkbench: false })).head, 1);
   assert.equal((await worker.call("get", { ...branch, fromWorkbench: false })).head, 1);
 });
 

@@ -64,7 +64,7 @@ test("delivery scope excludes reference solids, retains dimensions and supports 
   assert.equal((await none.export("step", undefined, "all")).report.readback.solids, 2);
 });
 
-test("direct models retain their panel, saved checks and reference status through previews and adoption", async t => {
+test("direct models retain their panel, saved checks and reference status through previews and commits", async t => {
   const { start, call } = await empty(t);
   const first = await start.build("function build(p,cad){return cad.Box(12,8,4).named('blank')}", "blank");
   const title = { zh: "长度", en: "Length" };
@@ -79,22 +79,21 @@ test("direct models retain their panel, saved checks and reference status throug
   assert.equal(preview.inspection.items[0].status, "failed");
   const trial = await current.previewPanel(panelId, values);
   assert.deepEqual(trial.inspection, preview.inspection);
-  const option = await current.fork({ runId: trial.runId, name: "longer" });
-  assert.deepEqual((await current.options()).map(o => o.checks[0].value), [12, 16]);
-  const adopted = await option.adopt("adopt longer");
-  const doc = await adopted.document();
+  assert.equal((await current.document()).inspection.items[0].value, 12);
+  const saved = await current.commit(trial.runId, "resize");
+  const doc = await saved.document();
   assert.equal(doc.featureModel, null);
   assert.equal(doc.product.count, 0);
   assert.equal(doc.product.references, 1);
   assert.equal(doc.inspection.items[0].value, 16);
-  assert.equal((await adopted.export("step", undefined, "all")).report.readback.size[0], 16);
-  const shorter = await option.applyPanel(panelId, { length: 13 }, "shorter");
+  assert.equal((await saved.export("step", undefined, "all")).report.readback.size[0], 16);
+  const shorter = await saved.applyPanel(panelId, { length: 13 }, "shorter");
   assert.equal((await shorter.document()).inspection.items[0].status, "passed");
-  assert.equal((await adopted.document()).inspection.items[0].status, "failed");
-  await assert.rejects(shorter.adopt("stale"), { status: 409 });
+  assert.equal((await saved.document()).inspection.items[0].status, "failed");
+  await assert.rejects(saved.applyPanel(panelId, values, "stale"), { status: 409 });
 });
 
-test("saved checks follow edits, preview and batch evaluation without blocking research variants", async t => {
+test("saved checks follow edits, preview and batch evaluation without blocking edits", async t => {
   const { first, call, support, obstacle } = await fixture(t);
   const inspection = (id, measurement, max) => ({ op: "set_check", id, check: { measurement, max, basis: "drawing" } });
   const withChecks = await first.edit([
@@ -127,21 +126,18 @@ test("saved checks follow edits, preview and batch evaluation without blocking r
   const next = await undo.edit([{ op: "remove_check", id: "missing" }, { op: "feedback", text: "verify fit" }], "feedback");
   assert.deepEqual(statuses(await next.document()), ["passed", "passed"]);
   assert.equal((await next.document()).inspection.feedback[0].revision, 2);
-  const delta = await first.compare(next);
+  const delta = await first.compareRevision(next.revision);
   near(delta.products.target.volume, 3600);
   assert.equal(delta.inspections.target.feedback[0].text, "verify fit");
 });
 
-test("project ZIP restores history, variants, inputs and feedback without caches, original files or sessions", async t => {
+test("project ZIP restores history, workspaces, inputs and feedback without caches, original files or sessions", async t => {
   const { first, project, dataDir } = await fixture(t);
   const current = await first.edit([{ op: "feedback", text: "increase clearance" }, set("offset", 21)], "adjust");
   const fork = await current.fork({ name: "alternate" });
   const alternate = await fork.edit([set("length", 32)], "wider");
-  const options = await current.options();
-  assert.equal(options.length, 2);
-  assert.deepEqual(options.find(o => o.name === "alternate").product.size, [32, 20, 6]);
-  assert.equal(options.find(o => o.modelFile === current.modelFile).product.references, 1);
-  await assert.rejects(first.options(), { status: 409 });
+  assert.deepEqual((await alternate.document()).product.size, [32, 20, 6]);
+  assert.equal((await current.document()).product.references, 1);
   await mkdir(join(project.directory, "resources"), { recursive: true });
   await writeFile(join(project.directory, "resources", "input.step"), cad.toStep(cad.Box(10, 20, 30)));
   await writeFile(join(project.directory, "unrelated.txt"), "private");
@@ -168,7 +164,8 @@ test("project ZIP restores history, variants, inputs and feedback without caches
   const restored = createWorkspace((method, args) => store.dispatch(method, { ...args, projectId: opened.id }),
     { modelFile: opened.modelFile, expectedRevision: opened.head });
   const variant = await restored.open(alternate.modelFile);
-  assert.deepEqual(await restored.options(), options);
+  assert.equal((await restored.document()).product.references, 1);
+  assert.deepEqual((await variant.document()).product.size, [32, 20, 6]);
   assert.equal((await variant.document()).featureModel.values.length, 32);
   assert.equal((await variant.export("step")).report.readback.solids, 1);
   const updated = await restored.edit([set("length", 35)], "rebuild");

@@ -2,7 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import { values } from "../shared/parameters.js";
 import { drawingSchema } from "../shared/sketch.js";
 import { validate } from "../shared/cad-schema.js";
-import { archiveWorkspace, changeWorkspace } from "./workspaces.js";
+import { archiveWorkspace, forkWorkspace } from "./workspaces.js";
 import { dimensionFields, requireDimensions } from "../shared/dimensions.js";
 import { designObjects, designContext, updateView, rebuiltView } from "../shared/design.js";
 import { changedMetrics, reviewChanges } from "./change-review.js";
@@ -1079,16 +1079,10 @@ export class Store {
       const resolved = bound ? values(drawing, this.snapshot(key, row.head, modelFile)?.state.featureModel?.values) : drawing;
       return { modelFile, revision: row.head, ...solveSketch(resolved, args.drag) };
     }
-    if (method === "design_options") {
-      this.expect(row.head, args);
-      return Object.entries(task.models).filter(([, model]) => model.head && !model.workspace?.archived).map(([file, model]) => {
-        const { state } = this.snapshot(key, model.head, file);
-        const items = state.inspection?.items ?? [];
-        return { modelFile: file, name: model.workspace?.name ?? file, revision: model.head, product: productSummary(state),
-          checks: items };
-      });
+    if (method === "workspace") {
+      if (args.action !== "fork") throw localizedError("不支持的工作空间操作", "Unsupported workspace action");
+      return forkWorkspace(this, key, { ...args, modelFile });
     }
-    if (method === "workspace") return changeWorkspace(this, key, { ...args, modelFile });
     if (method === "evaluate" || method === "program") {
       this.expect(row.head, args);
       const { evaluateBatch, runProgram } = await import("./experiments.js");
@@ -1159,7 +1153,7 @@ export class Store {
       return this.adjustPanel(key, { ...args, modelFile }, method);
     if (method === "compare" || method === "compare_geometry") {
       const summary = method === "compare_geometry";
-      if (!summary && args.targetModelFile != null && args.targetModelFile !== modelFile)
+      if (args.targetModelFile != null && args.targetModelFile !== modelFile)
         throw localizedError("版本对比仅限当前工作空间", "Version comparison is limited to the current workspace");
       let candidate;
       if (summary) {
@@ -1171,7 +1165,7 @@ export class Store {
         }
       }
       const base = this.snapshot(key, args.baseRevision, modelFile);
-      const target = candidate ?? this.snapshot(key, args.targetRevision, args.targetModelFile ?? modelFile);
+      const target = candidate ?? this.snapshot(key, args.targetRevision, modelFile);
       if (!base || !target) throw localizedError("版本不存在", "Version not found");
       const api = await this.kernel(), shapes = [];
       try {
@@ -1179,7 +1173,7 @@ export class Store {
           throw localizedError("材料对比需要两个实体版本", "Material comparison requires two solid revisions");
         shapes.push(await this.shape(base));
         shapes.push(await this.shape(target));
-        const revisions = { projectId: key, modelFile, targetModelFile: args.targetModelFile, baseRevision: base.state.revision,
+        const revisions = { projectId: key, modelFile, baseRevision: base.state.revision,
           products: { base: productSummary(base.state), target: productSummary(target.state) },
           inspections: { base: base.state.inspection, target: target.state.inspection },
           targetRevision: candidate?.run.candidateRevision ?? target.state.revision };

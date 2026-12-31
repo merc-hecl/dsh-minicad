@@ -14,7 +14,6 @@ const localMethods = new Set([
   "revision_state",
   "relationships",
   "document",
-  "design_options",
   "read_panel",
   "preview_file",
   "create",

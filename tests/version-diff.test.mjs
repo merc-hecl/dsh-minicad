@@ -111,7 +111,8 @@ test("workbench comparisons stay in one workspace even when revision numbers ove
   near((await worker.call("compare", { ...branch, ...revisions })).added.volume, 500);
   const cross = { ...original, baseRevision: 2, targetModelFile: branch.modelFile, targetRevision: 2 };
   await assert.rejects(worker.call("compare", cross), /仅限当前工作空间/);
-  near((await worker.call("compare_geometry", cross)).added.volume, 300);
+  await assert.rejects(worker.call("compare_geometry", cross), /仅限当前工作空间/);
+  near((await worker.call("compare_geometry", { ...branch, baseRevision: 1, targetRevision: 2 })).added.volume, 500);
 });
 
 test("revision diff reads saved solids and preserves working files, head and process history", { timeout: 90000 }, async () => {

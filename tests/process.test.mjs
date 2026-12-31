@@ -98,13 +98,13 @@ test("agent trials bind to the published run across conflicts, branches, failure
       assert.ok(Math.abs(actualMinimumX - minimumX) < 1e-6, `preview X minimum: expected ${minimumX}, got ${actualMinimumX}`);
       assert.equal(preview.revision, runId ? 2 : 1);
     }
-    const saved = await worker.call("commit", { ...target, expectedRevision: 1, runId: trials[1].runId, summary: "采用第二个方案" });
+    const saved = await worker.call("commit", { ...target, expectedRevision: 1, runId: trials[1].runId, summary: "修改尺寸" });
     assert.equal(saved.head, 2);
     await assert.rejects(worker.call("preview_file", { ...target, expectedRevision: 1, runId: trials[0].runId }), { status: 409 });
     await assert.rejects(worker.call("preview_file", { ...target, expectedRevision: 2, runId: trials[0].runId }), { status: 409 });
     const atTwo = await worker.call("process_history", { ...target, revision: 2 });
     assert.deepEqual(atTwo.map(run => run.id), [trials[1].runId]);
-    assert.equal(atTwo[0].summary, "采用第二个方案");
+    assert.equal(atTwo[0].summary, "修改尺寸");
     await assert.rejects(worker.call("commit", { ...target, expectedRevision: 2, runId: trials[0].runId }), { status: 409 });
     assert.ok((await worker.call("process_state", target)).publicationError);
     assert.equal((await worker.call("get", target)).head, 2);

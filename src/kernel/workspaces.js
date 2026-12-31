@@ -40,31 +40,27 @@ export function archiveWorkspace(store, key, args) {
   return store.project(key, args.preserveSelection ? modelFile : undefined, args.contextId);
 }
 
-export async function changeWorkspace(store, key, args) {
-  const { action, modelFile, revision, runId, name, summary, expectedRevision } = args;
+export async function forkWorkspace(store, key, args) {
+  const { modelFile, revision, runId, name, summary, expectedRevision } = args;
   const [directory, , task] = store.locate(key);
   const model = task.models[modelFile];
   store.expect(model?.head ?? 0, args);
-  const fork = action === "fork";
-  if (!fork && (action !== "adopt" || !model?.workspace || runId || revision != null))
-    throw localizedError("请选择待采用的工作空间", "Select the workspace head to adopt");
   if (revision != null && runId) throw localizedError("请选择单一版本", "Choose one revision or trial");
   const snapshot = runId ? new ProcessJournal(directory, modelFile).candidateSnapshot(runId) :
     store.snapshot(key, revision ?? expectedRevision, modelFile);
   if (!snapshot) throw localizedError("版本不存在", "Version not found");
   if (runId) store.expect(snapshot.run.baseRevision, args);
   const base = snapshot.run?.baseRevision ?? snapshot.state.revision;
-  const workspace = fork ? { origin: modelFile, revision: base, name: name?.trim() || (model?.workspace?.name ?? modelFile) + " · v" + base + " · " + (Object.keys(task.models).length + 1),
-    ...(runId ? { runId } : {}) } : undefined;
-  const target = fork ? "workspaces/" + randomUUID() + ".smp" : model.workspace.origin;
-  const expected = fork ? 0 : model.workspace.revision;
+  const workspace = { origin: modelFile, revision: base, name: name?.trim() || (model?.workspace?.name ?? modelFile) + " · v" + base + " · " + (Object.keys(task.models).length + 1),
+    ...(runId ? { runId } : {}) };
+  const target = "workspaces/" + randomUUID() + ".smp";
   const project = store.project(key, target, args.contextId);
-  store.expect(project.head, { expectedRevision: expected });
-  if (project.workingTreeChanged || (!expected && project.modelVersion !== "missing:missing"))
+  store.expect(project.head, { expectedRevision: 0 });
+  if (project.workingTreeChanged || project.modelVersion !== "missing:missing")
     throw localizedError("工作文件有修改", "Working files have changed");
   const { state, folder } = snapshot;
   if (state.featureModel?.baseRevision) state.featureModel.baseModelFile ??= modelFile;
-  const source = { tool: "cad_workspace", action, inputModel: modelFile, inputRevision: base, runId };
+  const source = { tool: "cad_workspace", action: "fork", inputModel: modelFile, inputRevision: base, runId };
   const materials = copyMaterials(snapshot, source);
   const bytes = fs.readFileSync(join(folder, geometryFile(state)));
   if (runId) {
@@ -82,7 +78,7 @@ export async function changeWorkspace(store, key, args) {
     }
     const current = store.project(key, target);
     if (current.modelVersion !== project.modelVersion) throw localizedError("工作文件有修改", "Working files have changed");
-    return store.publish(key, target, state, bytes, summary || workspace?.name || model.workspace.name, expected,
+    return store.publish(key, target, state, bytes, summary || workspace.name, 0,
       store.prepareInputs(directory, target, state), materials, {
         actor: args.fromWorkbench ? "user" : "agent", selectModel: !args.preserveSelection,
         contextId: args.contextId, previewBytes, workspace, source,

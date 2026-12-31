@@ -1,7 +1,6 @@
 import React, { useState } from "react";
 import { Button } from "@deepseek-ai/dsh-client-ui-primitives";
 import { deliveryParts } from "../shared/delivery.js";
-import { InspectionResults } from "./inspections.jsx";
 
 const number = n => Number(n.toFixed(4));
 
@@ -11,7 +10,6 @@ export function Delivery({ project, request, download, Picker, language, tr }) {
   const [scope, setScope] = useState("product");
   const [busy, setBusy] = useState("");
   const [file, setFile] = useState(null);
-  const [comparison, setComparison] = useState(null);
   const [error, setError] = useState("");
   const member = scope.startsWith("part:") ? scope.slice(5) : null;
   const selected = parts.filter(p => member ? p.id === member : scope === "all" || !p.properties?.reference);
@@ -36,28 +34,8 @@ export function Delivery({ project, request, download, Picker, language, tr }) {
   }
   const action = (format, label, disabled) => <Button size="sm" variant="outline" disabled={!!busy || disabled}
     onClick={() => save(format)}>{busy === format ? "…" : label}</Button>;
-  async function compare() {
-    if (comparison) { setComparison(null); return; }
-    setBusy("compare");
-    setError("");
-    try { setComparison(await request("design_options", { projectId, modelFile, expectedRevision: revision })); }
-    catch (e) { setError(e.localized?.[language] ?? e.message); }
-    finally { setBusy(""); }
-  }
   return <div className="mc-command-stack">
     <strong>{modelFile} · v{revision}</strong>
-    {project.models.filter(m => m.head && !m.workspace?.archived).length > 1 &&
-      <Button variant="outline" size="sm" disabled={!!busy} aria-expanded={!!comparison} onClick={compare}>
-        {tr("方案比较 · 制造件", "Compare production parts")}</Button>}
-    {comparison?.map(item => <div key={item.modelFile} className="mc-check">
-      <strong>{item.name} · v{item.revision}</strong>
-      {item.product.size && <div>{item.product.size.map(number).join(" × ")} mm</div>}
-      <div className="mc-canvas-pair">
-        <span>{item.product.volume == null ? "—" : number(item.product.volume) + " mm³"}</span>
-        {!!item.checks.length && <span>{tr("通过", "Passed")} · {item.checks.filter(c => c.status === "passed").length}/{item.checks.length}</span>}
-      </div>
-      <InspectionResults items={item.checks} language={language} tr={tr} />
-    </div>)}
     <Picker items={options} value={scope} onChange={value => { setScope(value); setFile(null); setError(""); }} />
     {parts.map((part, index) => <div className="mc-canvas-pair" key={part.id ?? index}>
       <span>{part.name}</span>

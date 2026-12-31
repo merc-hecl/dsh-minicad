@@ -19,7 +19,6 @@ export function createWorkspace(call, target) {
       return open(model ?? project);
     },
     document: runId => request("document", snapshot(runId)),
-    options: () => request("design_options"),
     solveSketch: (drawing, drag) => request("solve_sketch", { drawing, drag }),
     graph: (root, runId) => request("graph", { ...snapshot(runId), root }),
     relationships: runId => request("relationships", snapshot(runId)),
@@ -61,9 +60,8 @@ export function createWorkspace(call, target) {
       const { name, path, mediaType, report } = await request("export", { format, part, scope, revision: expectedRevision });
       return { name, path, mediaType, report };
     },
-    compare: other => request("compare_geometry", { baseRevision: expectedRevision, targetModelFile: other.modelFile, targetRevision: other.revision }),
+    compareRevision: targetRevision => request("compare_geometry", { baseRevision: expectedRevision, targetRevision }),
     compareTrial: runId => request("compare_geometry", { baseRevision: expectedRevision, runId }),
-    adopt: summary => save("workspace", { action: "adopt", summary }),
     archive: async () => { await request("workspace", { action: "archive" }); },
     reopen: async () => { await request("workspace", { action: "reopen" }); },
   };
