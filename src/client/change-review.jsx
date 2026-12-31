@@ -2,6 +2,8 @@ import React, { useState } from "react";
 import { InspectionResults } from "./inspections.jsx";
 import { DisclosureRow, IconWarningOutlineRegular } from "@deepseek-ai/dsh-client-ui-primitives";
 
+import { fields, title } from "./command-fields.jsx";
+
 const fmt = n => Number(n.toFixed(4));
 const delta = n => (fmt(n) > 0 ? "+" : "") + fmt(n);
 const size = values => values.map(fmt).join(" × ") + " mm";
@@ -26,6 +28,16 @@ function PartChange({ part, tr }) {
   </div>;
 }
 
+function changeValue(edit, tr) {
+  if (edit.op === "set_dimension") {
+    if (edit.value === null) return tr("恢复继承", "Restore inheritance");
+    return edit.value.parameter ? "=" + edit.value.parameter : String(edit.value);
+  }
+  const kind = edit.kind === "edges" ? tr("边", "Edge") : edit.kind === "faces" ? tr("面", "Face") : tr("实例", "Instance");
+  return [edit.source ?? edit.parameter, edit.index != null && kind + " #" + (edit.index + 1)].filter(Boolean).join(" · ") ||
+    tr("修复输入", "Repair input");
+}
+
 function ChangeReview({ review, validation, tr, language }) {
   if (!review) return null;
   const { parameters, parts, volumeDelta, patterns, rebuilt, reused } = review;
@@ -37,6 +49,12 @@ function ChangeReview({ review, validation, tr, language }) {
     limit: r.expected != null ? "= " + fmt(r.expected) : [r.min != null && "≥ " + fmt(r.min), r.max != null && "≤ " + fmt(r.max)].filter(Boolean).join(" / "),
   }));
   return <div className="mc-review">
+    {review.edits?.map((edit, i) => {
+      const field = fields[edit.field] ? tr(fields[edit.field], title(edit.field)) : edit.field;
+      const path = edit.path?.map(p => typeof p === "number" ? "#" + (p + 1) : p) ?? [];
+      const label = [edit.name, field, ...path, edit.memberIndex != null && "#" + (edit.memberIndex + 1)].filter(Boolean).join(" · ");
+      return <Row key={i} label={label} value={changeValue(edit, tr)} />;
+    })}
     {(review.adjustments ?? parameters).map(p => <Row key={p.id ?? p.key} label={local(p.label) ?? p.id ?? p.key}
       value={display(p.from, p.fromLabel) + " → " + display(p.to, p.toLabel) + (p.unit ? " " + p.unit : "")} />)}
     {review.size?.every(Number.isFinite) && <Row label={tr("外形尺寸","Overall size")} value={size(review.size)} />}
@@ -58,6 +76,7 @@ function ChangeReview({ review, validation, tr, language }) {
           value={fmt(Math.abs(p.clearance)) + " mm"} warning={p.clearance < -1e-7} />
       </div>)}
     </section>}
+    {review.blocked?.map(f => <Row key={f.id} label={f.name} warning value={tr("阻塞来源 ", "Blocked by ") + f.blockedBy.join(", ")} />)}
     {rebuilt != null && <Row label={tr("建模步骤","Modeling steps")} value={tr("重建 ","Rebuilt ") + rebuilt + tr(" · 复用 "," · Reused ") + reused} />}
   </div>;
 }
@@ -68,7 +87,7 @@ export function PreviewReview({ preview, tr, language }) {
   if (!review) return null;
   const count = (preview.validation?.results?.filter(r => !r.passed).length ?? 0) +
     (preview.inspection?.items.filter(item => item.status !== "passed").length ?? 0) +
-    review.patterns.filter(p => p.clearance < -1e-7).length;
+    review.patterns.filter(p => p.clearance < -1e-7).length + (review.blocked?.length ?? 0);
   const title = [tr("预览结果","Preview"), review.parts.length > 0 && review.parts.length + tr(" 个零件变化"," part changes"),
     count > 0 && count + tr(" 项需关注"," warnings")].filter(Boolean).join(" · ");
   return <div className="mc-panel-scroll mc-preview-results">

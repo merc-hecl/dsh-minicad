@@ -148,6 +148,18 @@ Read `dimensions` from `cad_trace` or `workspace.trace(reference)`. Preview a `s
 
 Features keep original `inputs` alongside `overrides`. Pattern edits follow member IDs. Restore inheritance before removing a member with overrides. If a trace is ambiguous, select a face or edge with a unique source.
 
+## Repair feature dependencies
+
+Open **Dependencies** in the feature history to see upstream features, parameters and downstream features. When suppressing an upstream feature, the preview lists blocked features and their direct blockers. Resuming it rebuilds its dependents.
+
+The workbench keeps the draft when a rebuild fails. Depending on the failed input, you can replace a source, face, edge or pattern member, move a feature, restore a parameter or correct a dimension. When shrinking a pattern, release the removed member’s overrides or transfer them to a retained member. The transfer list excludes members that already override any of those dimensions.
+
+Select **Preview repair** to check the result. If another dependency fails, continue with that repair. **Apply repair** saves the original edits and repairs in a single revision. To drive an independent dimension with a parameter, select **Instance** or **Group** under **Adjust dimensions**, then choose **Bind parameter**.
+
+Agents can inspect `inputs` on dependency edges with `cad_graph` and pass `diagnose: true` with the proposed `operations` to `cad_validate`. Scripts can call `workspace.diagnose(operations)`. On dependency or rebuild failure, `issue` identifies the input, relevant upstream edits, affected features and available repairs. Append the selected `issue.choices[i].operations` to the original operations and validate again before a trial and commit. Each write checks the target revision.
+
+The optional `path` in a `repair` operation starts inside `field`. For example, `field: "edges", path: [1]` replaces the second edge while preserving the other bindings. Feature-based parameter panels also accept a `repairs` array for previews and saved edits.
+
 ## Edit a constrained sketch
 
 1. Open **More → Constrained sketch**. Draw points, lines, rectangles, circles or arcs. For an arc, pick its center, start and end. Snap to an endpoint to join segments. Hold Alt to suspend snapping and press Esc to end a line chain. Construction curves participate in the solve and stay out of the profile.

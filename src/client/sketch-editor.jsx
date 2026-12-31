@@ -46,7 +46,7 @@ function Dimension({ rule, parameters, tr, cancel, save, Picker }) {
   </div>;
 }
 
-export function SketchEditor({ project, target, request, feature, command, component, initial, locked, error, clearError, run, close, tr, language, Picker }) {
+export function SketchEditor({ project, target, request, feature, command, component, initial, locked, error, clearError, repairControls, run, close, tr, language, Picker }) {
   const features = project.design?.featureModel?.features ?? [];
   const { parameters, parameterError } = useMemo(() => {
     if (!initial.length) return { parameters: project.design?.featureModel?.parameters ?? [] };
@@ -213,6 +213,7 @@ export function SketchEditor({ project, target, request, feature, command, compo
         {solution?.points && <span>{tr("自由度", "DOF")} · {solution.dof}</span>}
       </div>
       {problem && <div role="alert">{problem}</div>}
+      {repairControls}
       <fieldset className="mc-sketch-scroll" disabled={busy}>
         <div className="mc-sketch-section">
           <Input aria-label={tr("草图名称", "Sketch name")} value={name} onChange={e => setName(e.target.value)} />

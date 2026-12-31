@@ -147,6 +147,9 @@ html[data-input-modality="keyboard"] :is(.mc-native-input, .mc-version-library, 
 .mc-command-filters .mc-inspection-model-picker { height: 32px; font-size: 14px; }
 .mc-command-panel .mc-command-field { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); align-items: center; gap: 8px; font-size: 13px; overflow-wrap: anywhere; }
 .mc-command-stack, .mc-command-list { min-width: 0; display: grid; gap: 4px; }
+.mc-feature-repair { display: grid; gap: 6px; grid-template-columns: minmax(0, 1fr); max-height: 36vh; overflow: auto; padding: 8px 0; overflow-wrap: anywhere; }
+.mc-feature-repair small { color: var(--mc-muted); }
+.mc-feature-repair .mc-inspection-model-picker { justify-content: space-between; }
 .mc-command-stack > button, .mc-command-list button, .mc-command-panel .mc-command-row { min-width: 0; justify-content: flex-start; }
 .mc-command-list button { padding-inline: 8px; }
 .mc-command-stack > button span, .mc-command-row span, .mc-command-row small { min-width: 0; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }

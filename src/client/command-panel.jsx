@@ -1,3 +1,5 @@
+import { fields, title, Picker } from "./command-fields.jsx";
+import { FeatureRepair } from "./feature-repair.jsx";
 import { accepts, commandContext, dependenciesOf, issuesFor, objectRef, selectionRef, supportsTopology } from "../shared/design.js";
 import { adjustmentFields } from "../shared/parameter-panel.js";
 import { validDimension } from "../shared/dimensions.js";
@@ -9,28 +11,13 @@ import { constrained } from "../shared/sketch.js";
 import { isDrill } from "../shared/feature-dimensions.js";
 import { DesignTree, ObjectProperties, Timeline } from "./design-controls.jsx";
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Button, Input, Menu, Switch, Tooltip, DisclosureRow, IconCloseOutlineRegular, IconChevronDownOutlineRegular, IconChevronLeftOutlineRegular } from "@deepseek-ai/dsh-client-ui-primitives";
+import { Button, Input, Switch, Tooltip, DisclosureRow, IconCloseOutlineRegular, IconChevronLeftOutlineRegular } from "@deepseek-ai/dsh-client-ui-primitives";
 import { downloadBlob } from "./download.js";
 import { PreviewReview } from "./change-review.jsx";
 
 const catalogs = new WeakMap();
-const fields = {
-  diameter: "孔径", x: "X 偏移", y: "Y 偏移", boreDiameter: "沉孔直径", sinkDiameter: "锥口直径",
-  normal: "法向", xDir: "X 方向", length: "长度", width: "宽度", height: "高度", radius: "半径", bottomRadius: "底面半径", topRadius: "顶面半径", majorRadius: "主半径", minorRadius: "截面半径", topLength: "顶面长度",
-  angle: "角度", innerRadius: "内半径", outerRadius: "外半径", body: "对象", tool: "工具体", bodies: "对象组", profile: "轮廓", both: "双向", taper: "拔模角", axis: "轴", outline: "外轮廓",
-  sections: "截面组", ruled: "直纹", path: "路径", twist: "扭转角", translational: "平移扫掠", edges: "边", start: "起点", end: "终点",
-  law: "半径分布", setback: "退让距离", distance: "距离", length2: "第二距离", reference: "参考面", thickness: "厚度", openings: "开口面",
-  walls: "壁面", wallThickness: "壁厚", faces: "面", plane: "平面", sheet: "曲面", curves: "曲线组", direction: "方向", by: "位移",
-  depth: "深度", boreRadius: "沉孔半径", boreDepth: "沉孔深度", sinkRadius: "锥孔半径", points: "点列", xSpacing: "X间距", ySpacing: "Y间距", xCount: "X数量", yCount: "Y数量", count: "数量",
-  spacing: "间距", factor: "比例", origin: "原点", ends: "终点列", rx: "X半径", ry: "Y半径", sides: "边数", fillet: "圆角", text: "文字", size: "字高", profiles: "轮廓组", outer: "外环", holes: "内环", face: "面",
-  closed: "闭合", center: "中心", startAngle: "起始角", through: "经过点", sagitta: "矢高", tangent: "切向", endAngle: "终止角", tangents: "切向组", pitch: "螺距", endRadius: "末端半径",
-  edge: "边", tolerance: "公差", point: "点", endTangent: "末端切向", wire: "线框", other: "另一条边", grid: "点阵", first: "第一对象", second: "第二对象", u: "U向曲线", v: "V向曲线",
-  keep: "保留点", rails: "导轨组", rail: "导轨", sheets: "曲面组", line: "折弯线", kFactor: "K因子", lengths: "长度组", index: "索引", sources: "来源组", source: "来源",
-  color: "颜色", density: "密度", step: "步长", label: "标记", stripes: "条纹数", file: "文件", fraction: "保留比例",
-};
 const groups = { datum: "基准", part: "零件", sketch: "草图", curve: "曲线", surface: "曲面", sheetmetal: "钣金", deform: "变形",
   select: "选择", measure: "测量", mold: "模具", picture: "图像", files: "文件" };
-const title = key => key.replace(/([A-Z])/g, " $1").replace(/^./, s => s.toUpperCase());
 const scalar = text => text.startsWith("=") ? { parameter: text.slice(1) } : Number(text);
 const geometry = type => /^(part|shape|mesh|sketch|curve|edge|face|surface|wire)(es|s)?$/.test(type);
 const depth = { number: 0, int: 0, vector: 1, numbers: 1, points: 2, pairs: 2, grid: 3 };
@@ -43,17 +30,6 @@ function parse(text, n) {
   if (n) return text.split(delimiters[n].trim()).map(item => parse(item.trim(), n - 1));
   if (!text || (!text.startsWith("=") && !Number.isFinite(Number(text)))) throw Error("∅ " + text);
   return scalar(text);
-}
-
-function Picker({ value, label, items, onChange }) {
-  const [open, setOpen] = useState(false);
-  return <Menu portal dense autoFocus minWidthFromAnchor className="mc-inspection-model-menu" open={open}
-    onClose={() => setOpen(false)} items={items} selectedIds={items.some(item => item.id === value) ? [value] : []}
-    anchor={<Button type="button" variant="outline" className="mc-inspection-model-picker" size="sm" aria-expanded={open}
-      disabled={!items.length} onClick={() => setOpen(!open)}>
-      <span>{items.find(item => item.id === value)?.label || label}</span><IconChevronDownOutlineRegular size={14} />
-    </Button>}
-    onSelect={id => { setOpen(false); onChange(id); }} />;
 }
 
 function geometryOptions(objects, field) {
@@ -184,7 +160,7 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
   const { update, scene, setManipulator } = workspace;
   const picks = view.selection;
   const [details, setDetails] = useState(null);
-  const [repair, setRepair] = useState(null);
+  const [pending, setPending] = useState(null);
   const [component, setComponent] = useState("root");
   const [live, setLive] = useState(true);
   const [dimension, setDimension] = useState("");
@@ -233,7 +209,7 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
   }, [request, onPreview]);
 
   function reset() {
-    setRepair(null);
+    setPending(null);
     setDetails(null);
     setResult(null);
     setError("");
@@ -276,7 +252,7 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
     } else if (editing) navigate(tab);
   }, [view.editing, commands, tab]);
 
-  async function run(payload, summary, method = "execute") {
+  async function run(payload, summary, method = "execute", previewKind) {
     if (locked) return;
     reset();
     const applying = method !== "execute" || !!payload.operations && payload.commit !== false;
@@ -294,7 +270,7 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
         if (sketchMode) onSketchSaved();
         await onApplied(project);
       } else if (active.current) {
-        if (payload.operations?.some(op => op.op === "repair")) setRepair({ operations: payload.operations, summary });
+        if (previewKind) setPending({ operations: payload.operations, summary, kind: previewKind, details, error });
         onPreview(response);
       }
     } catch (failure) {
@@ -382,18 +358,20 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
     ?? scene?.ranges.find(o => editing && o.ref === editing.id && !body)
     ?? scene?.ranges.find(o => o.id === view.active);
   useEffect(() => {
-    if (!anchor || locked || sketchMode || spec?.mode !== "feature") { setManipulator(null); return; }
+    if (!anchor || locked || pending || sketchMode || spec?.mode !== "feature") { setManipulator(null); return; }
     const transform = ["part.translate", "part.rotate"].includes(spec.id);
     const field = spec.fields.find(f => f.key === dimension);
     const key = transform ? spec.id === "part.translate" ? "by" : "angle" : dimension;
     setManipulator(key ? { center: anchor.center, command: spec.id, value: draft[key] ?? "", axis: draft.axis, key,
       label: tr(fields[key], title(key)), unit: field?.unit, modify } : null);
     return () => setManipulator(null);
-  }, [anchor, locked, spec, sketchMode, draft, dimension, language, setManipulator]);
+  }, [anchor, locked, pending, spec, sketchMode, draft, dimension, language, setManipulator]);
 
   function change(op, text, extra) {
+    const review = op === "rebind" || downstream.length > 0 && ["move", "suppress", "remove_feature"].includes(op);
     return <Button type="button" size="sm" variant="ghost" disabled={locked}
-      onClick={() => run({ operations: [{ op, id: editing.id, ...extra }] }, text + " · " + editing.name)}>{text}</Button>;
+      onClick={() => run({ operations: [{ op, id: editing.id, ...extra }], commit: !review }, text + " · " + editing.name,
+        "execute", review ? "edit" : undefined)}>{text}</Button>;
   }
   function setValue(commit) {
     const value = Number.isFinite(Number(expression)) ? Number(expression) : { expression };
@@ -434,7 +412,9 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
   const limitText = limits && [[">", limits.exclusiveMin], ["≥", limits.min], ["<", limits.exclusiveMax], ["≤", limits.max],
     ["≠", limits.nonzero ? 0 : null]].filter(([, value]) => value != null).map(([symbol, value]) => symbol + " " + value)
     .concat(limits.integer || limits.type === "integer" ? [tr("整数", "Integer")] : []).join(" · ");
-  const downstream = editing && dependenciesOf(model, editing.id).downstream;
+  const dependencies = editing && dependenciesOf(model, editing.id);
+  const upstream = dependencies?.upstream.filter(id => featureById(id));
+  const downstream = dependencies?.downstream;
   const canGoBack = !!spec || tab === "parameters" && parameterPage !== "list";
   const backLabel = tr(`返回「${pageTitle}」`, `Back to ${pageTitle}`);
   React.useImperativeHandle(commandKeys, () => (event, action) => {
@@ -466,9 +446,26 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
       if (project.canRedo) run({}, tr("重做", "Redo"), "redo");
     } else if (project.canUndo) run({}, tr("撤销", "Undo"), "undo");
   });
+  const repairControls = <>
+    {details?.issue && <FeatureRepair key={JSON.stringify(details.operations)} issue={details.issue} model={model} tr={tr} locked={locked}
+      onPreview={details.operations && (operations => run({ operations: [...details.operations, ...operations], commit: false },
+        tr("修复特征", "Repair feature") + " · " + details.issue.name, "execute", "repair"))} />}
+    {pending && <div className="mc-command-actions">
+      <Button size="sm" variant="ghost" disabled={locked} onClick={() => {
+        reset();
+        setDetails(pending.details);
+        setError(pending.error);
+      }}>{tr("取消", "Cancel")}</Button>
+      <Button size="sm" variant="primary" disabled={locked || !preview || preview.validation?.passed === false}
+        onClick={() => run({ operations: pending.operations }, pending.summary)}>
+        {pending.kind === "repair" ? tr("应用修复","Apply repair") : tr("应用修改", "Apply changes")}</Button>
+    </div>}
+  </>;
   if (sketchMode) return <SketchEditor key={editing?.id ?? "new"} project={project} target={target} request={request}
     feature={editing} command={spec?.id} component={editing?.component ?? view.component ?? "root"} initial={initial}
-    locked={locked} error={error} clearError={() => setError("")} run={run} close={onClose} tr={tr} language={language} Picker={Picker} />;
+    locked={locked || !!pending} error={error} clearError={() => { setError(""); setDetails(null); }} run={run} close={onClose}
+    repairControls={<>{repairControls}{pending && <PreviewReview preview={preview} tr={tr} language={language} />}</>}
+    tr={tr} language={language} Picker={Picker} />;
   return (
   <section className="mc-parameter-panel mc-command-panel mc-panel" aria-busy={busy}>
     <header className="mc-view-header">
@@ -492,16 +489,22 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
         onChange={setGroup} />}
     </fieldset>}
     <div className="mc-panel-scroll" key={spec?.id || (tab === "catalog" ? group + search : tab)}>
-      <fieldset disabled={locked || !!repair}>
+      <fieldset disabled={locked || !!pending}>
         {spec ? <>
           {write && <div className="mc-command-actions"><Button variant="ghost" size="sm" aria-pressed={workspace.snapping}
             onClick={() => workspace.setSnapping(!workspace.snapping)}>{tr("捕捉","Snap")}</Button></div>}
           {(write || spec.output === "selection") && <Input value={name} aria-label={tr("名称", "Name")} onChange={e => setName(e.target.value)} />}
           {write && components.length > 1 && <Picker value={component} items={components.map(c => ({ id: c.id, label: c.name }))} onChange={setComponent} />}
-          {!!downstream?.length && <DisclosureRow expandable expandOnRowClick open={advanced} onToggle={() => setAdvanced(!advanced)}
-            title={tr("受影响的特征", "Affected features") + " · " + downstream.length}><div className="mc-command-actions">
-            {downstream.map(id => <Button size="sm" variant="ghost" key={id} onClick={() => openFeature(featureById(id))}>{featureById(id).name}</Button>)}
-          </div></DisclosureRow>}
+          {!!(upstream?.length || downstream?.length || editing?.dependencies.parameters.length) &&
+            <DisclosureRow expandable expandOnRowClick open={advanced} onToggle={() => setAdvanced(!advanced)}
+              title={tr("特征依赖", "Dependencies") + " · " + upstream.length + " / " + downstream.length}>
+              {[ [tr("上游特征", "Upstream"), upstream], [tr("受影响的特征", "Affected features"), downstream] ].map(([label, ids]) =>
+                !!ids.length && <div className="mc-command-actions" key={label}><small>{label}</small>
+                  {ids.map(id => <Button size="sm" variant="ghost" key={id} onClick={() => openFeature(featureById(id))}>
+                    {featureById(id).name}{editing.blockedBy.includes(id) && tr(" · 阻塞", " · Blocking")}</Button>)}
+                </div>)}
+              {!!editing.dependencies.parameters.length && <small>{tr("关联参数", "Parameters")} · {editing.dependencies.parameters.join(", ")}</small>}
+            </DisclosureRow>}
           {drill && drill.menus.map(menu => <div key={menu.label} className="mc-command-field">
             <span>{menu.label}</span><Picker value={menu.value} items={menu.items} onChange={id => {
               if (id === menu.value) return;
@@ -642,26 +645,10 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
       </fieldset>
     </div>
     <PreviewReview preview={preview} tr={tr} language={language} />
-    {repair && <div className="mc-command-actions">
-      <Button size="sm" variant="ghost" disabled={locked} onClick={reset}>{tr("取消修复","Cancel repair")}</Button>
-      <Button size="sm" variant="primary" disabled={locked || !preview}
-        onClick={() => run({ operations: repair.operations }, repair.summary)}>{tr("应用修复","Apply repair")}</Button>
-    </div>}
     {error && <div role="alert">{error}</div>}
+    {repairControls}
     {details?.featureId && featureById(details.featureId) && <Button size="sm" variant="outline"
       onClick={() => openFeature(featureById(details.featureId))}>{tr("编辑特征","Edit feature")} · {featureById(details.featureId).name}</Button>}
-    {!!details?.operations && !!details.candidates?.length && <div className="mc-command-actions mc-panel-scroll">
-      {details.candidates.map(candidate => <Button key={candidate.index} variant="outline" size="sm" disabled={locked}
-        onClick={() => {
-          const [field, ...path] = details.path.split(".");
-          const failed = details.operations.findLast(op => op.op === "upsert" && op.id === details.featureId) ?? featureById(details.featureId);
-          const previousRepair = details.operations.findLast(op => op.op === "repair" && op.id === failed.id && op.field === field);
-          const value = structuredClone(previousRepair?.value ?? failed.inputs[field]);
-          const ref = path.reduce((item, key) => item[key], value);
-          ref.index = candidate.index;
-          run({ operations: [...details.operations, { op: "repair", id: failed.id, field, value }], commit: false }, tr("修复引用", "Repair reference"));
-        }}>{tr("预览修复", "Preview repair")} · {details.featureId} · {details.kind === "edges" ? "E" : "F"}-{candidate.index + 1} · {candidate.center.map(n => +n.toFixed(2)).join(", ")}</Button>)}
-    </div>}
   </section>
   );
 }

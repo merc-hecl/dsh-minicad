@@ -6,6 +6,9 @@ import { validDimension } from "../shared/dimensions.js";
 import { adjustmentFields, adjustmentRequest, featureFields } from "../shared/parameter-panel.js";
 import { inputBounds, sliderBounds, stepValue } from "./dimension-input.js";
 import { PreviewReview } from "./change-review.jsx";
+import { withRepairs } from "../shared/features.js";
+import { Picker } from "./command-fields.jsx";
+import { FeatureRepair } from "./feature-repair.jsx";
 
 function sliderTicks(min, max, integer) {
   const interval = Math.max(integer ? 1 : Number.MIN_VALUE, (max - min) / 10);
@@ -62,7 +65,9 @@ export function ParameterPanel({ project, canvas, commands, language, disabled, 
   const [error, setError] = useState(null);
   const [autoPreview, setAutoPreview] = useState(true), [previewing, setPreviewing] = useState(false), [applying, setApplying] = useState(false);
   const failed = error && project.design?.featureModel?.features.find(f => f.id === error.featureId);
-  const failure = error => ({ key: error.uiKey || errorKey(error.message), detail: errorDetail(error), featureId: error.details?.featureId });
+  const failure = error => ({ key: error.uiKey || errorKey(error.message), detail: errorDetail(error),
+    featureId: error.details?.featureId, issue: error.details?.issue });
+  const [repairs, setRepairs] = useState([]);
   const [dragging, setDragging] = useState(false);
   const [notice, setNotice] = useState(null);
   const panelElement = useRef(null), inputElements = useRef(new Map());
@@ -70,15 +75,20 @@ export function ParameterPanel({ project, canvas, commands, language, disabled, 
   const previewJob = useRef({ input: null, started: null, frame: null, controller: null });
   const locked = disabled || applying;
   const [reviewedInput, setReviewedInput] = useState(null);
-  const values = useMemo(() => Object.fromEntries(fields.map(field => [field.id,
-    field.type === "number" || field.type === "integer" ? draft[field.id] === "" || draft[field.id] === null ? null : Number(draft[field.id]) : draft[field.id],
-  ])), [draft, fields]);
-  const previewInput = useMemo(() => ({ values, interactive: dragging }), [values, dragging]);
+  const model = project.design?.featureModel;
+  const values = useMemo(() => Object.fromEntries(fields.map(field => {
+    const raw = draft[field.id];
+    if (field.operation && raw?.parameter) return [field.id, raw];
+    const numeric = field.type === "number" || field.type === "integer";
+    return [field.id, !numeric ? raw : raw === "" || raw === null ? null : Number(raw)];
+  })), [draft, fields]);
+  const numberFor = field => draft[field.id]?.parameter ? model.values[draft[field.id].parameter] * field.scale : values[field.id];
+  const previewInput = useMemo(() => ({ values, repairs, interactive: dragging }), [values, repairs, dragging]);
   const current = reviewedInput === previewInput ? preview : null;
-  const checkFailed = current?.validation?.passed === false;
+  const checkFailed = current?.validation?.passed === false || repairs.length > 0 && !current;
   const dirty = fields.some(field => values[field.id] !== initial[field.id]);
   const invalidField = fields.find(field => !(field.overridden && draft[field.id] === null) && (field.type === "number" || field.type === "integer")
-    && !validDimension(field, values[field.id]));
+    && !validDimension(field, numberFor(field)));
   const related = !scoped && canvas?.selected && canvas.related.size > 0;
   const primary = fields.filter(f => !canvas?.tracing && (scoped || (related ? canvas.related.has(f.id) : f.published || !panel)));
   const searchable = fields.length > 5;
@@ -135,7 +145,8 @@ export function ParameterPanel({ project, canvas, commands, language, disabled, 
       job.started = input;
       setPreviewing(true);
       try {
-        const { method, args } = adjustmentRequest(project, fields, input.values, language, false, input.interactive);
+        const requestDraft = adjustmentRequest(project, fields, input.values, language, false, input.interactive);
+        const { method, args } = input.repairs.length ? withRepairs(requestDraft, input.repairs) : requestDraft;
         const design = await request(method, args, controller.signal);
         if (!controller.signal.aborted && job.input === input) {
           setError(null);
@@ -158,20 +169,21 @@ export function ParameterPanel({ project, canvas, commands, language, disabled, 
   }, [request, project, fields, language, previewKey, onPreview]);
   useLayoutEffect(() => stopPreview, [stopPreview]);
   useLayoutEffect(() => {
-    if (!autoPreview || locked || !dirty || invalidField) {
+    if ((!autoPreview && !repairs.length) || locked || !dirty || invalidField) {
       stopPreview();
       return;
     }
     previewJob.current.input = previewInput;
     schedulePreview();
-  }, [autoPreview, locked, dirty, invalidField, previewInput, schedulePreview, stopPreview]);
+  }, [autoPreview, locked, dirty, invalidField, previewInput, repairs, schedulePreview, stopPreview]);
   const change = (key, value) => {
+    if (repairs.length) setRepairs([]);
     setDraft(current => current[key] === value ? current : { ...current, [key]: value }); setError(null); setNotice(null);
   };
   const apply = async () => {
     if (locked || !dirty || submitting.current || checkFailed) return;
     if (invalidField) {
-      const value = values[invalidField.id];
+      const value = numberFor(invalidField);
       const { min, max, exclusiveMin, exclusiveMax } = invalidField;
       const key = !Number.isFinite(value) ? "parameterNumberRequired"
         : invalidField.type === "integer" && !Number.isInteger(value) ? "parameterIntegerRequired"
@@ -186,7 +198,8 @@ export function ParameterPanel({ project, canvas, commands, language, disabled, 
     onOperation({ phase: "working" });
     let saved = false;
     try {
-      const { method, args } = adjustmentRequest(project, fields, values, language, true, false);
+      const draft = adjustmentRequest(project, fields, values, language, true, false);
+      const { method, args } = repairs.length ? withRepairs(draft, repairs) : draft;
       const result = await request(method, args);
       saved = true;
       onOperation({ phase: "done", revision: result.head });
@@ -225,8 +238,16 @@ export function ParameterPanel({ project, canvas, commands, language, disabled, 
     {!canvas?.tracing && !fields.length && !trace?.error && <small>{tr("未找到可调尺寸", "No editable dimensions")}</small>}
     {error && <div className="mc-geometry-error" role="alert">
       <p>{t(error.key)}{failed && " · " + failed.name}</p><ErrorDetails detail={error.detail} t={t} />
+      {error.issue && <FeatureRepair key={JSON.stringify([error.issue.featureId, error.issue.input, repairs.length])}
+        issue={error.issue} model={model} tr={tr} locked={locked || previewing}
+        onPreview={ops => { setError(null); setRepairs(previous => [...previous, ...ops]); }} />}
       {canvas && failed && <Button size="sm" variant="outline" disabled={locked}
         onClick={() => commands("history", failed.id)}>{tr("放弃草稿并编辑特征","Discard draft and edit feature")}</Button>}
+    </div>}
+    {!!repairs.length && <div className="mc-command-actions">
+      <strong>{tr("修复操作", "Repair operations")} · {repairs.length}</strong>
+      <Button type="button" variant="ghost" size="sm" disabled={locked}
+        onClick={() => { setRepairs([]); setError(null); }}>{tr("取消修复", "Cancel repair")}</Button>
     </div>}
     <form id="mc-dimension-form" noValidate onSubmit={event => { event.preventDefault(); apply(); }}>
       <fieldset disabled={locked}>
@@ -248,22 +269,27 @@ export function ParameterPanel({ project, canvas, commands, language, disabled, 
                   : <div className="mc-parameter-number"><Input id={id} type="number" required {...inputBounds(field)}
                     ref={element => { if (element) inputElements.current.set(field.id, element); else inputElements.current.delete(field.id); }}
                     aria-invalid={invalidField?.id === field.id || undefined}
-                    step={inputStep} value={draft[field.id] ?? field.inherited} aria-label={title}
+                    step={inputStep} value={draft[field.id]?.parameter ? numberFor(field) : draft[field.id] ?? field.inherited} aria-label={title}
                     onKeyDown={event => {
                       if (event.key === "Escape") { event.stopPropagation(); change(field.id, field.value); }
                       if (!["ArrowDown", "ArrowUp"].includes(event.key)) return;
                       event.preventDefault();
-                      const value = validDimension(field, values[field.id]) ? values[field.id] : field.value;
+                      const value = validDimension(field, numberFor(field)) ? numberFor(field) : field.value;
                       change(field.id, stepValue(value, { ...field, step: field.step ?? 1 }, event.key === "ArrowDown" ? -1 : 1));
                     }}
                     onChange={event => change(field.id, event.target.value)} />{field.unit && <span>{field.unit}</span>}</div>}
               {field.groupSize?.exceptions > 0 && <small className="mc-dimension-source">
                 {tr("跟随 ", "Inherited ") + field.groupSize.inherited + " · " + tr("独立 ", "Independent ") + field.groupSize.exceptions}
               </small>}
-              {scoped && (field.overridden || field.binding || scope === "instance") && <div className="mc-dimension-source">
-                <span>{draft[field.id] === null ? tr("待恢复", "Restoring") :
+              {scoped && (field.overridden || field.binding || scope === "instance" || !!model.parameters.length) && <div className="mc-dimension-source">
+                <span>{draft[field.id]?.parameter ? tr("待绑定", "Binding") : draft[field.id] === null ? tr("待恢复", "Restoring") :
+                  values[field.id] !== field.value ? tr("独立值", "Override") :
                   field.overridden ? tr("独立值", "Override") : tr("继承", "Inherited")}
-                  {field.binding && draft[field.id] !== null && " · " + field.binding}</span>
+                  {field.binding && values[field.id] === field.value && " · " + field.binding}</span>
+                {!!model.parameters.length && <Picker label={field.scale === 2 ? tr("绑定半径参数", "Bind radius") : tr("绑定参数", "Bind parameter")}
+                  value={draft[field.id]?.parameter} disabled={locked} onChange={parameter => change(field.id, { parameter })}
+                  items={model.parameters.filter(p => (!p.unit || !field.unit || p.unit === field.unit) && validDimension(field, p.value * field.scale))
+                    .map(p => ({ id: p.id, label: p.id + " · " + p.value + (p.unit ? " " + p.unit : "") }))} />}
                 {field.overridden && <Button type="button" size="sm" variant="ghost" disabled={locked}
                   onClick={() => change(field.id, draft[field.id] === null ? field.value : null)}>
                   {draft[field.id] === null ? tr("取消恢复", "Cancel") :
@@ -273,7 +299,7 @@ export function ParameterPanel({ project, canvas, commands, language, disabled, 
               {ticks && <>
                 <input className="mc-view-slider mc-parameter-slider" type="range" min={min} max={max}
                   step={integer ? 1 : "any"} list={tickListId}
-                  value={values[field.id] ?? field.inherited ?? field.value} aria-label={title}
+                  value={numberFor(field) ?? field.inherited ?? field.value} aria-label={title}
                   onPointerDown={event => {
                     if (event.button !== 0 || !event.isPrimary) return;
                     dragPointer.current = event.pointerId;
@@ -303,9 +329,9 @@ export function ParameterPanel({ project, canvas, commands, language, disabled, 
         }} />
         <span>{t("previewParameters")}</span>
       </div>
-      <Button type="button" variant="ghost" size="sm" disabled={locked || !dirty} onClick={() => { setDraft({}); setError(null); setNotice(null); }}>{t("resetParameters")}</Button>
+      <Button type="button" variant="ghost" size="sm" disabled={locked || !dirty} onClick={() => { setRepairs([]); setDraft({}); setError(null); setNotice(null); }}>{t("resetParameters")}</Button>
       <Button type="submit" form="mc-dimension-form" variant="primary" size="sm" disabled={locked || !dirty || checkFailed}
-        icon={applying ? <StateDot state="ongoing" /> : undefined}>{t(applying ? "applyingParameters" : "applyParameters")}</Button>
+        icon={applying ? <StateDot state="ongoing" /> : undefined}>{repairs.length && !applying ? tr("应用修复", "Apply repair") : t(applying ? "applyingParameters" : "applyParameters")}</Button>
     </div>
     {notice && <Toast key={notice.id} text={notice.text} icon={<IconWarningOutlineRegular />} anchor={panelElement.current} onDone={() => setNotice(null)} />}
   </section>;
