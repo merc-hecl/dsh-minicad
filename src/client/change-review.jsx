@@ -57,6 +57,14 @@ function ChangeReview({ review, validation, tr, language }) {
     })}
     {(review.adjustments ?? parameters).map(p => <Row key={p.id ?? p.key} label={local(p.label) ?? p.id ?? p.key}
       value={display(p.from, p.fromLabel) + " → " + display(p.to, p.toLabel) + (p.unit ? " " + p.unit : "")} />)}
+    {review.topology?.map(t => {
+      const change = { split: tr("分裂", "Split"), merged: tr("合并", "Merged"),
+        reselected: tr("重新选择", "Reselected"), updated: tr("范围变化", "Scope changed") }[t.change];
+      const kind = t.kind === "faces" ? tr("面", "Faces") : tr("边", "Edges");
+      const measure = t.area != null ? fmt(t.area) + " mm²" : fmt(t.length) + " mm";
+      return <Row key={t.uid} label={t.name + " · " + change}
+        value={kind + " " + t.from + " → " + t.to + " · " + measure} />;
+    })}
     {review.size?.every(Number.isFinite) && <Row label={tr("外形尺寸","Overall size")} value={size(review.size)} />}
     {!parts.length && review.previousSize?.every(Number.isFinite) && review.size?.map((n, i) =>
       fmt(n) !== fmt(review.previousSize[i]) && <Row key={i} label={"XYZ"[i] + tr(" 尺寸"," size")}

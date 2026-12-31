@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { Button, Input } from "@deepseek-ai/dsh-client-ui-primitives";
+import { activeTopology } from "../shared/design.js";
 
 const number = n => Number(n.toPrecision(8));
 const showUnit = unit => ({ mm3: "mm³", mm2: "mm²", deg: "°", count: "" })[unit] ?? unit;
@@ -16,6 +17,7 @@ export function InspectionResults({ items, tr, language, remove }) {
       {item.error ? <span>{item.error[language]}</span> : <div className="mc-canvas-pair">
         <span>{number(item.value)} {unit}</span><span>{range} {unit}</span>
       </div>}
+      {item.count != null && <small>{item.unit === "mm2" ? tr("面数", "Faces") : tr("边数", "Edges")} · {item.count}</small>}
       {check.basis && <small>{check.basis}</small>}
       {remove && <Button variant="ghost" size="sm" aria-label={tr("删除", "Remove") + " · " + name}
         onClick={() => remove(id, name)}>{tr("删除", "Remove")}</Button>}
@@ -24,7 +26,7 @@ export function InspectionResults({ items, tr, language, remove }) {
 }
 
 export function Inspections({ project, run, tr, Picker, language }) {
-  const { inspection, parts = [] } = project.design;
+  const { inspection, parts = [], featureModel } = project.design;
   const [kind, setKind] = useState("x");
   const [first, setFirst] = useState("");
   const [second, setSecond] = useState("");
@@ -32,21 +34,38 @@ export function Inspections({ project, run, tr, Picker, language }) {
   const [basis, setBasis] = useState(""), [note, setNote] = useState("");
   const [name, setName] = useState("");
   const members = parts.map(p => ({ id: p.id, label: p.name }));
+  const regions = (featureModel?.features ?? []).flatMap(f => {
+    const traces = activeTopology(f).filter(t => t.scope === "region" && t.indices.length && !t.indices.includes(-1) &&
+      !t.path.includes(".derivedFrom") && !t.path.includes(".newSince"));
+    const targets = traces.some(t => t.path === "selection") ? traces.filter(t => t.path === "selection") : traces;
+    return targets.map((t, i) => {
+      const area = t.kind === "faces";
+      const measurement = { kind: area ? "region_area" : "region_length", featureId: f.id, path: t.path };
+      const name = f.name + (targets.length > 1 ? " #" + (i + 1) : "");
+      const label = name + " · " + (area ? tr("面", "Faces") : tr("边", "Edges")) + " × " + t.indices.length;
+      return { id: f.uid + ":" + t.path, label, name, measurement };
+    });
+  });
   const pair = kind === "interference_volume" || kind === "clearance";
-  const subject = pair ? members : [{ id: "", label: tr("整体", "Overall") }, ...members];
+  const region = kind === "region_area" || kind === "region_length";
+  const subject = region ? regions.filter(r => r.measurement.kind === kind) :
+    pair ? members : [{ id: "", label: tr("整体", "Overall") }, ...members];
+  const target = subject.find(item => item.id === first);
   const labels = { x: "X · mm", y: "Y · mm", z: "Z · mm", volume: tr("体积", "Volume") + " · mm³",
+    ...(regions.some(r => r.measurement.kind === "region_area") && { region_area: tr("区域面积", "Region area") + " · mm²" }),
+    ...(regions.some(r => r.measurement.kind === "region_length") && { region_length: tr("边总长", "Total edge length") + " · mm" }),
     ...(members.length > 1 ? { clearance: tr("间隙", "Clearance") + " · mm",
       interference_volume: tr("干涉体积", "Interference volume") + " · mm³" } : {}) };
   const limits = { ...(min.length && { min: Number(min) }), ...(max.length && { max: Number(max) }) };
-  const valid = (!pair || first && second && first !== second) && Object.keys(limits).length > 0 &&
+  const valid = !!target && (!pair || first && second && first !== second) && Object.keys(limits).length > 0 &&
     Object.values(limits).every(Number.isFinite) && !(limits.min > limits.max);
   function save() {
-    const measurement = pair ? { kind, from: first, to: second } : {
+    const measurement = region ? target.measurement : pair ? { kind, from: first, to: second } : {
       ...(kind === "volume" ? { kind } : { kind: "size", axis: kind }),
       ...(first && { target: { part: first, one: true } }),
     };
     const label = id => subject.find(p => p.id === id)?.label;
-    const title = name.trim() || [label(first), pair && label(second), labels[kind]].filter(Boolean).join(" · ");
+    const title = name.trim() || [target.name ?? label(first), pair && label(second), labels[kind]].filter(Boolean).join(" · ");
     const check = { name: title, measurement, ...limits, ...(basis.trim() && { basis: basis.trim() }) };
     run({ operations: [{ op: "set_check", id: crypto.randomUUID(), check }] }, tr("添加检查", "Add check") + " · " + title);
   }
@@ -54,8 +73,9 @@ export function Inspections({ project, run, tr, Picker, language }) {
     <InspectionResults items={inspection?.items} tr={tr} language={language}
       remove={(id, title) => run({ operations: [{ op: "remove_check", id }] }, tr("删除检查", "Remove check") + " · " + title)} />
     <strong>{tr("新建检查", "New check")}</strong>
-    <Picker items={Object.entries(labels).map(([id, label]) => ({ id, label }))} value={kind} onChange={setKind} />
-    {!!parts.length && <Picker items={subject} value={first} label={tr("零件 A", "Part A")}
+    <Picker items={Object.entries(labels).map(([id, label]) => ({ id, label }))} value={kind}
+      onChange={id => { setKind(id); setFirst(""); setSecond(""); }} />
+    {(region || !!parts.length) && <Picker items={subject} value={first} label={region ? tr("选择区域", "Select region") : tr("零件 A", "Part A")}
       onChange={id => { setFirst(id); if (second === id) setSecond(""); }} />}
     {pair && <Picker items={members.filter(p => p.id !== first)} value={second} label={tr("零件 B", "Part B")} onChange={setSecond} />}
     <div className="mc-command-actions">

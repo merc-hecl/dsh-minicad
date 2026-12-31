@@ -177,6 +177,12 @@ export function CanvasPanel({ canvas: c, commands, selectObject }) {
             onClick={() => c.open("parameters", field.id)}><span>{field.title}</span>
             <small>{field.options?.find(o => o.value === field.value)?.label?.[c.language] ??
               (typeof field.value === "boolean" ? field.value ? tr("开","On") : tr("关","Off") : field.value)} {field.unit}</small></Button>)}
+        {!!c.trace?.regions?.length && <>
+          <strong>{tr("关联区域", "Related regions")}</strong>
+          {c.trace.regions.map(r => <Button key={r.uid} variant="ghost" size="sm" className="mc-command-row"
+            onClick={() => commands("history", r.featureId)}><span>{r.name}</span>
+            <small>{r.count} · {r.area != null ? fmt(r.area) + " mm²" : fmt(r.length) + " mm"}</small></Button>)}
+        </>}
         {!!c.trace?.features?.length && <>
           <strong>{tr("关联特征","Related features")}</strong>
           {c.trace.features.map(f => <Button key={f.id} variant="ghost" size="sm" className="mc-command-row"

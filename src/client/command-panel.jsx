@@ -32,27 +32,55 @@ function parse(text, n) {
   return scalar(text);
 }
 
-function geometryOptions(objects, field) {
-  return objects.filter(obj => accepts(field, obj.type)).map(obj => ({
-    id: JSON.stringify(objectRef(obj)), label: obj.name + " · " + obj.ref,
-  }));
+function geometryOptions(objects, features, field, tr) {
+  const options = [];
+  for (const obj of objects.filter(obj => accepts(field, obj.type))) {
+    if (obj.selection && field.multiple && obj.item === 0) {
+      const name = features.find(f => f.id === obj.ref)?.name ?? obj.ref;
+      options.push({ id: JSON.stringify("@" + obj.ref), label: name + " · " + tr("全部", "All") });
+    }
+    options.push({ id: JSON.stringify(objectRef(obj)), label: obj.name + " · " + obj.ref });
+  }
+  return options;
 }
 
-function ReferenceInput({ field, value, change, objects, picks, tr }) {
+function ReferenceInput({ field, value, change, objects, features, picks, editing, tr }) {
   const { type } = field;
-  const items = geometryOptions(objects, field);
+  const items = geometryOptions(objects, features, field, tr);
   const values = value ? [value].flat() : [];
   const multi = type.endsWith("s");
   const selected = picks.filter(pick => supportsTopology(objects.find(obj => obj.id === pick.object)) && accepts(field, pick.kind === "edges" ? "Edge" : "Face"));
   function append(refs) {
-    change(multi ? [...new Map([...values, ...refs].map(ref => [JSON.stringify(ref), ref])).values()] : refs[0]);
+    const key = ref => JSON.stringify(ref?.index != null ? { ...ref, scope: undefined } : ref);
+    const next = new Map(values.map(ref => [key(ref), ref]));
+    for (const ref of refs) if (!next.has(key(ref))) next.set(key(ref), ref);
+    change(multi ? [...next.values()] : refs[0]);
+  }
+  function setScope(i, scope) {
+    const next = values.map((ref, index) => i === index ? { ...ref, scope } : ref);
+    change(Array.isArray(value) ? next : next[0]);
   }
   return <div className="mc-command-stack">
-    {values.map((ref, i) => <Button key={i} type="button" variant="ghost" size="sm"
-      onClick={() => change(multi && values.length > 1 ? values.filter((_, index) => index !== i) : undefined)}>
-      <span>{items.find(item => item.id === JSON.stringify(ref))?.label ||
-        [ref.ref, ref.kind, ref.index, ref.selector && JSON.stringify(ref.selector), ref.derivedFrom && JSON.stringify(ref.derivedFrom), ref.newSince && JSON.stringify(ref.newSince)].filter(v => v != null).join(" · ")}</span> ×
-    </Button>)}
+    {values.map((ref, i) => {
+      const indexed = ref.index != null && ["faces", "edges"].includes(ref.kind);
+      const face = ref.kind === "faces";
+      const path = Array.isArray(value) ? field.key + "." + i : field.key;
+      const trace = editing?.evolution?.find(t => t.path === path && t.ref === ref.ref && t.kind === ref.kind && t.index === ref.index);
+      const indices = indexed && (trace?.indices ?? [ref.index]).map(n => "#" + (n + 1)).join(", ");
+      const label = indexed ? [ref.ref, (face ? tr("面", "Face") : tr("边", "Edge")) + " " + indices].join(" · ") :
+        items.find(item => item.id === JSON.stringify(ref))?.label || (typeof ref === "string" ? ref :
+          [ref.ref, ref.kind, ref.selector && JSON.stringify(ref.selector), ref.derivedFrom && JSON.stringify(ref.derivedFrom),
+            ref.newSince && JSON.stringify(ref.newSince)].filter(Boolean).join(" · "));
+      return <div className="mc-reference-input" key={i}>
+        <Button type="button" variant="ghost" size="sm" aria-label={tr("移除", "Remove") + " · " + label}
+          onClick={() => change(multi && values.length > 1 ? values.filter((_, index) => index !== i) : undefined)}>
+          <span>{label}</span> ×
+        </Button>
+        {multi && indexed && <Picker value={ref.scope ?? "single"} onChange={scope => setScope(i, scope)}
+          items={[{ id: "single", label: face ? tr("单个面", "Single face") : tr("单条边", "Single edge") },
+            { id: "region", label: face ? tr("整个区域", "Entire region") : tr("全部同源边", "All related edges") }]} />}
+      </div>;
+    })}
     <Picker label={tr("选择对象", "Select object")} items={items} onChange={id => append([JSON.parse(id)])} />
     {!!selected.length && <Button type="button" variant="outline" size="sm"
       onClick={() => append(selected.map(selectionRef))}>
@@ -185,7 +213,7 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
   const activeIndex = features.findIndex(item => item.id === editing?.id);
   const available = activeIndex < 0 ? features : features.slice(0, activeIndex);
   const objects = view.objects.filter(obj => obj.ref === "base" || available.some(f => f.id === obj.ref));
-  const context = { tr, objects, picks: picks.filter(p => objects.some(obj => obj.id === p.object)),
+  const context = { tr, objects, features: available, editing, picks: picks.filter(p => objects.some(obj => obj.id === p.object)),
     parameters, files: project.referenceFiles ?? [] };
   const states = useMemo(() => new Map(commands.map(cmd =>
     [cmd.id, commandContext(cmd, view, features, null)])), [commands, view, model]);

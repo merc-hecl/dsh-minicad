@@ -20,7 +20,7 @@ Create geometry, edit features and export files directly in the workbench. Give 
 - **Model through conversation** — Create and revise exact solids from natural language or reference drawings, including sheet metal bends and flat pattern checks, independent parts, and part or face colors.
 - **Collaborative edits** — Select a part, face or edge to request a change or edit the related dimensions directly. You and the agent share geometry references, parameters, formulas and design revisions.
 - **Multi-object design** — Organize solids, surfaces, curves, sketches and datums into components. The workbench and each agent session have separate active models, selections, visibility and edit contexts. Snap to geometry, move and rotate objects on the canvas.
-- **Parametric design** — Rebuild dependent features, inspect the impact of edits and repair geometry references. Undo and redo edits, roll back to insert features, suppress or reorder features and switch outputs.
+- **Parametric design** — Rebuild dependent features, trace faces and edges, inspect region changes and repair geometry references. Undo and redo edits, roll back to insert features, suppress or reorder features and switch outputs.
 - **Engineering workspaces** — Fork a revision, inspect part properties and dependencies, evaluate parameter batches and compare revisions within a workspace.
 - **Inspect and measure** — Solid, wireframe and transparent display, part visibility, sections and exploded views. Measure faces, edges and distances, reference selected geometry in requests, and check part clearance or interference.
 - **Review revisions and processes** — Branch, switch and restore revisions in the version tree. Review modeling steps and geometry differences.
@@ -147,6 +147,16 @@ Use `part.drill` for one hole and `part.drillGrid`, `part.drillPolar`, `part.dri
 Read `dimensions` from `cad_trace` or `workspace.trace(reference)`. Preview a `set_dimension` operation with `cad_execute` and `commit: false` or with `workspace.trial(operations)`, using the returned `id`, `field` and `instance`. Omit `instance` for a group or a single feature. Supply a number or `{parameter}` to override a dimension, or `null` to restore inheritance. Use the units of the returned field, distinguishing `diameter` from `radius`. Change shared inputs with `set_parameter`.
 
 Features keep original `inputs` alongside `overrides`. Pattern edits follow member IDs. Restore inheritance before removing a member with overrides. If a trace is ambiguous, select a face or edge with a unique source.
+
+## Reference faces and edges
+
+Picking a face or edge binds a single entity by default. Fields that accept multiple items also offer **Entire region** or **All related edges**. A region includes every piece that descends from the original face after a split. When a single reference splits, merges, disappears or has multiple matches, use the candidate centers and areas or lengths to reselect it. A merge with another source requires confirmation of the new extent.
+
+To reuse faces, open **CAD commands → Select → Face region**, specify the body, faces and scope, then choose **Save selection**. In **Face colors**, choose **All** for that selection. In **Checks and feedback**, select **Region area** or **Total edge length**, then specify the region and limits. Each check measures the geometry at its feature in the history. Suppressing the feature marks the check **Needs review**. Pick a resulting face to see counts and totals under **Related regions**.
+
+Agents and scripts can supply `{ref:"cut",kind:"faces",index:0,scope:"region"}` to a field that accepts multiple faces. The zero-based index establishes the first binding. Rebuilds use the source feature, instance and geometry. Indexed references default to `"single"`. To save a `select.region` feature, supply the target `body` and its `faces`. If the feature ID is `contact`, pass `"@contact"` to use all its faces and `{kind:"region_area",featureId:"contact"}` to measure their combined area. Use `region_length` for edges. To measure a recorded feature input, set `path` to the topology node’s `trace.path` from `cad_graph`.
+
+`cad_trace` lists related selections in `regions`. Trial results include count and scope changes in `review.topology`. In `cad_validate` diagnostics, `issue.topology.reason` distinguishes `split`, `merged`, `missing` and `ambiguous` references.
 
 ## Repair feature dependencies
 

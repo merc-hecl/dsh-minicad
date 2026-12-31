@@ -9,9 +9,12 @@ function choiceLabel(choice, tr) {
     parameter: tr("改绑参数", "Bind parameter"), restore: tr("恢复参数", "Restore parameter"),
     member: tr("改用实例", "Use instance"), transfer: tr("转移独立尺寸至实例", "Transfer overrides to instance"),
     inherit: tr("恢复继承", "Restore inheritance"),
+    region: tr("整个区域", "Entire region") + " × " + choice.count,
     geometry: operations[0].value?.kind === "edges" ? tr("边", "Edge") : tr("面", "Face"),
   }[kind];
   return [label, name, index != null && "#" + (index + 1),
+    choice.area != null && Number(choice.area.toFixed(3)) + " mm²",
+    choice.length != null && Number(choice.length.toFixed(3)) + " mm",
     center?.map(v => Number(v.toFixed(3))).join(", ")].filter(Boolean).join(" · ");
 }
 
@@ -39,6 +42,10 @@ export function FeatureRepair({ issue, model, tr, locked, onPreview }) {
   }
   return <div className="mc-feature-repair">
     <strong>{[issue.name, name, issue.memberIndex != null && "#" + (issue.memberIndex + 1)].filter(Boolean).join(" · ")}</strong>
+    {issue.topology && <small>{{
+      split: tr("几何已分裂", "Geometry split"), merged: tr("几何已合并", "Geometry merged"),
+      missing: tr("引用已消失", "Reference missing"), ambiguous: tr("多个匹配项", "Multiple matches"),
+    }[issue.topology.reason]} · {issue.topology.ref}</small>}
     {!!sources.length && <small>{tr("上游修改", "Upstream edits")} · {sources.join(", ")}</small>}
     {!!affected.length && <small>{tr("受影响的特征", "Affected features")} · {affected.map(f => f.name).join(", ")}</small>}
     {issue.thickness != null && <small>{tr("局部厚度", "Local thickness")} · {Number(issue.thickness.toFixed(4))} mm</small>}
