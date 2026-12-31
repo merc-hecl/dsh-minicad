@@ -1,6 +1,24 @@
-import { localizedError } from "../shared/errors.js";
+import { localizedError } from "./errors.js";
 
 const identifier = /^[\p{L}_][\p{L}\p{N}_]*$/u;
+
+export function values(input, parameters = {}) {
+  if (Array.isArray(input)) return input.map((v) => values(v, parameters));
+  if (input && typeof input === "object") {
+    if (
+      Object.keys(input).length === 1 &&
+      typeof input.parameter === "string"
+    ) {
+      if (!Object.hasOwn(parameters, input.parameter))
+        throw localizedError("参数不存在", "missing parameter", `: ${input.parameter}`);
+      return parameters[input.parameter];
+    }
+    return Object.fromEntries(
+      Object.entries(input).map(([k, v]) => [k, values(v, parameters)]),
+    );
+  }
+  return input;
+}
 
 function evaluate(expression, resolve) {
   const tokens = expression.match(/(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|[\p{L}_][\p{L}\p{N}_]*|[^\s]/gu);

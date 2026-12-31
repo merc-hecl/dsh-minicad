@@ -1,4 +1,6 @@
 import { localizedError } from "../shared/errors.js";
+import { values } from "../shared/parameters.js";
+export { values };
 import { Assembly, assembly, partInfo, inspectFit } from "./assembly.js";
 export { inspectFit, partInfo };
 import * as cad from "@classcad/smlibwasm";
@@ -95,23 +97,6 @@ export async function buildShape(
       if (file.startsWith(root + sep) && !file.slice(root.length).split(sep).includes("node_modules"))
         onRead(file.slice(root.length + 1).split(sep).join("/"), readFileSync(file));
   }
-}
-export function values(input, parameters = {}) {
-  if (Array.isArray(input)) return input.map((v) => values(v, parameters));
-  if (input && typeof input === "object") {
-    if (
-      Object.keys(input).length === 1 &&
-      typeof input.parameter === "string"
-    ) {
-      if (!Object.hasOwn(parameters, input.parameter))
-        throw localizedError("参数不存在", "missing parameter", `: ${input.parameter}`);
-      return parameters[input.parameter];
-    }
-    return Object.fromEntries(
-      Object.entries(input).map(([k, v]) => [k, values(v, parameters)]),
-    );
-  }
-  return input;
 }
 function placed(shape, spec) {
   if (spec.rotate) {

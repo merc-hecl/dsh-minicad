@@ -25,6 +25,7 @@ Runtime and build dependencies retain their own licenses, distributed with their
 - SMLib / NVIDIA USD BRep: Apache-2.0.
 - @classcad/smlibwasm bindings and JavaScript API: MIT; bundled font resources: OFL-1.1. Its distribution includes the kernel license and third-party notices.
 - fflate: MIT.
+- [PlaneGCS WebAssembly bindings 1.3.0](https://github.com/Salusoft89/planegcs/tree/9d26baef0b240fe0eef4186d4e5e5e66ec3620b7) by Miroslav Šerý and contributors, including the FreeCAD geometric constraint solver. The unmodified `@salusoft89/planegcs` package is loaded separately at runtime. Its LGPL license and TypeScript sources accompany the package. [Corresponding source and build scripts](https://github.com/Salusoft89/planegcs/archive/9d26baef0b240fe0eef4186d4e5e5e66ec3620b7.zip).
 
 ## Pinhead — Anvil and mallet
 

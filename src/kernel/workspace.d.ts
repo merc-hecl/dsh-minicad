@@ -2,6 +2,21 @@ export type Operation = { op: string; [field: string]: unknown };
 export type Request = { command: string; inputs: Record<string, unknown> };
 export type Measurement = { kind: string; [field: string]: unknown };
 type CheckValue = number | { parameter: string };
+export type SketchPoint = { id: string; x: number; y: number; fixed?: boolean };
+export type SketchCurve = { id: string; construction?: boolean } & (
+    | { kind: "line"; start: string; end: string }
+    | { kind: "circle"; center: string; radius: number }
+    | { kind: "arc"; center: string; start: string; end: string; clockwise?: boolean }
+);
+export type SketchConstraint = { id: string; refs: string[] } & (
+    | { kind: "coincident" | "horizontal" | "vertical" | "onLine" | "parallel" | "perpendicular" | "symmetric" | "equal" | "tangent" }
+    | { kind: "distance" | "dx" | "dy" | "x" | "y" | "radius" | "diameter"; value: CheckValue }
+);
+export type SketchDrawing = { points: SketchPoint[]; curves: SketchCurve[]; constraints: SketchConstraint[] };
+export type SketchSolution = { dof: number; conflicts: string[]; redundant: string[] } & (
+    | { status: "fully_constrained" | "underconstrained"; points: SketchPoint[]; curves: SketchCurve[] }
+    | { status: "conflict" | "failed" | "degenerate" }
+);
 export type Check = { name?: string; basis?: string; measurement: Measurement; expected?: CheckValue; tolerance?: CheckValue; min?: CheckValue; max?: CheckValue };
 export type Inspection = {
     items: ({ id: string; check: Check } & (
@@ -44,6 +59,7 @@ export interface Workspace {
     open(modelFile: string): Promise<Workspace>;
     document(runId?: string): Promise<{ objects: DesignObject[]; featureModel: object | null; revision: number; inspection?: Inspection; product?: ProductSummary }>;
     options(): Promise<{ modelFile: string; name: string; revision: number; product: ProductSummary; checks: Inspection["items"] }[]>;
+    solveSketch(drawing: SketchDrawing, drag?: { point: string; x: number; y: number }): Promise<SketchSolution & { modelFile: string; revision: number }>;
     graph(root?: string, runId?: string): Promise<{ nodes: object[]; edges: object[]; upstream?: string[]; downstream?: string[]; dependentParts?: string[] }>;
     relationships(runId?: string): Promise<{ relationships: object[] }>;
     featureOperations(op?: string): { operations: string[] } | { op: string; schema: object };

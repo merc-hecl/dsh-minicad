@@ -3,6 +3,7 @@ import * as c from "@classcad/smlibwasm";
 import { selector, validate } from "../shared/cad-schema.js";
 import { localizedError } from "../shared/errors.js";
 import { select, topologyItems } from "./inspection.js";
+import { solveSketch, requireSolution } from "./sketch-solver.js";
 
 const vector = v => Array.isArray(v) && [2, 3].includes(v.length) && v.every(Number.isFinite);
 const list = (items, accepts) => Array.isArray(items) && items.length > 0 && items.every(accepts);
@@ -109,6 +110,12 @@ function reference(value, context, path) {
 
 function resolve(value, field, context) {
   const { key: path, type } = field;
+  if (type === "drawing") {
+    const solution = solveSketch(value, undefined);
+    requireSolution(solution);
+    context.feature.solution = solution;
+    return solution;
+  }
   if (["axis", "plane", "vector"].includes(type) && (value?.ref || typeof value === "string" && value.startsWith("@"))) {
     const datum = reference(value, context, path);
     if (type === "vector" && ["Point", "Frame"].includes(datum.datum)) return datum.origin;
@@ -184,6 +191,9 @@ export function dependencies(spec, inputs) {
     if (geometry && typeof input.ref === "string") features.add(input.ref);
     for (const [key, item] of Object.entries(input)) scan(item, geometry && (Array.isArray(input) || key === "derivedFrom" || key === "newSince"));
   }
-  for (const { key, type } of spec.fields) scan(inputs[key], type === "vector" || !Object.hasOwn(literals, type) && type !== "file");
+  for (const { key, type, contract } of spec.fields) {
+    if (type === "drawing") validate(inputs[key], contract.schema, key);
+    scan(inputs[key], type === "vector" || !Object.hasOwn(literals, type) && type !== "file" && type !== "drawing");
+  }
   return { features: [...features], parameters: [...parameters] };
 }

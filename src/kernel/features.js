@@ -10,7 +10,7 @@ import { dependencies, executeCommand, invalid } from "./command-inputs.js";
 import { designContext, rebuiltView } from "../shared/design.js";
 import { datumShape, documentObjects, scenePreview } from "./design-scene.js";
 import { lookup } from "./commands.js";
-import { resolveParameters } from "./parameters.js";
+import { resolveParameters } from "../shared/parameters.js";
 import { readShape, saveShape, values } from "./model.js";
 import { assembly, patchProperties } from "./assembly.js";
 import { setSolidNames } from "./naming.js";
@@ -211,12 +211,13 @@ function evaluate(options) {
       function materialize() {
         if (output) return output;
         if (!cached) feature.evolution = [];
-        output = cached ? cad.fromSmp(cached) : executeCommand(spec, resolved, { objects, bindings, evolution: feature.evolution, file: () => file });
+        output = cached ? cad.fromSmp(cached) : executeCommand(spec, resolved, { feature, objects, bindings, evolution: feature.evolution, file: () => file });
         if (output instanceof cad.Part && (!output.isValid() || !(output.volume > 0))) invalid(command);
         if (!replay && options.cache && output instanceof cad.Part) options.cache.set(signature(), output);
         return output;
       }
       if (shared || cached || unchanged && previousFeature.output !== "Part") {
+        if (unchanged && previousFeature.solution) feature.solution = previousFeature.solution;
         reusedFeatureIds.push(id);
         feature.output = previousFeature?.fingerprint === key ? previousFeature.output : "Part";
         if (cached) materials?.set(cache, cached);

@@ -20,6 +20,7 @@ import { parameterPanelSchema } from "../shared/parameter-panel.js";
 import { relationshipKinds, relationshipOperationsSchema } from "../shared/relationships.js";
 import { batchSchema, featureOperationsSchema, readFeatureOperations, requestsSchema } from "../shared/features.js";
 import { modelingPrompt } from "./prompts.js";
+import { drawingSchema, dragSchema, sketchContract } from "../shared/sketch.js";
 export const inject = ["tools", "minicad", "systemPrompt"];
 const parameters = { type: "object", additionalProperties: true };
 const summary = { ...string, description: "A concise, meaningful title for this modeling change in the user's language. Visible for trials and saved changes. Describe the change, such as 'Create the plate outline and hole pattern'; keep full dimensions in source, parameters and checks. Avoid placeholder names such as probe, probe2, test or debug." };
@@ -219,6 +220,10 @@ export function createCadTools(dispatch, projectForSession, ctx) {
     "Read exact field names, units, cardinality and output for one command. acceptsMesh allows a mesh in the same field. Numbers accept {parameter:'id'}. Vectors are coordinate arrays, points are vectors, grid is rows of points. Axis accepts X/Y/Z or {origin,direction}, plane accepts XY/XZ/YZ or {origin,normal,xDir}. Geometry accepts '@id', {ref:'id',item:0} for indexed output, or {ref:'id',kind:'edges',selector:{parallelTo:[0,0,1]}}. Use kind faces/edges/solids and selectors e.g. position, geomType, nearest, facing, radius. pick selects a zero-based match. Plurals take references or arrays. A selection can also be upserted as a reusable named reference. Files are design-relative.",
     schema({ command: string }), async (...args) => (await call("command_schema")(...args))[0],
   );
+  register("cad_solve_sketch",
+    "Solve an XY sketch without saving. Read status, dof, conflicts, redundant, solved points and curves. Optional drag targets one point. " +
+    "Use cad_command_schema for sketch.constrained to read relation signatures. Save drawing via cad_execute upsert inputs.drawing. " + sketchContract.description,
+    schema({ ...target, drawing: drawingSchema, drag: dragSchema }, ["modelFile", "expectedRevision", "drawing"]), call("solve_sketch"));
   register(
     "cad_document",
     "Read objects for direct and parametric models: stable id, name, partId, properties, source, featureIds and parameterIds. featureModel holds parameters, features and geometry bindings. product summarizes non-reference parts. inspection includes saved checks, results and feedback. Specify a revision or candidate runId, otherwise reads the current model.",

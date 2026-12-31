@@ -20,6 +20,7 @@ export function createWorkspace(call, target) {
     },
     document: runId => request("document", snapshot(runId)),
     options: () => request("design_options"),
+    solveSketch: (drawing, drag) => request("solve_sketch", { drawing, drag }),
     graph: (root, runId) => request("graph", { ...snapshot(runId), root }),
     relationships: runId => request("relationships", snapshot(runId)),
     featureOperations: op => readFeatureOperations(op),

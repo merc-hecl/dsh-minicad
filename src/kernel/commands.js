@@ -1,6 +1,8 @@
 import { fieldRules } from "../shared/design.js";
 import * as c from "@classcad/smlibwasm";
 import { localizedError } from "../shared/errors.js";
+import { sketchContract } from "../shared/sketch.js";
+import { sketchProfile } from "./sketch-profile.js";
 
 function polyProfile(points, profile) {
   let path = profile ?? new c.Profile(points[0]);
@@ -27,6 +29,7 @@ function command(example, id, zh, en, output, parameters, run) {
   const fields = parameters.split(" ").map(spec => {
     const [key, type = "number"] = spec.replace("?", "").split(":");
     const field = { key, type, required: !spec.endsWith("?") };
+    if (type === "drawing") field.contract = sketchContract;
     if (meshCommands.has(id) && ["body", "bodies"].includes(key)) field.acceptsMesh = true;
     if (type === "number" && !ratios.has(key)) field.unit = angles.has(key) ? "deg" : "mm";
     return { ...field, ...fieldRules(id, field) };
@@ -261,6 +264,8 @@ const registry = [
   command(null, "datum.axis", "基准轴", "Datum axis", "axis", "origin:vector direction:vector", ({ origin, direction }) => datum("Axis", origin, direction)),
   command(null, "datum.plane", "基准面", "Datum plane", "plane", "origin:vector normal:vector xDir:vector?", ({ origin, normal, xDir }) => datum("Plane", origin, normal, xDir)),
   command(null, "datum.frame", "坐标系", "Coordinate system", "frame", "origin:vector normal:vector xDir:vector", ({ origin, normal, xDir }) => datum("Frame", origin, normal, xDir)),
+  command(null, "sketch.constrained", "约束草图", "Constrained sketch", "sketch", "drawing:drawing", ({ drawing }) => sketchProfile(drawing, false)),
+  command(null, "curve.constrained", "约束路径", "Constrained path", "wire", "drawing:drawing", ({ drawing }) => sketchProfile(drawing, true)),
   command(null, "sketch.onPlane", "基准面草图", "On plane", "sketch", "profile:sketch plane:plane", ({ profile, plane }) => profile.on(plane)),
   command(null, "sketch.boundary", "外轮廓", "Outer wire", "wire", "face:face", ({ face }) => face.outerWire()),
   command(null, "part.item", "提取对象", "Extract item", "shape", "body:shape", ({ body }) => body),

@@ -1,4 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
+import { values } from "../shared/parameters.js";
+import { drawingSchema } from "../shared/sketch.js";
+import { validate } from "../shared/cad-schema.js";
 import { archiveWorkspace, changeWorkspace } from "./workspaces.js";
 import { dimensionFields, requireDimensions } from "../shared/dimensions.js";
 import { designObjects, designContext, updateView, rebuiltView } from "../shared/design.js";
@@ -1067,6 +1070,15 @@ export class Store {
       return project;
     }
     const { key, task, directory, modelFile, row } = this.target(method, args);
+    if (method === "solve_sketch") {
+      this.expect(row.head, args);
+      const { solveSketch } = await import("./sketch-solver.js");
+      const drawing = args.drawing;
+      validate(drawing, drawingSchema, "drawing");
+      const bound = drawing.constraints.some(rule => rule.value?.parameter !== undefined);
+      const resolved = bound ? values(drawing, this.snapshot(key, row.head, modelFile)?.state.featureModel?.values) : drawing;
+      return { modelFile, revision: row.head, ...solveSketch(resolved, args.drag) };
+    }
     if (method === "design_options") {
       this.expect(row.head, args);
       return Object.entries(task.models).filter(([, model]) => model.head && !model.workspace?.archived).map(([file, model]) => {

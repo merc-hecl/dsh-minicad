@@ -260,7 +260,7 @@ export function createWorker({
       try { return await store.dispatch(method, params); }
       catch (error) { if (!(error instanceof KernelRequired)) throw error; }
     }
-    const preview = ["preview_panel", "scene"].includes(method) ||
+    const preview = ["preview_panel", "scene", "solve_sketch"].includes(method) ||
       method === "execute" && params.fromWorkbench && params.commit === false;
     const schedule = preview ? previews : params.fromWorkbench ? interactive : background;
     return schedule(async () => {
