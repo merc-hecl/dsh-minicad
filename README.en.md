@@ -16,6 +16,7 @@ Create geometry, edit features and export files directly in the workbench. Give 
 
 - **CAD commands** — Search and run part, sketch, curve, surface, sheet metal, deformation, selection, measurement, mold, picture and file commands covering the 213 examples in the [SMLibPy catalog](https://smlibpy.classcad.ch/).
 - **Constrained sketches** — Draw XY profiles and paths, bind dimensions to parameters and formulas, drag underconstrained points and inspect degrees of freedom, redundancies and conflicts.
+- **Holes and patterns** — Create through, blind, counterbored and countersunk holes. Trace a face or edge to its dimensions, edit one instance or a group, and restore inheritance.
 - **Model through conversation** — Create and revise exact solids from natural language or reference drawings, including sheet metal bends and flat pattern checks, independent parts, and part or face colors.
 - **Collaborative edits** — Select a part, face or edge to request a change or edit the related dimensions directly. You and the agent share geometry references, parameters, formulas and design revisions.
 - **Multi-object design** — Organize solids, surfaces, curves, sketches and datums into components. The workbench and each agent session have separate active models, selections, visibility and edit contexts. Snap to geometry, move and rotate objects on the canvas.
@@ -130,6 +131,22 @@ For an existing part, tell the agent what to change and what to preserve. For ex
 Once an assembly is saved, ask the agent to define fixed or revolute joints. For example, ask it to join an upper arm to its base about the axis on the drawing and preview a 30° shoulder angle. Downstream parts move with the joint. Each saved revision holds the relationships with its geometry, and restoring a revision restores both. After a direct edit to connected geometry, the agent can inspect relationships that require review and rebind them.
 
 Independent numeric parameters are adjustable directly. When an agent publishes a panel, a single control can drive multiple parameters. The slider range only affects dragging. You can enter values outside that range. Applying edits enforces command input rules and any checks specified by the panel. Other models can use published controls for dimensions, colors or joint angles.
+
+## Create holes and edit patterns
+
+Search CAD commands for **Drill** and select the target body. Place the hole on the top XY plane, a planar face or a datum plane. Top placement uses world X and Y zero at the top of the body. Face placement starts at the face center. Offsets follow the local X and Y axes. Drilling proceeds along negative local Z. Omit depth for a through hole or measure blind depth from the entry surface. A counterbore takes a diameter and depth. A countersink takes an opening diameter and included angle.
+
+Select a hole wall or circular rim and open **Adjust dimensions**. You can also reference the selection in chat and ask the agent to enlarge that hole to Ø6 while keeping the others unchanged.
+
+- **This hole** or **Instance** changes only the specified dimension of the selected member. Other dimensions still follow the group.
+- **Group** affects members that inherit the edited dimension. **Parameters** changes shared inputs and rebuilds dependent formulas and features. Use **Feature** for a single feature.
+- **Inherit** takes the current value from the parent. An instance can rejoin its group, and the group can follow the source feature again. Preview the edit and apply it to save a revision.
+
+Use `part.drill` for one hole and `part.drillGrid`, `part.drillPolar`, `part.drillHex` or `part.drillLocations` for layouts. Ordinary solid patterns also expose numeric dimensions of their seed feature. A side wall extruded from a constrained sketch can be traced to its curve and dimensions. Members of an acyclic equal-length or equal-diameter group with a single driving dimension can be edited independently.
+
+Read `dimensions` from `cad_trace` or `workspace.trace(reference)`. Preview a `set_dimension` operation with `cad_execute` and `commit: false` or with `workspace.trial(operations)`, using the returned `id`, `field` and `instance`. Omit `instance` for a group or a single feature. Supply a number or `{parameter}` to override a dimension, or `null` to restore inheritance. Use the units of the returned field, distinguishing `diameter` from `radius`. Change shared inputs with `set_parameter`.
+
+Features keep original `inputs` alongside `overrides`. Pattern edits follow member IDs. Restore inheritance before removing a member with overrides. If a trace is ambiguous, select a face or edge with a unique source.
 
 ## Edit a constrained sketch
 

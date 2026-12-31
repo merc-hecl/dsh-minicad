@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { canvasModel, defaultVisibility } from "./canvas-model.js";
 import { dimensionNames } from "../shared/dimensions.js";
+import { featureFields } from "../shared/parameter-panel.js";
 
 export function useCanvasEdit({ project, workspace, preview, enabled, disabled, language, request, onApplied, onOperation, showError }) {
   const model = project?.design?.featureModel;
@@ -112,7 +113,9 @@ export function useCanvasEdit({ project, workspace, preview, enabled, disabled, 
   const matched = trace?.status === "resolved" ? fields.filter(field =>
     field.parameterIds.some(id => trace.independent.includes(id))) : [];
   const related = matched.length ? new Set(matched.map(f => f.id)) : data.related;
-  const hasChanges = fields.some(f => Object.hasOwn(draft, f.id) && (draft[f.id] === "" ||
+  const editable = trace?.dimensions?.length && Object.keys(draft).length
+    ? [...fields, ...featureFields(trace, "feature"), ...featureFields(trace, "instance")] : fields;
+  const hasChanges = editable.some(f => Object.hasOwn(draft, f.id) && (draft[f.id] === "" || draft[f.id] === null ||
     (typeof f.value === "number" ? Number(draft[f.id]) : draft[f.id]) !== f.value));
   return { ...data, fields, measured, outputPicked, canMeasure, related, trace, tracing: inspect && !trace && !disabled, matched, geometry: selectedGeometry,
     view, tr, language, project, draft, setDraft, preview, locked, panel, focus, open, directPick, setDirectPick,

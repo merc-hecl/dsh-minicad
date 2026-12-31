@@ -6,6 +6,7 @@ import { Delivery } from "./delivery.jsx";
 import { Inspections } from "./inspections.jsx";
 import { SketchEditor } from "./sketch-editor.jsx";
 import { constrained } from "../shared/sketch.js";
+import { isDrill } from "../shared/feature-dimensions.js";
 import { DesignTree, ObjectProperties, Timeline } from "./design-controls.jsx";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Button, Input, Menu, Switch, Tooltip, DisclosureRow, IconCloseOutlineRegular, IconChevronDownOutlineRegular, IconChevronLeftOutlineRegular } from "@deepseek-ai/dsh-client-ui-primitives";
@@ -14,6 +15,7 @@ import { PreviewReview } from "./change-review.jsx";
 
 const catalogs = new WeakMap();
 const fields = {
+  diameter: "孔径", x: "X 偏移", y: "Y 偏移", boreDiameter: "沉孔直径", sinkDiameter: "锥口直径",
   normal: "法向", xDir: "X 方向", length: "长度", width: "宽度", height: "高度", radius: "半径", bottomRadius: "底面半径", topRadius: "顶面半径", majorRadius: "主半径", minorRadius: "截面半径", topLength: "顶面长度",
   angle: "角度", innerRadius: "内半径", outerRadius: "外半径", body: "对象", tool: "工具体", bodies: "对象组", profile: "轮廓", both: "双向", taper: "拔模角", axis: "轴", outline: "外轮廓",
   sections: "截面组", ruled: "直纹", path: "路径", twist: "扭转角", translational: "平移扫掠", edges: "边", start: "起点", end: "终点",
@@ -131,6 +133,29 @@ function convertFields(spec, values, editing) {
   return Object.fromEntries(spec.fields.map(field => [field.key, convert(field, values[field.key], editing)]).filter(([, v]) => v !== undefined));
 }
 
+function drillOptions(draft, tr) {
+  const position = draft.face !== undefined ? "face" : draft.plane !== undefined ? "plane" : "top";
+  const recess = draft.boreDiameter !== undefined ? "bore" : draft.sinkDiameter !== undefined ? "sink" : "plain";
+  const blind = draft.depth !== undefined;
+  const menus = [
+    { label: tr("定位", "Placement"), value: position, items: [
+      { id: "top", label: tr("顶部 · XY", "Top · XY") }, { id: "face", label: tr("选定面", "Selected face") },
+      { id: "plane", label: tr("基准面", "Plane") }],
+      patch: id => ({ face: id === "face" ? "" : undefined, plane: id === "plane" ? "" : undefined }) },
+    { label: tr("孔型", "Profile"), value: recess, items: [
+      { id: "plain", label: tr("直孔", "Straight") }, { id: "bore", label: tr("柱形沉孔", "Counterbore") },
+      { id: "sink", label: tr("锥形沉孔", "Countersink") }],
+      patch: id => ({ boreDiameter: id === "bore" ? "" : undefined, boreDepth: id === "bore" ? "" : undefined,
+        sinkDiameter: id === "sink" ? "" : undefined, angle: id === "sink" ? "90" : undefined }) },
+    { label: tr("终止条件", "Extent"), value: blind ? "blind" : "through", items: [
+      { id: "through", label: tr("贯穿", "Through") }, { id: "blind", label: tr("盲孔", "Blind") }],
+      patch: id => ({ depth: id === "blind" ? "" : undefined }) },
+  ];
+  const enabled = { face: position === "face", plane: position === "plane", depth: blind, boreDiameter: recess === "bore",
+    boreDepth: recess === "bore", sinkDiameter: recess === "sink", angle: recess === "sink" };
+  return { menus, enabled };
+}
+
 export function CommandPanel({ tab, setTab, project, language, request, disabled, onApplied, onOperation, onClose, onSketchSaved, preview, onPreview, workspace, commandKeys, onPicking, adjustDimensions, t }) {
   const tr = (zh, en) => language === "zh" ? zh : en;
   const [commands, setCommands] = useState(() => catalogs.get(request) ?? []);
@@ -191,6 +216,9 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
   const featureById = id => features.find(f => f.id === id);
   const commandById = id => commands.find(cmd => cmd.id === id);
   const openFeature = feature => choose(commandById(feature.command), feature);
+  const drill = spec && isDrill(spec.id) && drillOptions(draft, tr);
+  const visibleFields = drill ? spec.fields.filter(f => drill.enabled[f.key] !== false)
+    .map(f => drill.enabled[f.key] ? { ...f, required: true } : f) : spec?.fields;
   useEffect(() => {
     const controller = new AbortController();
     active.current = true;
@@ -283,14 +311,14 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
   function commandPlan() {
     if (!spec || sketchMode) return {};
     try {
-      const inputs = convertFields(spec, draft, false);
+      const inputs = convertFields({ fields: visibleFields }, draft, false);
       const resolved = { ...inputs };
       for (const [key, value] of Object.entries(inputs)) {
         if (!value?.parameter) continue;
         const p = parameters.find(item => item.id === value.parameter);
         resolved[key] = typeof p?.value === "string" ? undefined : p?.value;
       }
-      const issues = issuesFor(spec, resolved).filter(issue =>
+      const issues = issuesFor({ ...spec, fields: visibleFields }, resolved).filter(issue =>
         !initial.some(p => p.id === inputs[issue.key]?.parameter && typeof p.value === "string"));
       const call = { command: spec.id, inputs };
       let n = features.length + 1;
@@ -474,12 +502,35 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
             title={tr("受影响的特征", "Affected features") + " · " + downstream.length}><div className="mc-command-actions">
             {downstream.map(id => <Button size="sm" variant="ghost" key={id} onClick={() => openFeature(featureById(id))}>{featureById(id).name}</Button>)}
           </div></DisclosureRow>}
-          {spec.fields.map(field => <div key={field.key} className="mc-command-field" data-invalid={plan.issues?.some(issue => issue.key === field.key) || undefined}
-            onFocus={() => { if (field.type === "number") setDimension(field.key); }}>
-            <span>{tr(fields[field.key], title(field.key))}{field.unit === "mm" ? " (mm)" : field.unit === "deg" ? " (°)" : ""}{field.required ? " *" : ""}</span>
-            <Field field={field} value={draft[field.key]} context={context}
-              change={value => modify({ [field.key]: value })} />
+          {drill && drill.menus.map(menu => <div key={menu.label} className="mc-command-field">
+            <span>{menu.label}</span><Picker value={menu.value} items={menu.items} onChange={id => {
+              if (id === menu.value) return;
+              setDimension("diameter");
+              modify(menu.patch(id));
+            }} />
           </div>)}
+          {visibleFields.map(field => <div key={field.key} className="mc-command-field" data-invalid={plan.issues?.some(issue => issue.key === field.key) || undefined}
+            onFocus={() => { if (field.type === "number") setDimension(field.key); }}>
+            <span>{tr(fields[field.key], title(field.key))}{field.unit === "mm" ? " (mm)" : field.unit === "deg" ? " (°)" : ""}{field.required ? " *" : ""}
+              {editing?.overrides?.some(d => !d.instance && d.field === field.key) && tr(" · 原始值", " · Original")}
+            </span>
+            <Field field={field} value={draft[field.key]} context={context}
+              change={value => modify({ [field.key]: drill && field.key === "face" ? value ?? "" : value })} />
+          </div>)}
+          {!!editing?.overrides?.length && <div className="mc-command-stack">
+            <strong>{tr("独立尺寸", "Overrides")}</strong>
+            {editing.overrides.map(d => {
+              const items = editing.instances ?? editing.outputs ?? [];
+              const index = items.findIndex(m => m.uid === d.instance);
+              const target = !d.instance ? tr("特征", "Feature") : index < 0 ? d.instance : tr("实例 ", "Instance ") + (index + 1);
+              return <div key={JSON.stringify([d.field, d.instance])} className="mc-canvas-line">
+                <span>{target} · {tr(fields[d.field] ?? d.field, title(d.field))} · {display(d.value)}</span>
+                <Button size="sm" variant="ghost" disabled={locked} onClick={() => run({ operations: [
+                  { ...d, op: "set_dimension", id: editing.id, value: null }] }, tr("恢复继承", "Restore inheritance") + " · " + editing.name)}>
+                  {tr("恢复继承", "Inherit")}</Button>
+              </div>;
+            })}
+          </div>}
           <div className="mc-command-actions">
             {write && <Button size="sm" variant="ghost" aria-pressed={live} onClick={() => { setPaused(false); setLive(!live); onPreview(null); }}>{tr("实时预览", "Live preview")}</Button>}
             {write && <Button size="sm" variant="outline" disabled={!plan.valid} onClick={() => submit(false)}>{tr("预览", "Preview")}</Button>}

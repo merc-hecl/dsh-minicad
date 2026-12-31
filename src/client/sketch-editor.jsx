@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Button, Input, IconCloseOutlineRegular } from "@deepseek-ai/dsh-client-ui-primitives";
 import { dimensions, orderedRefs, relations, solvedDrawing } from "../shared/sketch.js";
+import { effectiveInputs, sketchEdits } from "../shared/feature-dimensions.js";
 import { resolveParameters, values } from "../shared/parameters.js";
 import { SketchCanvas } from "./sketch-canvas.jsx";
 import { dimensionLabel, entitiesOf, freshId, measure, nextId, removeEntities, rounded, useSketchSolve } from "./sketch-edit.js";
@@ -60,7 +61,7 @@ export function SketchEditor({ project, target, request, feature, command, compo
   const [snap, setSnap] = useState(true), [construction, setConstruction] = useState(false);
   const [edit, setEdit] = useState(null), [drag, setDrag] = useState(null), [drop, setDrop] = useState(false);
   const [history, setHistory] = useState(() => {
-    const original = feature?.inputs.drawing ?? { points: [], curves: [], constraints: [] };
+    const original = feature ? effectiveInputs(feature).drawing : { points: [], curves: [], constraints: [] };
     return { at: 0, steps: [feature?.solution?.points ? solvedDrawing(original, feature.solution) : original] };
   });
   const drawing = history.steps[history.at];
@@ -159,9 +160,11 @@ export function SketchEditor({ project, target, request, feature, command, compo
   function save() {
     if (!valid || busy) return;
     const id = feature?.id ?? freshId(features, "f");
+    const command = path ? "curve.constrained" : "sketch.constrained";
+    const edits = sketchEdits(feature?.command === command ? feature : null, current);
     const sketch = { op: "upsert", id, component: feature?.component ?? component, name: name.trim(),
-      command: path ? "curve.constrained" : "sketch.constrained", inputs: { drawing: current } };
-    const operations = [...initial.map(({ id, definition }) => ({ op: "set_parameter", id, value: definition })), sketch];
+      command, inputs: { drawing: edits.drawing } };
+    const operations = [...initial.map(({ id, definition }) => ({ op: "set_parameter", id, value: definition })), ...edits.operations, sketch];
     if (extruding) operations.push({ op: "upsert", id: freshId([...features, sketch], "f"),
       component, name: name.trim() + " · " + tr("拉伸", "Extrusion"), command: "part.extrude",
       inputs: { profile: "@" + id, height: Number(height) } });

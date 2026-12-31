@@ -132,6 +132,7 @@ html[data-input-modality="keyboard"] :is(.mc-native-input, .mc-version-library, 
 .mc-parameter-number input { width: 100%; min-width: 0; }
 .mc-parameter-number > span:last-child:not(:first-child) { flex: none; color: var(--mc-muted); font-size: 12px; }
 .mc-parameter-slider { flex-basis: 100%; }
+.mc-dimension-source { display: flex; flex-basis: 100%; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px; font-size: 12px; color: var(--mc-muted); overflow-wrap: anywhere; }
 .mc-parameter-options { max-width: 100%; overflow-x: auto; }
 .mc-parameter-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex: none; }
 .mc-parameter-panel > .mc-canvas-line { flex: none; }

@@ -7,7 +7,7 @@ import { ToolMenu } from "./tool-menu.jsx";
 const fmt = n => Number(n.toFixed(4));
 const vector = v => v.map(fmt).join(", ");
 
-function GeometryDetails({ canvas: { tr, geometry, measured, selected } }) {
+function GeometryDetails({ canvas: { tr, geometry, measured, selected, trace } }) {
   if (geometry?.error) return <div role="alert">{geometry.error}</div>;
   const rows = [
     [tr("代号","Code"), selected.properties.code],
@@ -24,6 +24,9 @@ function GeometryDetails({ canvas: { tr, geometry, measured, selected } }) {
     if (area != null) rows.push([tr("面面积","Face area"), fmt(area) + " mm²"]);
     if (geometry.geometricCenter) rows.push([tr("几何中心","Geometric center"), vector(geometry.geometricCenter) + " mm"]);
   }
+  if (trace?.placement) rows.push(
+    [tr("钻孔基准原点","Drill datum origin"), vector(trace.placement.origin) + " mm"],
+    [tr("特征钻孔方向","Feature drill direction"), vector(trace.placement.direction)]);
   return <div className="mc-object-properties"><dl>{rows.filter(([, value]) => value != null).map(([label, value]) =>
     <React.Fragment key={label}><dt>{label}</dt><dd>{value}</dd></React.Fragment>)}</dl></div>;
 }
@@ -57,7 +60,7 @@ export function CanvasBar({ canvas: c, commands, reference, clear, exit }) {
       <Action icon={IconContextInjectionOutlineRegular} label={tr("引用到对话","Add to chat")} disabled={!reference} onClick={reference} />
       {c.canMeasure &&
         <Action icon={Ruler} label={tr("测量","Measure")} pressed={c.panel === "measure"} onClick={() => toggle("measure")} />}
-      {count < 2 && !!c.fields.length &&
+      {count < 2 && (!!c.fields.length || count === 1 && c.outputPicked && c.project.design.featureModel) &&
         <Action icon={IconSlidersTwoOutlineRegular} label={tr("调整尺寸","Adjust dimensions")} onClick={() => c.open("parameters")} />}
       <ToolMenu label={tr("更多","More")} actions={[
         c.outputPicked && { id: "annotation", label: tr("添加标注","Annotate"), selected: c.panel === "annotation", disabled: !reference, run: () => toggle("annotation") },
@@ -164,6 +167,10 @@ export function CanvasPanel({ canvas: c, commands, selectObject }) {
         {c.trace?.error && <div role="alert">{c.trace.error}</div>}
         {c.trace?.status === "ambiguous" && <small>{tr("多个可能的来源","Multiple possible origins")}</small>}
         {c.trace?.status === "unresolved" && <small>{tr("未定位到来源特征","Source feature unresolved")}</small>}
+        {!!c.trace?.dimensions?.length && <Button variant="outline" size="sm" className="mc-command-row"
+          onClick={() => c.open("parameters")}><span>{tr("调整尺寸", "Adjust dimensions")}</span>
+          <small>{c.trace.instance ? tr("实例 ", "Instance ") + (c.trace.instance.index + 1) + " / " + c.trace.instance.count :
+            c.trace.sketch?.curve.id ?? c.trace.features.find(f => f.id === c.trace.dimensions[0].id)?.name}</small></Button>}
         {!c.tracing && !!c.related.size && <strong>{c.matched.length ? tr("关联尺寸","Related dimensions") : tr("零件尺寸","Part dimensions")}</strong>}
         {!c.tracing && c.fields.filter(f => c.related.has(f.id)).map(field =>
           <Button variant="ghost" size="sm" className="mc-command-row" key={field.id}

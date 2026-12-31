@@ -53,7 +53,7 @@ function ChangeReview({ review, validation, tr, language }) {
       {patterns.map(p => <div key={p.featureId} className="mc-command-stack">
         <span>{p.name}</span>
         <Row label={tr("相邻孔中心距","Hole pitch")} value={fmt(p.pitch) + " mm"} />
-        <Row label={tr("孔口直径","Opening diameter")} value={fmt(p.diameter) + " mm"} />
+        <Row label={tr("孔口直径","Opening diameter")} value={[...new Set([p.diameter, p.otherDiameter ?? p.diameter])].map(fmt).join(" / ") + " mm"} />
         <Row label={p.clearance < -1e-7 ? tr("孔口重叠","Opening overlap") : tr("孔口间距","Opening gap")}
           value={fmt(Math.abs(p.clearance)) + " mm"} warning={p.clearance < -1e-7} />
       </div>)}

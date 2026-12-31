@@ -3,7 +3,7 @@ import { Button, Input, Switch, SegmentedControl, StateDot, Toast, IconWarningOu
 import { ErrorDetails } from "./workbench-dialog.jsx";
 import { errorDetail, errorKey } from "../shared/errors.js";
 import { validDimension } from "../shared/dimensions.js";
-import { adjustmentFields, adjustmentRequest } from "../shared/parameter-panel.js";
+import { adjustmentFields, adjustmentRequest, featureFields } from "../shared/parameter-panel.js";
 import { inputBounds, sliderBounds, stepValue } from "./dimension-input.js";
 import { PreviewReview } from "./change-review.jsx";
 
@@ -29,8 +29,21 @@ function sliderValue(value, min, max, integer) {
 
 export function ParameterPanel({ project, canvas, commands, language, disabled, request, previewKey, preview, onPreview, onApplied, onOperation, onClose, t }) {
   const panel = project.parameterPanel;
-  const fields = useMemo(() => canvas?.fields ?? adjustmentFields(project), [project, canvas?.fields]);
   const tr = (zh, en) => language === "zh" ? zh : en;
+  const shared = useMemo(() => canvas?.fields ?? adjustmentFields(project), [project, canvas?.fields]);
+  const trace = canvas?.trace;
+  const editable = trace?.status === "resolved" && !!trace.dimensions?.length;
+  const grouped = editable && trace.dimensions.some(d => d.instance);
+  const [selection, setSelection] = useState(null);
+  const scopes = [
+    grouped && { value: "instance", label: canvas.geometry?.hole ? tr("本孔", "This hole") : tr("本实例", "Instance") },
+    editable && { value: "feature", label: grouped ? tr("整组", "Group") : tr("特征尺寸", "Feature") },
+    shared.length > 0 && { value: "shared", label: tr("工程参数", "Parameters") },
+  ].filter(Boolean);
+  const selected = selection && selection.reference === trace?.reference && scopes.find(s => s.value === selection.scope);
+  const scope = selected?.value ?? (canvas?.focus && shared.length ? "shared" : scopes[0]?.value ?? "shared");
+  const scoped = scope !== "shared";
+  const fields = useMemo(() => scoped ? featureFields(trace, scope) : shared, [trace, scope, scoped, shared]);
   const [all, setAll] = useState(false);
   const [search, setSearch] = useState("");
   const [local, setLocal] = useState({});
@@ -58,16 +71,16 @@ export function ParameterPanel({ project, canvas, commands, language, disabled, 
   const locked = disabled || applying;
   const [reviewedInput, setReviewedInput] = useState(null);
   const values = useMemo(() => Object.fromEntries(fields.map(field => [field.id,
-    field.type === "number" || field.type === "integer" ? draft[field.id] === "" ? null : Number(draft[field.id]) : draft[field.id],
+    field.type === "number" || field.type === "integer" ? draft[field.id] === "" || draft[field.id] === null ? null : Number(draft[field.id]) : draft[field.id],
   ])), [draft, fields]);
   const previewInput = useMemo(() => ({ values, interactive: dragging }), [values, dragging]);
   const current = reviewedInput === previewInput ? preview : null;
   const checkFailed = current?.validation?.passed === false;
   const dirty = fields.some(field => values[field.id] !== initial[field.id]);
-  const invalidField = fields.find(field => (field.type === "number" || field.type === "integer")
+  const invalidField = fields.find(field => !(field.overridden && draft[field.id] === null) && (field.type === "number" || field.type === "integer")
     && !validDimension(field, values[field.id]));
-  const related = canvas?.selected && canvas.related.size > 0;
-  const primary = fields.filter(f => !canvas?.tracing && (related ? canvas.related.has(f.id) : f.published || !panel));
+  const related = !scoped && canvas?.selected && canvas.related.size > 0;
+  const primary = fields.filter(f => !canvas?.tracing && (scoped || (related ? canvas.related.has(f.id) : f.published || !panel)));
   const searchable = fields.length > 5;
   const hasMore = primary.length < fields.length;
   const term = search.trim().toLowerCase();
@@ -188,9 +201,19 @@ export function ParameterPanel({ project, canvas, commands, language, disabled, 
   };
   return <section ref={panelElement} id="mc-parameter-panel" className={"mc-parameter-panel mc-panel" + (canvas ? " mc-canvas-panel" : "")} aria-label={t("parameterPanel")} aria-busy={applying}>
     <header className="mc-view-header">
-      <strong>{related && !all ? canvas.selected.name : panel ? label(panel.title) : tr("调整尺寸","Adjust dimensions")}</strong><span className="mc-parameter-version" aria-live="polite">v{project.head}{autoPreview && (current ? ` · ${t("previewParameters")}` : previewing ? ` · ${t("previewingParameters")}` : "")}</span>
+      <strong>{scoped ? fields[0].partGroup : related && !all ? canvas.selected.name : panel ? label(panel.title) : tr("调整尺寸","Adjust dimensions")}</strong><span className="mc-parameter-version" aria-live="polite">v{project.head}{autoPreview && (current ? ` · ${t("previewParameters")}` : previewing ? ` · ${t("previewingParameters")}` : "")}</span>
       <Button variant="ghost" size="sm" icon={<IconCloseOutlineRegular size={14} />} disabled={applying} aria-label={t("close")} onClick={onClose} />
     </header>
+    {editable && scopes.length > 1 && <SegmentedControl label={tr("修改范围", "Scope")} value={scope}
+      options={scopes} disabled={locked || dirty} onChange={value => {
+        setSelection({ reference: trace.reference, scope: value });
+        setSearch(""); setDraft({}); setError(null); setNotice(null);
+      }} />}
+      {scoped && grouped && <small className="mc-parameter-group">
+        {trace.instance ? scope === "instance" ? tr("阵列实例", "Instance") + " " + (trace.instance.index + 1) + " / " + trace.instance.count :
+          tr("阵列数量", "Instances") + " " + trace.instance.count :
+        trace.sketch.curve.id + " · " + tr("相等约束", "Equal") + " × " + trace.sketch.group.curves.length}
+    </small>}
     {canvas && (searchable || hasMore) && <div className="mc-canvas-line">
       {searchable && <Input value={search} placeholder={tr("搜索尺寸","Search dimensions")} onChange={event => setSearch(event.target.value)} />}
       {hasMore && <Button size="sm" variant="ghost" aria-pressed={all}
@@ -198,6 +221,8 @@ export function ParameterPanel({ project, canvas, commands, language, disabled, 
     </div>}
     <div className="mc-panel-scroll">
     {canvas?.tracing && !all && !term && <StateDot state="ongoing" />}
+    {canvas?.trace?.error && <div role="alert">{canvas.trace.error}</div>}
+    {!canvas?.tracing && !fields.length && !trace?.error && <small>{tr("未找到可调尺寸", "No editable dimensions")}</small>}
     {error && <div className="mc-geometry-error" role="alert">
       <p>{t(error.key)}{failed && " · " + failed.name}</p><ErrorDetails detail={error.detail} t={t} />
       {canvas && failed && <Button size="sm" variant="outline" disabled={locked}
@@ -212,7 +237,7 @@ export function ParameterPanel({ project, canvas, commands, language, disabled, 
           const { integer, min, max, ticks } = fieldRanges.get(field.id);
           const inputStep = field.step ?? (integer ? 1 : "any");
           return <React.Fragment key={field.id}>
-            {group && <strong className="mc-parameter-group">{group}</strong>}
+            {!scoped && group && <strong className="mc-parameter-group">{group}</strong>}
             <div className="mc-parameter-row" data-changed={values[field.id] !== field.value || undefined}>
               <label htmlFor={field.type === "number" || field.type === "integer" ? id : undefined}>{title}</label>
               {field.type === "toggle" ? <Switch checked={draft[field.id]} onChange={value => change(field.id, value)} label={title} disabled={locked} />
@@ -223,7 +248,7 @@ export function ParameterPanel({ project, canvas, commands, language, disabled, 
                   : <div className="mc-parameter-number"><Input id={id} type="number" required {...inputBounds(field)}
                     ref={element => { if (element) inputElements.current.set(field.id, element); else inputElements.current.delete(field.id); }}
                     aria-invalid={invalidField?.id === field.id || undefined}
-                    step={inputStep} value={draft[field.id]} aria-label={title}
+                    step={inputStep} value={draft[field.id] ?? field.inherited} aria-label={title}
                     onKeyDown={event => {
                       if (event.key === "Escape") { event.stopPropagation(); change(field.id, field.value); }
                       if (!["ArrowDown", "ArrowUp"].includes(event.key)) return;
@@ -232,10 +257,23 @@ export function ParameterPanel({ project, canvas, commands, language, disabled, 
                       change(field.id, stepValue(value, { ...field, step: field.step ?? 1 }, event.key === "ArrowDown" ? -1 : 1));
                     }}
                     onChange={event => change(field.id, event.target.value)} />{field.unit && <span>{field.unit}</span>}</div>}
+              {field.groupSize?.exceptions > 0 && <small className="mc-dimension-source">
+                {tr("跟随 ", "Inherited ") + field.groupSize.inherited + " · " + tr("独立 ", "Independent ") + field.groupSize.exceptions}
+              </small>}
+              {scoped && (field.overridden || field.binding || scope === "instance") && <div className="mc-dimension-source">
+                <span>{draft[field.id] === null ? tr("待恢复", "Restoring") :
+                  field.overridden ? tr("独立值", "Override") : tr("继承", "Inherited")}
+                  {field.binding && draft[field.id] !== null && " · " + field.binding}</span>
+                {field.overridden && <Button type="button" size="sm" variant="ghost" disabled={locked}
+                  onClick={() => change(field.id, draft[field.id] === null ? field.value : null)}>
+                  {draft[field.id] === null ? tr("取消恢复", "Cancel") :
+                    tr("恢复继承", "Inherit") + " · " + Number(field.inherited.toFixed(5)) + (field.unit ? " " + field.unit : "")}
+                </Button>}
+              </div>}
               {ticks && <>
                 <input className="mc-view-slider mc-parameter-slider" type="range" min={min} max={max}
                   step={integer ? 1 : "any"} list={tickListId}
-                  value={values[field.id] ?? field.value} aria-label={title}
+                  value={values[field.id] ?? field.inherited ?? field.value} aria-label={title}
                   onPointerDown={event => {
                     if (event.button !== 0 || !event.isPrimary) return;
                     dragPointer.current = event.pointerId;
