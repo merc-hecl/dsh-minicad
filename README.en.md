@@ -22,6 +22,7 @@ Create geometry, edit features and export files directly in the workbench. Give 
 - **Multi-object design** — Organize solids, surfaces, curves, sketches and datums into components. The workbench and each agent session have separate active models, selections, visibility and edit contexts. Snap to geometry, move and rotate objects on the canvas.
 - **Parametric design** — Rebuild dependent features, trace faces and edges, inspect region changes and repair geometry references. Undo and redo edits, roll back to insert features, suppress or reorder features and switch outputs.
 - **Engineering workspaces** — Fork a revision, inspect part properties and dependencies, evaluate parameter batches and compare revisions within a workspace.
+- **External parts** — Edit native SolidCraft parameters, add local features and check planes, bore locations and downstream references when replacing a STEP file.
 - **Inspect and measure** — Solid, wireframe and transparent display, part visibility, sections and exploded views. Measure faces, edges and distances, reference selected geometry in requests, and check part clearance or interference.
 - **Review revisions and processes** — Branch, switch and restore revisions in the version tree. Review modeling steps and geometry differences.
 - **Manage designs and conversations** — Share a design across conversations and read their history; save an independent copy or generate model variants.
@@ -186,6 +187,17 @@ Use `cad_command_schema` to inspect the `drawing` input for `sketch.constrained`
 3. In **More → Export and handoff**, check the production parts and volume of the current model. STEP and STL exports omit reference parts by default. You can select all parts or one member. Check the dimensions, solid count or mesh closure after readback. **Revision ZIP** archives one revision. **Project ZIP** includes saved revisions of all models, workspaces, references and resources. Extract the project with its hidden directories into a new folder and open that folder from the design library. Unsaved changes, temporary trials and DSH conversations stay in the original environment.
 
 Agents can send `set_check`, `remove_check` and `feedback` through `cad_execute`. Read the current actor, changes and undone revisions with `cad_context`, and inspect `inspection` and `product` with `cad_document`. Pass `scope: "all"` to `cad_export` to include reference parts, or `format: "project"` to package the design. Scripts can package a project with `workspace.export("project")`.
+
+## Import and update external parts
+
+Place files in the design's `resources/` or `references/` folder. For SolidCraft, add `solidcraft-cli` to PATH or set `solidcraftExecutable` in the DSH `minicad` configuration to its absolute path, then restart DSH. Standalone scripts can set `MINICAD_SOLIDCRAFT_CLI`. STEP imports and rebuilds from archived geometry work without SolidCraft.
+
+1. Under **CAD commands → Files**, choose **STEP import** or **SolidCraft import**. Select a file and apply. Move faces, drill holes or add other features to the imported part. For an independent modification, fork a workspace from the saved revision.
+2. Open the import feature. Editing **Native parameters** rebuilds and reopens the `.sc` in SolidCraft, then regenerates downstream features from its STEP output. Edits stay in the model revision by default. **Update original .sc on commit** verifies that the project file is unchanged before writing it on commit. Undo and restore affect the MiniCAD revision only.
+3. Choose a replacement of the same format or select **Reload file** after an external edit. Expand **Preview** to check plane offsets, bore axes, diameters, axial spans and affected features. Unique body names track components across reordering. Inspect ambiguous matches and repair broken references before previewing again.
+4. Under **More → Export and handoff**, the main STEP export includes local features. **External source files** provides the archived native document and STEP geometry before local features. Generated STEP headers record the source format and SHA-256 digest.
+
+Use `cad_execute` with `upsert` and `files.solidcraft` or `files.stepImport`, passing the path in `inputs.file`. Read `featureModel.features[].external` through `cad_document`. SolidCraft user parameters are in `document.parameters`. Edit them with `{op:"update_external",id:"source",parameters:[{name:"width",expression:"72 mm"}]}` and optionally add `writeBack:true` to update the original. For replacement use `{op:"update_external",id:"source",file:"resources/revised.step"}`. Preview with `commit:false`, inspect `review.external` and publish with `cad_commit`. To extract a source file, pass `featureId` and `format` (`sc` or `step`) to `cad_export` or call `workspace.exportSource(featureId, format)`.
 
 ## Open in an external CAD application
 

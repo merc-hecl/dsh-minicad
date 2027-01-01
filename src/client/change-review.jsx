@@ -38,6 +38,34 @@ function changeValue(edit, tr) {
     tr("修复输入", "Repair input");
 }
 
+function location(datum) {
+  if (datum.kind === "plane") return "[" + datum.normal.map(fmt).join(", ") + "] · " + fmt(datum.offset) + " mm";
+  return "Ø" + fmt(datum.diameter) + " × " + fmt(datum.axialSpan) + " · (" + datum.center.map(fmt).join(", ") + ") mm";
+}
+
+function faceLabel({ name, item, index }) {
+  return (name ? name + " · " : item != null ? "#" + (item + 1) + " · " : "") + "#" + (index + 1);
+}
+
+export function ExternalChanges({ sources, tr }) {
+  const statuses = { missing: tr("缺失", "Missing"), added: tr("新增", "Added"), ambiguous: tr("匹配不唯一", "Ambiguous"),
+    moved: tr("偏移", "Moved"), changed: tr("尺寸或位置变化", "Size or location changed") };
+  return sources?.map(source => <section key={source.id} className="mc-command-stack">
+    <strong>{source.name} · {source.writeBack ? tr("回写原件", "Write back") : source.format.toUpperCase()}</strong>
+    <Row label={source.file} value={[source.previous, source].filter(Boolean).map(s => s.sha256.slice(0, 8)).join(" → ")} />
+    {source.parameters?.map(p => <Row key={p.name} label={p.name} value={(p.from ?? "—") + " → " + (p.to ?? "—")} />)}
+    {!!source.affected.length && <Row label={tr("受影响的特征", "Affected features")} value={source.affected.join(", ")} />}
+    {source.changes?.map(({ kind, status, from, to, shift }, i) => <div key={i} className="mc-command-stack">
+      <Row warning={status !== "added"} label={(kind === "hole" ? tr("孔", "Bore") : tr("平面", "Plane")) + " " + faceLabel(from ?? to)}
+        value={statuses[status] + (shift > source.tolerance ? " " + fmt(shift) + " mm" : "")} />
+      <small>{[from, to].filter(Boolean).map(location).join(" → ")}</small>
+    </div>)}
+    {["before", "after"].map(key => !!source.unresolved?.[key].length && <Row key={key} warning
+      label={key === "before" ? tr("原件未识别的面", "Unresolved original faces") : tr("新件未识别的面", "Unresolved new faces")}
+      value={source.unresolved[key].map(faceLabel).join(", ")} />)}
+  </section>);
+}
+
 function ChangeReview({ review, validation, tr, language }) {
   if (!review) return null;
   const { parameters, parts, volumeDelta, patterns, rebuilt, reused } = review;
@@ -49,6 +77,7 @@ function ChangeReview({ review, validation, tr, language }) {
     limit: r.expected != null ? "= " + fmt(r.expected) : [r.min != null && "≥ " + fmt(r.min), r.max != null && "≤ " + fmt(r.max)].filter(Boolean).join(" / "),
   }));
   return <div className="mc-review">
+    <ExternalChanges sources={review.external} tr={tr} />
     {review.edits?.map((edit, i) => {
       const field = fields[edit.field] ? tr(fields[edit.field], title(edit.field)) : edit.field;
       const path = edit.path?.map(p => typeof p === "number" ? "#" + (p + 1) : p) ?? [];
@@ -95,7 +124,9 @@ export function PreviewReview({ preview, tr, language }) {
   if (!review) return null;
   const count = (preview.validation?.results?.filter(r => !r.passed).length ?? 0) +
     (preview.inspection?.items.filter(item => item.status !== "passed").length ?? 0) +
-    review.patterns.filter(p => p.clearance < -1e-7).length + (review.blocked?.length ?? 0);
+    review.patterns.filter(p => p.clearance < -1e-7).length + (review.blocked?.length ?? 0) +
+    (review.external ?? []).reduce((n, source) => n + (source.changes?.filter(d => d.status !== "added").length ?? 0) +
+      (source.unresolved?.before.length ?? 0) + (source.unresolved?.after.length ?? 0), 0);
   const title = [tr("预览结果","Preview"), review.parts.length > 0 && review.parts.length + tr(" 个零件变化"," part changes"),
     count > 0 && count + tr(" 项需关注"," warnings")].filter(Boolean).join(" · ");
   return <div className="mc-panel-scroll mc-preview-results">

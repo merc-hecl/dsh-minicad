@@ -13,7 +13,8 @@ import { DesignTree, ObjectProperties, Timeline } from "./design-controls.jsx";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Button, Input, Switch, Tooltip, DisclosureRow, IconCloseOutlineRegular, IconChevronLeftOutlineRegular } from "@deepseek-ai/dsh-client-ui-primitives";
 import { downloadBlob } from "./download.js";
-import { PreviewReview } from "./change-review.jsx";
+import { ExternalChanges, PreviewReview } from "./change-review.jsx";
+import { externalEdit, ExternalFields, sourceFiles } from "./external.jsx";
 
 const catalogs = new WeakMap();
 const groups = { datum: "基准", part: "零件", sketch: "草图", curve: "曲线", surface: "曲面", sheetmetal: "钣金", deform: "变形",
@@ -214,7 +215,7 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
   const available = activeIndex < 0 ? features : features.slice(0, activeIndex);
   const objects = view.objects.filter(obj => obj.ref === "base" || available.some(f => f.id === obj.ref));
   const context = { tr, objects, features: available, editing, picks: picks.filter(p => objects.some(obj => obj.id === p.object)),
-    parameters, files: project.referenceFiles ?? [] };
+    parameters, files: sourceFiles(project.referenceFiles ?? [], spec?.id) };
   const states = useMemo(() => new Map(commands.map(cmd =>
     [cmd.id, commandContext(cmd, view, features, null)])), [commands, view, model]);
   const featureById = id => features.find(f => f.id === id);
@@ -288,6 +289,14 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
     setBusy(true);
     if (applying) onOperation({ phase: "working" });
     try {
+      if (applying && payload.operations && preview?.review?.external) {
+        const operations = payload.operations.map(op => {
+          if (op.op !== "update_external" || !op.file) return op;
+          const source = preview.review.external.find(item => item.id === op.id && item.file === op.file);
+          return source ? { ...op, expectedSha256: source.sha256 } : op;
+        });
+        payload = { ...payload, operations };
+      }
       const response = await request(method, { ...target, ...payload, scene: payload.commit === false, summary });
       if (response.results) {
         const [item] = response.results;
@@ -329,6 +338,12 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
       while (featureById("f" + n)) n++;
       const feature = { op: "upsert", id: editing?.id ?? "f" + n, component, name: name.trim() || label(spec), ...call };
       const operations = [...initial.map(({ id, definition }) => ({ op: "set_parameter", id, value: definition })), feature];
+      const edit = externalEdit(editing, draft);
+      if (edit) {
+        feature.inputs = editing.inputs;
+        operations.push(edit);
+        if (edit.parameters?.some(p => !p.expression)) return { invalid: tr("原生参数不能为空", "Empty native parameter") };
+      }
       return { call, operations, issues, valid: issues.length === 0, summary: feature.name };
     } catch (failure) { return { invalid: failure.message }; }
   }
@@ -475,6 +490,9 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
     } else if (project.canUndo) run({}, tr("撤销", "Undo"), "undo");
   });
   const repairControls = <>
+    {details?.external && <div className="mc-panel-scroll mc-preview-results">
+      <ExternalChanges sources={details.external} tr={tr} />
+    </div>}
     {details?.issue && <FeatureRepair key={JSON.stringify(details.operations)} issue={details.issue} model={model} tr={tr} locked={locked}
       onPreview={details.operations && (operations => run({ operations: [...details.operations, ...operations], commit: false },
         tr("修复特征", "Repair feature") + " · " + details.issue.name, "execute", "repair"))} />}
@@ -546,8 +564,11 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
               {editing?.overrides?.some(d => !d.instance && d.field === field.key) && tr(" · 原始值", " · Original")}
             </span>
             <Field field={field} value={draft[field.key]} context={context}
-              change={value => modify({ [field.key]: drill && field.key === "face" ? value ?? "" : value })} />
+              change={value => modify({ [field.key]: drill && field.key === "face" ? value ?? "" : value,
+                ...(field.type === "file" && { expressions: undefined, reload: false, writeBack: false }) })} />
           </div>)}
+          {editing?.external && <ExternalFields key={editing.id} feature={editing} draft={draft} modify={modify}
+            review={project.design.review} tr={tr} />}
           {!!editing?.overrides?.length && <div className="mc-command-stack">
             <strong>{tr("独立尺寸", "Overrides")}</strong>
             {editing.overrides.map(d => {

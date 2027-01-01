@@ -22,6 +22,7 @@
 - **多对象设计** — 按组件管理实体、曲面、曲线、草图和基准。工作台和各个 Agent 会话分别保留活动模型、对象选择、显隐和编辑位置。
 - **参数化设计** — 按依赖重建特征，追溯面和边的来源，检查区域变化并修复失效引用。支持撤销、重做、回滚插入、抑制、重排和切换输出。
 - **工程工作空间** — 从任意版本独立建模，查询零件属性与依赖，批量试算参数，对比空间内的版本。
+- **外部零件** — 修改 SolidCraft 原生参数，在导入件上追加特征，更换 STEP 后复核平面、孔位和下游引用。
 - **查看与核验** — 实体、线框、透明显示，零件显隐、剖切和爆炸视图；测量面、边和目标间距离，将选中几何引用给 agent，检查零件间隙与干涉。
 - **版本与过程** — 在树状版本库中分支、切换和恢复，回看制作过程与几何差异。
 - **设计与会话** — 多个会话共享一个设计，查看会话记录；另存为独立副本，或生成多个模型规格。
@@ -186,6 +187,17 @@ Agent 可通过 `cad_command_schema` 查询 `sketch.constrained` 和 `curve.cons
 3. 在「更多 → 导出与交接」核对当前模型的制造件和体积。STEP 和 STL 默认排除参照件，也可选择全部零件或指定单件。导出后核对回读尺寸、实体数或网格闭合状态。「当前版本 ZIP」保存单个版本。「完整工程 ZIP」保留所有模型的已保存版本、工作空间、参考文件和资源。将完整工程解压到新目录，保留隐藏目录，在设计库中打开该目录即可继续编辑。未保存的改动、临时试算和 DSH 会话留在原环境。
 
 Agent 通过 `cad_execute` 的 `set_check` 和 `remove_check` 维护检查项，用 `feedback` 记录实测结果。`cad_context` 返回当前版本的操作者、改动和已撤销版本，`cad_document` 返回 `inspection` 和 `product`。`cad_export` 可指定 `scope: "all"` 包含参照件，或用 `format: "project"` 打包工程。脚本可调用 `workspace.export("project")` 打包。
+
+## 导入和更新外部零件
+
+将文件放在设计目录的 `resources/` 或 `references/` 下。使用 SolidCraft 时，将 `solidcraft-cli` 加入 PATH，或在 DSH 的 `minicad` 配置中把 `solidcraftExecutable` 设为可执行文件的绝对路径，然后重启 DSH。独立脚本可以设置环境变量 `MINICAD_SOLIDCRAFT_CLI`。STEP 导入和已归档几何的重建无需安装 SolidCraft。
+
+1. 在「CAD 命令 → 文件」选择「STEP 导入」或「SolidCraft 导入」。选择文件并应用后，可以在导入件上移动面、钻孔或追加其他特征。需要独立改型时，在版本记录中从当前版本创建工作空间。
+2. 打开导入特征。修改「原生参数」会通过 SolidCraft 重建并重开 `.sc`，再用生成的 STEP 重建下游特征。默认保存到当前模型的版本中。开启「提交时回写 .sc 原件」后，正式提交时会检查项目文件是否被改动，再更新原件。撤销或恢复 MiniCAD 版本时，项目目录的原件保持原状。
+3. 更换同格式文件，或在外部保存后选择「重新读取文件」。展开「预览结果」核对平面偏移、孔轴位置、孔径、轴向长度和受影响的特征。多实体文件按唯一实体名跟踪。匹配不唯一或引用失效时，检查对应面和边，修复后重新预览。
+4. 在「更多 → 导出与交接」中，顶部的 STEP 包含本地追加特征。「外部特征源文件」提供当前版本的原生文件和追加特征前的 STEP。生成的 STEP 在文件头记录来源格式和 SHA-256 摘要。
+
+Agent 使用 `cad_execute` 的 `upsert` 创建 `files.solidcraft` 或 `files.stepImport` 特征，文件路径放在 `inputs.file`。通过 `cad_document` 读取 `featureModel.features[].external`，其中 `document.parameters` 是 SolidCraft 用户参数。用 `{op:"update_external",id:"source",parameters:[{name:"width",expression:"72 mm"}]}` 改参，显式指定 `writeBack:true` 可回写。换件时改用 `{op:"update_external",id:"source",file:"resources/revised.step"}`。用 `commit:false` 试算，核对 `review.external` 后通过 `cad_commit` 提交。`cad_export` 指定 `featureId` 和 `format`（`sc` 或 `step`）可提取源文件，脚本对应 `workspace.exportSource(featureId, format)`。
 
 ## 在外部 CAD 软件中打开
 

@@ -7,6 +7,7 @@ const number = n => Number(n.toFixed(4));
 export function Delivery({ project, request, download, Picker, language, tr }) {
   const { design, id: projectId, modelFile, head: revision } = project;
   const parts = deliveryParts(design);
+  const sources = design.featureModel?.features.filter(f => f.external) ?? [];
   const [scope, setScope] = useState("product");
   const [busy, setBusy] = useState("");
   const [file, setFile] = useState(null);
@@ -19,14 +20,14 @@ export function Delivery({ project, request, download, Picker, language, tr }) {
     { id: "all", label: tr("全部零件", "All parts") },
     ...parts.filter(p => p.id).map(p => ({ id: "part:" + p.id, label: p.name })),
   ];
-  async function save(format) {
-    setBusy(format);
+  async function save(format, featureId) {
+    setBusy(featureId ? featureId + "." + format : format);
     setError("");
     setFile(null);
     const selection = member ? { part: member } : { scope };
     try {
       const output = await request("export", { projectId, modelFile, revision, format,
-        ...(["step", "stl"].includes(format) ? selection : {}) });
+        ...(featureId ? { featureId } : ["step", "stl"].includes(format) ? selection : {}) });
       download(output);
       setFile({ name: output.name, ...output.report?.readback });
     } catch (e) { setError(e.localized?.[language] ?? e.message); }
@@ -48,6 +49,16 @@ export function Delivery({ project, request, download, Picker, language, tr }) {
       {action("step", "STEP", !selected.length || design.geometryType === "mesh")}
       {action("stl", "STL", !selected.length)}
     </div>
+    {!!sources.length && <strong>{tr("外部特征源文件", "External source files")}</strong>}
+    {sources.map(({ id, name, external }) => <div className="mc-command-stack" key={id}>
+      <div className="mc-canvas-pair"><span>{name}</span><span title={external.file}>{external.sha256.slice(0, 8)}</span></div>
+      <div className="mc-command-actions">
+        {(external.format === "sc" ? ["sc", "step"] : ["step"]).map(format =>
+          <Button key={format} size="sm" variant="outline" disabled={!!busy} onClick={() => save(format, id)}>
+            {busy === id + "." + format ? "…" : format === "sc" ? "SolidCraft (.sc)" : tr("源 STEP", "Source STEP")}
+          </Button>)}
+      </div>
+    </div>)}
     <strong>{tr("工程归档", "Archives")}</strong>
     <div className="mc-command-actions">
       {action("zip", tr("当前版本 ZIP", "Revision ZIP"))}
