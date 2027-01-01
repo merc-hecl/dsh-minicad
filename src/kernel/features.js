@@ -245,7 +245,9 @@ function evaluate(options) {
         if (!cached) feature.evolution = [];
         output = cached ? cad.fromSmp(cached) : executeCommand(spec, resolved, { feature, objects, bindings,
           overrides, rebuildSeed, trace: objects.trace, evolution: feature.evolution, file: () => file });
-        if (output instanceof cad.Part && (!output.isValid() || !(output.volume > 0))) invalid(command);
+        if (output instanceof cad.Part && (!output.isValid() || !(output.volume > 0)))
+          throw Object.assign(localizedError("特征生成的实体无效", "Feature produced an invalid solid"),
+            { code: "GEOMETRY_OPERATION_FAILED", details: { command, inputs: resolved } });
         if (!replay && options.cache && output instanceof cad.Part) options.cache.set(signature(), output);
         return output;
       }

@@ -2,6 +2,7 @@ import * as cad from "@classcad/smlibwasm";
 import { externalSummary } from "./external.js";
 import { activeTopology, designObjects } from "../shared/design.js";
 import { localizedError } from "../shared/errors.js";
+import { constrained } from "../shared/sketch.js";
 import { bindReference, topologyItems } from "./inspection.js";
 import { editFeatures } from "./features.js";
 import { lookup } from "./commands.js";
@@ -11,6 +12,8 @@ import { traceSketch } from "./sketch-trace.js";
 import { copies, replayMatches, transformItem } from "./topology.js";
 
 const bools = new Set(["part.cut", "part.fuse", "part.intersect", "part.merge"]);
+const shellCommands = new Set(["part.shell", "part.shellWalls"]);
+const profiles = new Set(["Sketch", "Wire", "Edge", "Shell", "Face"]);
 
 function inputs(feature) {
   const refs = new Set();
@@ -24,27 +27,38 @@ function inputs(feature) {
 }
 
 function tracePath(features, objects, picked) {
-  const matched = new Set();
-  for (const feature of features) {
-    const parts = [objects.get(feature.id)].flat().filter(s => s instanceof cad.Part);
-    if (parts.length && picked.derivedFrom(parts).length) matched.add(feature.id);
-  }
   const roles = new Map();
   const ids = new Map(features.map(f => [f.id, f]));
+  function includeProfiles(feature) {
+    for (const { ref, path } of feature.dependencies.links) {
+      const parent = ids.get(ref);
+      if (!parent || !profiles.has(parent.output) || !path.every(Number.isInteger)) continue;
+      include(ref, parent.output === "Sketch" ? "profile" : ["Shell", "Face"].includes(parent.output) ? "surface" : "curve");
+    }
+  }
   function include(id, role) {
     const f = ids.get(id);
     if (!f || roles.has(id)) return;
     roles.set(id, role);
+    includeProfiles(f);
     const parents = inputs(f);
     if (copies.has(f.command) || isPattern(f.command) || role === "input" && bools.has(f.command)) {
       for (const ref of parents) include(ref, "input");
     }
-    for (const parent of parents)
-      if (ids.get(parent)?.command.startsWith("sketch.")) include(parent, "profile");
-    for (const key of ["plane", "axis", "origin", "normal", "direction"]) {
+    for (const key of ["plane", "axis", "origin", "normal", "direction", "startTangent", "endTangent", "up"]) {
       const parent = refId(f.inputs[key]);
       if (ids.get(parent)?.command.startsWith("datum.")) include(parent, "datum");
     }
+  }
+  const output = features.at(-1);
+  if (output && profiles.has(output.output)) {
+    include(output.id, "origin");
+    return roles;
+  }
+  const matched = new Set();
+  for (const feature of features) {
+    const parts = [objects.get(feature.id)].flat().filter(s => s instanceof cad.Part);
+    if (parts.length && picked.derivedFrom(parts).length) matched.add(feature.id);
   }
   for (const f of features) {
     if (!matched.has(f.id) || f.command === "select.colored" || f.command === "part.compound") continue;
@@ -52,7 +66,7 @@ function tracePath(features, objects, picked) {
     const prior = inputs(f).filter(id => matched.has(id));
     const base = typeof f.inputs.body === "string" ? f.inputs.body.slice(1) : f.inputs.body?.ref;
     if (!prior.length) include(f.id, "origin");
-    else if (bools.has(f.command) && prior.some(id => id !== base))
+    else if (shellCommands.has(f.command) || bools.has(f.command) && prior.some(id => id !== base))
       include(f.id, "operation");
   }
   return roles;
@@ -135,6 +149,7 @@ function originDetails(model, roles, instance, sketch) {
   const pattern = byId.get(instance?.featureId);
   const source = pattern && dimensionSource(pattern, byId);
   const patch = pattern && effectiveDimensions(pattern, instance.uid);
+  const constrainedProfile = sketch && byId.get(sketch.featureId).command === "sketch.constrained";
   const parameterIds = new Set();
   const features = [];
   const dimensions = [];
@@ -154,12 +169,14 @@ function originDetails(model, roles, instance, sketch) {
     else if (f === source) collect({ ...args, ...patch });
     else collect(args);
     if (!copies.has(f.command)) for (const id of ids) parameterIds.add(id);
+    const driving = !f.solution && (["profile", "surface", "curve"].includes(role) || role === "origin" && !constrainedProfile);
     if (f === pattern && source)
       dimensions.push(...traceDimensions(f, source, instance, undefined, model.values));
-    else if (!layouts.has(f.command) && f !== source && (profile || role === "origin" && !sketch))
+    else if (!layouts.has(f.command) && f !== source && (profile || shellCommands.has(f.command) || driving))
       dimensions.push(...traceDimensions(f, f, undefined, profile, model.values));
     const spec = lookup(f.command);
-    const references = Object.fromEntries(["plane", "face", "axis", "origin", "normal", "direction", "xDir"].filter(k => args[k] != null).map(k => [k, args[k]]));
+    const references = Object.fromEntries(["plane", "face", "axis", "origin", "normal", "direction", "xDir", "startTangent", "endTangent", "up"]
+      .filter(k => args[k] != null).map(k => [k, args[k]]));
     features.push({ id: f.id, name: f.name, command: f.command, label: spec.label, role, parameterIds: [...ids], references,
       ...(f.external && { external: externalSummary(f) }) });
   }
@@ -179,7 +196,7 @@ export function traceGeometry(options, shape, reference, scope, revision) {
   const object = designObjects(state).find(o => o.ref === (state.featureModel?.output ?? "base") &&
     (member ? o.partId === member.id : o.item == null));
   const result = { reference, kind, objectId: object?.id, partId: member?.id, features: [], parameterIds: [], independent: [], dimensions: [] };
-  if (!object || !state.featureModel || object.type !== "Part") return { ...result, status: "untracked" };
+  if (!object || !state.featureModel || object.type !== "Part" && !profiles.has(object.type)) return { ...result, status: "untracked" };
   return cad.scope(() => {
     // SMP snapshots preserve geometry but lose the kernel's operation history.
     const { objects, featureModel } = editFeatures({ ...options, trace: true, operations: [{ op: "rebuild" }] });
@@ -202,9 +219,11 @@ export function traceGeometry(options, shape, reference, scope, revision) {
     for (const id of unwrapped.transforms) roles.set(id, "operation");
     const origins = [...roles.values()].filter(role => role === "origin").length;
     const instances = locations(features, objects, roles, picked);
-    const profile = features.find(f => roles.has(f.id) && f.command === "sketch.constrained");
-    const placement = profile && features.find(f => roles.has(f.id) && f.command === "sketch.onPlane" && refId(f.inputs.profile) === profile.id);
-    const sketch = profile && traceSketch(profile, objects, picked[0], placement);
+    const sketches = features.filter(f => roles.has(f.id) && constrained(f.command)).map(profile => {
+      const placement = features.find(f => roles.has(f.id) && f.command === "sketch.onPlane" && refId(f.inputs.profile) === profile.id);
+      return traceSketch(profile, objects, picked[0], placement);
+    }).filter(Boolean);
+    const sketch = sketches.length === 1 ? sketches[0] : undefined;
     const ambiguous = origins > 1 || instances.length > 1;
     const details = originDetails(featureModel, roles, instances.length === 1 ? instances[0] : undefined, sketch);
     if (ambiguous || !origins) return { ...result, ...details, instance: undefined, dimensions: [],
@@ -212,7 +231,8 @@ export function traceGeometry(options, shape, reference, scope, revision) {
     const origin = features.find(f => roles.get(f.id) === "origin");
     if (isDrill(origin.command)) details.placement = objects.trace.get(origin.id).placement;
     const primary = primaryField(origin, picked, objects);
-    if (primary) details.dimensions.sort((a, b) => Number(b.field === primary) - Number(a.field === primary));
+    const rank = d => shellCommands.has(objects.feature(d.id).command) ? 0 : d.id !== origin.id ? 3 : d.field === primary ? 1 : 2;
+    details.dimensions.sort((a, b) => rank(a) - rank(b));
     return { ...result, ...details, status: "resolved" };
   });
 }

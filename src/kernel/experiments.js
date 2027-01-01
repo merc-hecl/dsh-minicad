@@ -5,7 +5,8 @@ import { batchSchema } from "../shared/features.js";
 import { validate } from "../shared/cad-schema.js";
 import { editFeatures, queryObjects } from "./features.js";
 import { diagnostic } from "./engineering.js";
-import { checkShape, measureShape, solidMetrics, values } from "./model.js";
+import { checkShape, describeShape, measureShape, solidMetrics, values } from "./model.js";
+import { Assembly } from "./assembly.js";
 import { jsonValue } from "./files.js";
 import { inspectDesign } from "./inspection-plan.js";
 
@@ -23,7 +24,8 @@ export function evaluateBatch(context, args) {
           ...context, cache, operations: edits, requests, resourceRead: () => {},
         });
         const scope = "experiment:" + index;
-        return { index, id, metrics: solidMetrics(shape), featureChanges,
+        const metrics = shape instanceof cad.Part || shape instanceof Assembly ? solidMetrics(shape) : describeShape(shape, true).metrics;
+        return { index, id, metrics, featureChanges,
           inspection: inspectDesign({ checkShape, values }, shape, context.base?.state, edits, featureModel, scope, expectedRevision),
           results: requests && queryObjects(requests, objects, featureModel),
           measurements: measurements && measureShape(shape, values(measurements, featureModel.values), scope, expectedRevision, featureModel),

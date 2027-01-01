@@ -38,6 +38,8 @@ export type RepairChoice = {
 };
 export type FeatureIssue = {
     code: string; message: { zh: string; en: string }; featureId?: string; index?: number; command?: string; name: string;
+    fields?: string[]; related?: string[];
+    issues?: { key: string; reason: string; type?: string; min?: number; max?: number; exclusiveMin?: number; exclusiveMax?: number; nonzero?: boolean; minItems?: number; other?: string }[];
     input?: { field: string; path: (string | number)[]; ref?: string; parameter?: string; override?: boolean; instance?: string };
     parameter?: string; instance?: string; memberIndex?: number; thickness?: number; causes: string[]; affected: { id: string; name: string }[];
     topology?: { reason: "split" | "merged" | "missing" | "ambiguous"; ref: string; kind: string; scope?: "single" | "region"; indices: number[]; sources?: TopologySource[] };

@@ -2,7 +2,7 @@ import { object, text, operationsSchema, checksSchema, validate } from "./cad-sc
 import { localizedError } from "./errors.js";
 import { relationshipKinds, relationshipUpdatesSchema } from "./relationships.js";
 import { featurePanelSchema } from "./features.js";
-import { intersectLimits, numericRules, validDimension } from "./dimensions.js";
+import { dimensionLabel, intersectLimits, numericRules, validDimension } from "./dimensions.js";
 
 const label = object({ zh: text, en: text });
 const recipes = ["operations", "relationshipOperations", "featureOperations", "source"];
@@ -107,6 +107,13 @@ const dimensionLabels = {
   width: ["宽度", "Width"], height: ["高度", "Height"], thickness: ["厚度", "Thickness"],
   wallThickness: ["壁厚", "Wall thickness"], sides: ["边数", "Sides"], bottomRadius: ["底面半径", "Bottom radius"],
   topRadius: ["顶面半径", "Top radius"], majorRadius: ["主半径", "Major radius"], minorRadius: ["截面半径", "Minor radius"],
+  twist: ["扭转角", "Twist"], endScale: ["末端比例", "End scale"], start: ["起始半径", "Start radius"],
+  end: ["末端半径", "End radius"], length2: ["第二距离", "Second distance"], setback: ["退让距离", "Setback"],
+  rx: ["X 半径", "X radius"], ry: ["Y 半径", "Y radius"], taper: ["拔模角", "Taper"],
+  startAngle: ["起始角", "Start angle"], endAngle: ["终止角", "End angle"], pitch: ["螺距", "Pitch"],
+  endRadius: ["末端半径", "End radius"], sagitta: ["矢高", "Sagitta"], fillet: ["圆角半径", "Corner radius"],
+  size: ["字高", "Text size"], tolerance: ["公差", "Tolerance"], topLength: ["顶面长度", "Top length"],
+  innerRadius: ["内半径", "Inner radius"], outerRadius: ["外半径", "Outer radius"], kFactor: ["K 因子", "K factor"],
 };
 
 export function featureFields(trace, scope) {
@@ -121,15 +128,17 @@ export function featureFields(trace, scope) {
     const scale = diameter ? 2 : 1;
     const key = diameter ? d.kind === "radius" ? "diameter" : d.kind.replace("Radius", "Diameter") : d.kind;
     const [zh, en] = trace.placement && ["x", "y"].includes(key)
-      ? [key.toUpperCase() + " 偏移", key.toUpperCase() + " offset"] : dimensionLabels[key] ?? [key, key];
-    const suffix = trace.dimensions.filter(item => item.kind === d.kind).length > 1 ? " · " + d.field : "";
+      ? [key.toUpperCase() + " 偏移", key.toUpperCase() + " offset"]
+      : dimensionLabel(owner.command, key) ?? dimensionLabels[key] ?? [key, key];
+    const suffix = trace.dimensions.some(item => item !== d && item.id === d.id && item.kind === d.kind) ? " · " + d.field : "";
     const label = { zh: zh + suffix, en: en + suffix };
+    const duplicate = trace.features.some(f => f.id !== owner.id && f.name === owner.name);
     const member = trace.instance ? "#" + (trace.instance.index + 1) : instance;
     return { ...numericRules(owner.command, d.kind), id: JSON.stringify([d.id, d.field, instance]), key: d.field,
       type: d.type === "int" ? "integer" : "number", value: target.value * scale, operation, scale,
       inherited: (single ? d.group.value : d.base) * scale, overridden: target.overridden, binding: target.binding,
       member: single ? member : undefined, groupSize: !single ? d.group : undefined,
-      label, unit: d.unit, parameterIds: [], partGroup: owner.name };
+      label, unit: d.unit, parameterIds: [], partGroup: duplicate ? owner.name + " · " + owner.id : owner.name };
   });
 }
 
@@ -142,15 +151,17 @@ export function adjustmentRequest(project, fields, draft, language, commit, inte
       const value = draft[f.id];
       return { ...f.operation, value: value === null || value?.parameter ? value : value / f.scale };
     });
+    const multiple = new Set(changes.map(f => f.partGroup)).size > 1;
     const summary = panelChangeSummary(changes.map(f => {
       const value = draft[f.id];
       const binding = value?.parameter;
       const text = binding ? "=" + binding : undefined;
-      return { ...f, from: f.value, to: value ?? f.inherited, ...(binding && { toLabel: { zh: text, en: text } }) };
+      const label = multiple ? { zh: f.partGroup + " · " + f.label.zh, en: f.partGroup + " · " + f.label.en } : f.label;
+      return { ...f, label, from: f.value, to: value ?? f.inherited, ...(binding && { toLabel: { zh: text, en: text } }) };
     }), language);
-    const { partGroup, member, groupSize } = fields[0];
+    const { partGroup, member, groupSize } = changes[0] ?? fields[0];
     const scope = groupSize ? language === "zh" ? "整组" : "Group" : member;
-    return { method: "execute", args: { ...target, operations, summary: [partGroup, scope, summary].filter(Boolean).join(" · "), commit, scene: !commit } };
+    return { method: "execute", args: { ...target, operations, summary: [!multiple && partGroup, scope, summary].filter(Boolean).join(" · "), commit, scene: !commit } };
   }
   if (project.parameterPanel) {
     const nativeValues = Object.fromEntries(changes.map(f => [f.key, draft[f.id]]));

@@ -9,9 +9,10 @@ function dimensionFields(source) {
   if (constrained(source.command)) return source.inputs.drawing.constraints.filter(c => c.value !== undefined)
     .map(c => ({ key: c.id, type: "number", kind: c.kind, unit: "mm", input: c.value,
       ...(["radius", "diameter", "distance"].includes(c.kind) && { exclusiveMin: 0 }) }));
-  if (isPattern(source.command) || lookup(source.command).output !== "part") return [];
+  const spec = lookup(source.command);
+  if (isPattern(source.command) || !["part", "sketch", "surface", "wire", "edge"].includes(spec.output)) return [];
   const drill = isDrill(source.command);
-  return lookup(source.command).fields.filter(f => ["number", "int"].includes(f.type) &&
+  return spec.fields.filter(f => ["number", "int"].includes(f.type) &&
     (!drill || drillFields.includes(f.key)) && (source.inputs[f.key] != null || drill && ["x", "y"].includes(f.key)))
     .map(f => ({ ...f, input: source.inputs[f.key] ?? 0 }));
 }

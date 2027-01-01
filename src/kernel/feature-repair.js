@@ -1,6 +1,6 @@
 import { accepts } from "../shared/design.js";
 import { localizedError } from "../shared/errors.js";
-import { dimensionSource, isDrill } from "../shared/feature-dimensions.js";
+import { dimensionSource, effectiveInputs, isDrill } from "../shared/feature-dimensions.js";
 import { traceDimensions } from "./feature-dimensions.js";
 import { designGraph } from "./engineering.js";
 import { lookup } from "./commands.js";
@@ -144,21 +144,57 @@ function repairs(error, model, previous, feature, index, input, objects) {
   return [];
 }
 
+const formFields = new Map([
+  ["part.shell", ["thickness"]], ["part.shellWalls", ["thickness", "wallThickness"]],
+  ["part.rib", ["height", "thickness", "direction"]], ["part.loft", ["sections", "startTangent", "endTangent"]],
+  ["surface.loftedCurves", ["sections", "startTangent", "endTangent"]], ["surface.loftRails", ["rails", "sections"]],
+  ["part.sweep", ["path", "endScale", "twist", "up"]], ["part.helixSweep", ["path", "twist"]],
+  ["surface.sweptCurve", ["path", "endScale", "twist", "up"]], ["surface.sweepRails", ["path", "rail"]],
+  ["surface.thicken", ["thickness"]], ["surface.thickenBoth", ["thickness"]],
+  ["surface.offsetSheet", ["distance"]], ["surface.extrudedCurve", ["height", "direction"]], ["surface.surfaceFillet", ["radius"]],
+  ["part.offset", ["distance"]], ["part.roundOffset", ["distance"]], ["part.offsetFaces", ["distance"]],
+  ["curve.wireFillet", ["radius"]], ["curve.wireOffset", ["distance"]], ["curve.sagittaArc", ["sagitta"]],
+  ["curve.filletPolyline", ["radius"]], ["curve.radiusArc", ["radius"]], ["part.fillet", ["radius"]], ["part.g2Fillet", ["radius"]],
+  ["part.variableFillet", ["start", "end"]], ["part.setback", ["radius", "setback"]],
+  ["part.chamfer", ["distance"]], ["part.chamferLengths", ["distance", "length2"]],
+  ["part.chamferAngle", ["distance", "angle"]], ["part.chamferCircles", ["distance"]],
+  ["sketch.fillet", ["radius"]], ["sketch.chamfer", ["distance"]], ["sketch.offset", ["distance"]],
+]);
+
+function formFailure(feature, error, previous) {
+  if (error.code !== "GEOMETRY_OPERATION_FAILED" || error.details.field) return [];
+  const keys = formFields.get(feature.command);
+  if (!keys) return [];
+  const original = previous?.features.find(item => item.uid === feature.uid && item.command === feature.command);
+  const prior = original && effectiveInputs(original);
+  const input = error.details.inputs ?? feature.inputs;
+  const fields = keys.filter(key => input[key] !== undefined);
+  if (!prior) return fields;
+  const changed = fields.filter(key => {
+    const value = prior[key];
+    return JSON.stringify(input[key]) !== JSON.stringify(value?.parameter ? previous.values[value.parameter] : value);
+  });
+  return changed.length ? changed : fields;
+}
+
 export function featureIssue(error, model, previous, index, objects, graph, operations) {
   const feature = model.features[index];
   const { details, code } = error;
   const links = feature.dependencies?.links ?? [];
-  const field = details.field ?? details.issues?.[0]?.key;
+  const fields = formFailure(feature, error, previous);
+  const field = details.field ?? details.issues?.[0]?.key ?? (fields.length === 1 ? fields[0] : undefined);
+  const effective = field && effectiveInputs(feature)[field];
   const input = links.find(link => code === "FEATURE_REFERENCE_MISSING" ? link.ref === details.id :
     code === "PARAMETER_MISSING" ? link.parameter === details.parameter :
-      [link.field, ...link.path].join(".") === details.path) ?? links.find(l => l.field === field && l.instance === details.instance)
+      [link.field, ...link.path].join(".") === details.path) ?? links.find(l => l.field === field && l.instance === details.instance &&
+        (!l.path.length || !fields.length) && (!l.parameter || l.parameter === effective?.parameter || l.path.length || l.instance))
       ?? (field ? { field, path: [] } : undefined);
   const affected = model.features.filter(f => graph.downstream.includes("feature:" + f.id)).map(f => ({ id: f.id, name: f.name }));
   const changed = new Set(operations.filter(op => op.id).map(op =>
     (["set_parameter", "remove_parameter"].includes(op.op) ? "parameter:" : "feature:") + op.id));
   const causes = graph.upstream.filter(key => changed.has(key));
   const choices = repairs(error, model, previous, feature, index, input, objects);
-  const source = choices.length || input?.ref ? null : dimensionSource(feature, new Map(model.features.map(f => [f.id, f])));
+  const source = choices.length || input?.ref && !fields.length ? null : dimensionSource(feature, new Map(model.features.map(f => [f.id, f])));
   const memberId = details.instance ?? details.memberUid;
   const owner = previous?.features.find(f => f.id === (details.memberUid ? details.ref : feature.id));
   const members = owner?.instances ?? owner?.outputs;
@@ -168,6 +204,8 @@ export function featureIssue(error, model, previous, index, objects, graph, oper
     traceDimensions(feature, source, instance, undefined, model.values).filter(d => Number.isFinite(d.value));
   dimensions.sort((a, b) => Number(b.field === field) - Number(a.field === field));
   return { code, message: error.localized, featureId: feature.id, name: feature.name, command: feature.command,
+    ...(fields.length > 1 && { fields }), ...(details.issues?.length && { issues: details.issues }),
+    ...(details.related && { related: details.related }),
     ...(details.reason && details.kind && { topology: { reason: details.reason, kind: details.kind, ref: details.ref,
       scope: details.scope, sources: details.sources, indices: details.indices ?? [] } }),
     ...(details.thickness && { thickness: details.thickness }),

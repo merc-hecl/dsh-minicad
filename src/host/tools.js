@@ -164,7 +164,7 @@ export function createCadTools(dispatch, projectForSession, ctx) {
   );
   register("cad_trace",
     "regions lists related face or edge selections with featureId, input path, count, area or length. " +
-    "Trace one version-scoped face or edge to source features, datums, sketch curve and constraints, pattern member and driving dimensions. For resolved dimensions use cad_execute set_dimension with the returned id, field and optional instance. Values use the field's units (radius and diameter differ). group describes inherited values, parameter the original binding. Check status for ambiguous, unresolved or untracked geometry. Supports runId.",
+    "Trace a version-scoped face or edge to source features, datums, sketch constraints, pattern members and driving dimensions. Includes open curves and surfaces, wall thickness, profiles, paths and loft sections. For resolved dimensions use cad_execute set_dimension with the returned id, field and optional instance. Values use the field's units (radius and diameter differ). group describes inherited values, parameter the original binding. Check status for ambiguous, unresolved or untracked geometry. Supports runId.",
     schema({ ...readTarget, reference: string }, ["modelFile", "expectedRevision", "reference"]), call("trace"));
   register(
     "cad_set_geometry_id_format",
@@ -241,7 +241,7 @@ export function createCadTools(dispatch, projectForSession, ctx) {
     schema({ ...target, action: { type: "string", enum: ["fork", "archive", "reopen"] }, revision: savedRevision, runId: string, name: string, summary },
       ["modelFile", "expectedRevision", "action"]), call("workspace"));
   register("cad_evaluate",
-    "Read-only batch of independent solid experiments based on the same revision. Each case supplies parameters (id to number) and/or operations. Optional shared command queries, measurements and checks. Returns per-case metrics, requested results, rebuild impact and errors.",
+    "Read-only batch of experiments on solids, surfaces, profiles or curves based on the same revision. Each case supplies parameters (id to number) and/or operations. Optional shared command queries, measurements and checks. Returns per-case metrics, requested results, rebuild impact and errors.",
     schema({ ...target, ...batchSchema.properties }, ["modelFile", "expectedRevision", "cases"]), call("evaluate"));
   register("cad_program",
     "Run trusted JavaScript in the modeling worker with the same local privileges as cad_build. Supply an async function body without imports or exports. The provided workspace supports model queries, edits, saved panels and branches. Use parameters for input. Each saved edit returns a new workspace handle. Return JSON. cad_api topic workspace lists signatures.",
@@ -256,6 +256,7 @@ export function createCadTools(dispatch, projectForSession, ctx) {
     "Update the session’s private scene without changing the user’s view or the revision. patch accepts active and isolate (object IDs or null), visibility (object ID to boolean), component, editing (feature ID or null), selection (array of {object,kind:'edges'|'faces',index} with object-local indices).",
     schema({ ...target, patch: parameters }), call("set_context"));
   register("cad_validate",
+    "issue.input identifies a specific field and path; issue.fields lists possible inputs when several could be involved. issue.issues includes bounds and conflicts, issue.related names other involved fields. " +
     "issue.topology.reason distinguishes split, merged, ambiguous and missing geometry. Geometry choices include center and area or length. A region choice covers all descendants. " +
     "Evaluate feature operations and checks without writing history. With diagnose:true, a failed dependency or rebuild returns valid:false and issue with the input path, causes, affected features, dimensions and repair choices. Append the selected choice.operations to the original operations and validate again. Success includes featureChanges and blocked dependents.",
     schema({ ...target, operations: featureOperationsSchema, checks: checksSchema, diagnose: { type: "boolean" } }, ["modelFile", "expectedRevision", "operations"]),

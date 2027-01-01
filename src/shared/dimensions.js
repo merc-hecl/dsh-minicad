@@ -8,6 +8,7 @@ const ranges = {
 };
 
 export function numericRules(command, key) {
+  if (key === "endScale" || command === "part.rib" && key === "thickness") return { exclusiveMin: 0 };
   if (key === "angle" && command.startsWith("part.drill")) return { exclusiveMin: 0, exclusiveMax: 180 };
   if (positiveCounts.has(key)) return { min: command === "deform.lattice" ? 2 : 1, integer: true };
   if (positives.has(key) && !["curve.radiusArc", "deform.bend"].includes(command)) return { exclusiveMin: 0 };
@@ -62,10 +63,21 @@ const dimensions = {
   "part.hole": holeFields, "part.counterbore": holeFields, "part.countersink": holeFields,
   "part.polar": { radius: ["分布圆半径", "Pitch radius", "分布圆直径", "Pitch diameter"], count: ["阵列数量", "Instance count"] },
   "part.fillet": { radius: ["圆角半径", "Fillet radius"] },
+  "part.shell": { thickness: ["壁厚", "Wall thickness"] },
+  "part.shellWalls": { thickness: ["基本壁厚", "Base thickness"], wallThickness: ["指定壁厚", "Selected wall thickness"] },
+  "part.rib": { thickness: ["筋厚", "Rib thickness"], height: ["筋高", "Rib height"] },
+  "curve.filletPolyline": { radius: ["过渡半径", "Bend radius"] },
+  "surface.thicken": { thickness: ["加厚距离", "Thickness"] },
+  "surface.thickenBoth": { thickness: ["总厚度", "Total thickness"] },
+  "sketch.roundedRectangle": { width: ["轮廓宽度", "Profile width"], height: ["轮廓高度", "Profile height"], radius: ["圆角半径", "Corner radius"] },
   "part.chamfer": { distance: ["倒角距离", "Chamfer distance"] },
   "part.box": { length: ["长度", "Length"], width: ["宽度", "Width"], height: ["高度", "Height"] },
   "part.cylinder": { radius: ["圆柱半径", "Cylinder radius", "圆柱直径", "Cylinder diameter"], height: ["圆柱高度", "Cylinder height"] },
 };
+
+export function dimensionLabel(command, field) {
+  return dimensions[command]?.[field];
+}
 
 export function dimensionNames(model, features) {
   const parameters = new Map(model.parameters.map(p => [p.id, p]));

@@ -4,6 +4,7 @@ import { localizedError } from "../shared/errors.js";
 import { sketchContract } from "../shared/sketch.js";
 import { sketchProfile } from "./sketch-profile.js";
 import { drill, pattern } from "./patterns.js";
+import { loft, rib, shell, sweep } from "./forming.js";
 import { isDrill, isPattern } from "../shared/feature-dimensions.js";
 
 function polyProfile(points, profile) {
@@ -25,7 +26,7 @@ const meshCommands = new Set([
   "measure.massProperties", "measure.bbox", "picture.render", "files.stl", "files.gltf", "files.obj",
 ]);
 const angles = new Set(["angle", "twist", "startAngle", "endAngle", "taper"]);
-const ratios = new Set(["factor", "density", "kFactor", "fraction"]);
+const ratios = new Set(["factor", "density", "kFactor", "fraction", "endScale"]);
 
 function command(example, id, zh, en, output, parameters, run) {
   const fields = parameters.split(" ").map(spec => {
@@ -39,7 +40,8 @@ function command(example, id, zh, en, output, parameters, run) {
   const mode = formats.has(output) ? "export" : ["query", "selection"].includes(output) ? "query" : "feature";
   const description = isDrill(id)
     ? "Cut into body along negative local Z. Use a planar face (origin at face center), a plane, or omit both for world XY at the body top. x,y offset the origin in local mm. Omit depth for through, specify positive depth for blind. Optional boreDiameter+boreDepth or sinkDiameter+angle (included degrees). For arrays use set_dimension on an instance UID to override a hole."
-    : isPattern(id) ? "Copies of body. Use set_dimension on this pattern with a numeric seed field and optionally an output UID for one instance." : undefined;
+    : isPattern(id) ? "Copies of body. Use set_dimension on this pattern with a numeric seed field and optionally an output UID for one instance."
+    : descriptions.get(id);
   return { example, id, label: { zh, en }, mode, output, fields, ...(description && { description }), run };
 }
 
@@ -58,6 +60,18 @@ const layouts = [
   [49, "hex", "六角阵列", "Hexagonal", "spacing xCount:int yCount:int"],
 ];
 const holeInputs = "body:part diameter face:face? plane:plane? x? y? depth? boreDiameter? boreDepth? sinkDiameter? angle?";
+const loftInputs = "ruled:bool? smooth:bool? startTangent:vector? endTangent:vector? closed:bool?";
+const sweepInputs = "twist? translational:bool? up:vector? endScale?";
+const shellInputs = "outward:bool? sharpCorners:bool?";
+const descriptions = new Map([
+  ...["part.shell", "part.shellWalls"].map(id => [id,
+    "Keep the exterior by default. Set outward to grow outside. Omit sharpCorners for automatic transitions, true for sharp, false for round."]),
+  ...["part.loft", "surface.loftedCurves"].map(id => [id,
+    "Ordered sections. Use ruled for straight spans or endpoint tangent vectors for smooth transitions. Closed lofts need at least three sections."]),
+  ...["part.sweep", "surface.sweptCurve"].map(id => [id,
+    "Sweep along path. Optional up controls orientation, twist is in degrees and endScale changes linearly from 1."]),
+  ["part.rib", "Extrude an open path along direction and add a centered rib of total thickness. The rib must join the body."],
+]);
 const registry = [
   command(1, "part.box", "长方体", "Box", "part", "length width height", ({ length, width, height }) => c.Box(length, width, height)),
   command(2, "part.cylinder", "圆柱", "Cylinder", "part", "radius height", ({ radius, height }) => c.Cylinder(radius, height)),
@@ -77,8 +91,8 @@ const registry = [
   command(16, "part.taperedRound", "圆角过渡拔模拉伸", "Taper, round corners", "part", "profile:sketch height taper", ({ profile, height, taper }) => c.extrude(profile, height, {taper, corners:"round"})),
   command(17, "part.revolve", "旋转成型", "Revolve", "part", "profile:sketch axis:axis angle", ({ profile, axis, angle }) => c.revolve(profile, axis, angle)),
   command(18, "part.swing", "沿闭合轮廓回转", "Swing", "part", "profile:sketch outline:shape", ({ profile, outline }) => c.swing(profile, outline)),
-  command(19, "part.loft", "放样", "Loft", "part", "sections:sketches ruled:bool?", ({ sections, ruled }) => c.loft(sections, {ruled})),
-  command(20, "part.sweep", "扫掠", "Sweep", "part", "profile:sketch path:curve twist? translational:bool?", ({ profile, path, twist, translational }) => c.sweep(profile, path, {twist, translational})),
+  command(19, "part.loft", "放样", "Loft", "part", "sections:sketches " + loftInputs, loft),
+  command(20, "part.sweep", "扫掠", "Sweep", "part", "profile:sketch path:curve " + sweepInputs, sweep),
   command(21, "part.helixSweep", "螺旋扫掠", "Sweep along a helix", "part", "profile:sketch path:curve twist? translational:bool?", ({ profile, path, twist, translational }) => c.sweep(profile, path, {twist, translational})),
   command(22, "part.fillet", "等半径圆角", "Fillet", "part", "body:part edges:edges radius", ({ body, edges, radius }) => body.fillet(edges, radius)),
   command(23, "part.variableFillet", "线性变半径圆角", "Variable fillet", "part", "body:part edges:edges start end", ({ body, edges, start, end }) => body.fillet(edges, {start, end})),
@@ -89,8 +103,9 @@ const registry = [
   command(28, "part.chamferLengths", "双距离倒角", "Chamfer, two lengths", "part", "body:part edges:edges distance length2 reference:face", ({ body, edges, distance, length2, reference }) => body.chamfer(edges, distance, {length2, reference})),
   command(29, "part.chamferAngle", "距离角度倒角", "Chamfer at an angle", "part", "body:part edges:edges distance angle reference:face", ({ body, edges, distance, angle, reference }) => body.chamfer(edges, distance, {angle, reference})),
   command(30, "part.chamferCircles", "圆边倒角", "Chamfered circles", "part", "body:part edges:edges distance", ({ body, edges, distance }) => body.chamfer(edges, distance)),
-  command(31, "part.shell", "抽壳", "Shell", "part", "body:part thickness openings:faces?", ({ body, thickness, openings }) => body.shell(thickness, openings)),
-  command(32, "part.shellWalls", "不等厚抽壳", "Shell, thicker walls", "part", "body:part thickness openings:faces walls:faces wallThickness", ({ body, thickness, openings, walls, wallThickness }) => body.shell(thickness, openings, {walls:walls.map(face => [face, wallThickness])})),
+  command(31, "part.shell", "抽壳", "Shell", "part", "body:part thickness openings:faces? " + shellInputs, shell),
+  command(32, "part.shellWalls", "不等厚抽壳", "Shell with custom walls", "part", "body:part thickness openings:faces walls:faces wallThickness " + shellInputs, shell),
+  command(null, "part.rib", "加强筋", "Rib", "part", "body:part path:curve direction:vector height thickness", rib),
   command(33, "part.offset", "实体偏移", "Offset", "part", "body:part distance", ({ body, distance }) => body.offset(distance)),
   command(34, "part.roundOffset", "圆角过渡偏移", "Rounded offset", "part", "body:part distance", ({ body, distance }) => body.offset(distance, {corners:"round"})),
   command(35, "part.draft", "拔模", "Draft", "part", "body:part faces:faces angle plane:plane", ({ body, faces, angle, plane }) => body.draft(faces, angle, plane)),
@@ -176,10 +191,10 @@ const registry = [
   command(115, "surface.fill", "边界填充", "Fill", "surface", "edges:edges", ({ edges }) => c.fill(edges)),
   command(116, "surface.extrudedCurve", "拉伸曲面", "Extruded curve", "surface", "path:curve height direction:vector", ({ path, height, direction }) => c.extrude(path, height, {direction})),
   command(117, "surface.revolvedCurve", "旋转曲面", "Revolved curve", "surface", "path:curve axis:axis angle", ({ path, axis, angle }) => c.revolve(path, axis, angle)),
-  command(118, "surface.loftedCurves", "曲线放样", "Lofted curves", "surface", "sections:curves", ({ sections }) => c.loft(sections)),
+  command(118, "surface.loftedCurves", "曲线放样", "Lofted curves", "surface", "sections:curves " + loftInputs, loft),
   command(119, "surface.loftRails", "带导轨放样", "Loft along rails", "surface", "sections:curves rails:curves", ({ sections, rails }) => c.loft(sections, {rails})),
   command(120, "surface.sweepRails", "双轨扫掠", "Sweep along two rails", "surface", "profile:curve path:curve rail:curve", ({ profile, path, rail }) => c.sweep(profile, path, {rails:rail})),
-  command(121, "surface.sweptCurve", "螺旋曲面", "Swept curve", "surface", "profile:curve path:curve", ({ profile, path }) => c.sweep(profile, path)),
+  command(121, "surface.sweptCurve", "扫掠曲面", "Swept curve", "surface", "profile:curve path:curve " + sweepInputs, sweep),
   command(122, "surface.stitch", "曲面缝合", "Stitch", "shape", "sheets:surfaces", ({ sheets }) => c.stitch(...sheets)),
   command(123, "surface.thicken", "单侧加厚", "Thicken", "part", "sheet:surface thickness", ({ sheet, thickness }) => c.thicken(sheet, thickness)),
   command(124, "surface.thickenBoth", "双侧加厚", "Thicken both ways", "part", "sheet:surface thickness", ({ sheet, thickness }) => c.thicken(sheet, thickness, {both:true})),

@@ -8,8 +8,17 @@ export function replayMatches(original, candidates) {
   const near = (x, y) => Math.abs(x - y) < 1e-6 * Math.max(1, Math.abs(x), Math.abs(y));
   const signature = x => [x.area ?? x.length, ...x.center(), ...x.bbox().size];
   const values = signature(original);
-  return candidates.filter(candidate => candidate.geomType === original.geomType &&
+  const matches = candidates.filter(candidate => (candidate.geomType === original.geomType ||
+    candidate.geomType === "bspline" || original.geomType === "bspline") &&
     signature(candidate).every((n, i) => near(n, values[i])));
+  const exact = matches.filter(item => item.geomType === original.geomType);
+  if (exact.length || !(original instanceof cad.Face || original instanceof cad.Edge)) return exact;
+  // SMP can simplify a swept B-spline to an analytic surface.
+  const samples = item => item instanceof cad.Face
+    ? [item.interiorPoint(), ...item.edges().map(edge => edge.pointAt(0.5))]
+    : [0, 0.25, 0.5, 0.75, 1].map(t => item.pointAt(t));
+  const onShape = (a, b) => samples(a).every(p => b.distanceTo(p) < 1e-6);
+  return matches.filter(item => onShape(original, item) && onShape(item, original));
 }
 
 export function transformItem(item, command, args, inverse) {

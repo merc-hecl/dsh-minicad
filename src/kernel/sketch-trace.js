@@ -1,6 +1,7 @@
 import * as cad from "@classcad/smlibwasm";
 import { arcGeometry } from "../shared/sketch.js";
 import { effectiveInputs, equalGroup } from "../shared/feature-dimensions.js";
+import { replayMatches } from "./topology.js";
 
 function describes(edge, curve, points) {
   const near = (v, p) => Math.hypot(v.x - p.x, v.y - p.y) < 1e-6;
@@ -29,7 +30,9 @@ function curveConstraints(drawing, curve) {
 export function traceSketch(feature, objects, item, placement) {
   const profile = objects.get(placement?.id ?? feature.id);
   const boundary = item instanceof cad.Face ? item.edges() : new cad.ShapeList(item);
-  const edges = profile.edges().filter(edge => boundary.derivedFrom(edge).length);
+  const candidates = profile.edges();
+  let edges = candidates.filter(edge => boundary.derivedFrom(edge).length);
+  if (!edges.length) edges = candidates.filter(edge => replayMatches(edge, boundary).length === 1);
   if (edges.length !== 1) return;
   const { points, curves } = feature.solution;
   const byId = new Map(points.map(p => [p.id, p]));

@@ -2,7 +2,7 @@ import { localizedError } from "./errors.js";
 import { numericRules, validDimension } from "./dimensions.js";
 
 const geometry = new Set("part parts shape shapes mesh sketch sketches curve curves edge edges face faces surface surfaces wire".split(" "));
-const directions = ["direction", "normal", "tangent", "endTangent", "xDir"];
+const directions = ["direction", "normal", "tangent", "startTangent", "endTangent", "up", "xDir"];
 const defaults = { plane: "XY", axis: "Z", kFactor: 0.44, origin: [0, 0, 0], normal: [0, 0, 1], xDir: [1, 0, 0] };
 
 export function fieldRules(command, field) {
@@ -19,6 +19,7 @@ export function fieldRules(command, field) {
   if (Object.hasOwn(defaults, key) && field.required) rules.initial = defaults[key];
   if (command === "part.translate" && key === "by") rules.initial = [0, 0, 0];
   if (command === "part.rotate" && key === "angle") rules.initial = 0;
+  if (command === "part.rib" && key === "direction") rules.initial = [0, 0, 1];
   return rules;
 }
 
@@ -148,7 +149,7 @@ export function commandContext(spec, context, features, editing) {
   const picks = context.selection.filter(item => objects.some(obj => obj.id === item.object));
   const chosen = [...new Set(picks.map(p => p.object))];
   const active = objects.find(o => o.id === (chosen[0] ?? context.active));
-  const inputs = {}, missing = [], fields = {}, used = new Set();
+  const inputs = {}, missing = [], fields = {}, used = new Set(), usedPicks = new Set();
   let score = 0;
   for (const field of spec.fields) {
     const { type, key, required, multiple } = field;
@@ -160,6 +161,7 @@ export function commandContext(spec, context, features, editing) {
     const matches = objects.filter(obj => accepts(field, obj.type));
     const sub = ["edge", "edges", "face", "faces"].includes(type);
     const picked = picks.filter(item => {
+      if (usedPicks.has(item)) return false;
       const source = objects.find(o => o.id === item.object);
       return supportsTopology(source) && accepts(field, item.kind === "edges" ? "Edge" : "Face");
     });
@@ -168,7 +170,12 @@ export function commandContext(spec, context, features, editing) {
     const choices = [...new Set([...selected, active].filter(obj => matches.includes(obj)))].filter(obj => !used.has(obj.id));
     fields[key] = matches.map(obj => obj.id);
     if (direct.length) {
-      inputs[key] = multiple ? direct.map(selectionRef) : selectionRef(direct[0]);
+      const take = multiple ? direct : direct.slice(0, 1);
+      inputs[key] = multiple ? take.map(selectionRef) : selectionRef(take[0]);
+      for (const item of take) {
+        usedPicks.add(item);
+        used.add(item.object);
+      }
       score += 5;
     } else if (required && choices.length) {
       const take = multiple ? choices : choices.slice(0, 1);
@@ -204,6 +211,16 @@ export function issuesFor(spec, inputs) {
       issues.push({ key, reason: "range", type, minItems });
   }
   if (inputs.outerRadius <= inputs.innerRadius) issues.push({ key: "outerRadius", reason: "order" });
+  if (spec.id === "sketch.roundedRectangle" && inputs.radius * 2 > Math.min(inputs.width, inputs.height))
+    issues.push({ key: "radius", reason: "range", max: Math.min(inputs.width, inputs.height) / 2 });
+  if (["part.loft", "surface.loftedCurves"].includes(spec.id)) {
+    if (inputs.closed && Array.isArray(inputs.sections) && inputs.sections.length < 3)
+      issues.push({ key: "sections", reason: "range", minItems: 3 });
+    if (inputs.ruled || inputs.closed) for (const key of ["startTangent", "endTangent"])
+      if (inputs[key] != null) issues.push({ key, reason: "incompatible", other: inputs.ruled ? "ruled" : "closed" });
+  }
+  if (["part.sweep", "surface.sweptCurve"].includes(spec.id) && inputs.translational && inputs.up != null)
+    issues.push({ key: "up", reason: "incompatible", other: "translational" });
   if (spec.id === "part.counterbore" && inputs.boreDepth > inputs.depth) issues.push({ key: "boreDepth", reason: "order" });
   if (spec.id === "files.meshBoolean" && inputs.body && JSON.stringify(inputs.body) === JSON.stringify(inputs.tool))
     issues.push({ key: "tool", reason: "distinct" });

@@ -54,6 +54,7 @@ export function inspectSheetMetal(shape, { part, kFactor }) {
 
 export function topologyItems(shape, kind) {
   if (shape instanceof Assembly) return new cad.ShapeList(...shape.parts.flatMap(p => [...topologyItems(p.shape, kind)]));
+  if (kind === "solids" && !shape.solids) return new cad.ShapeList();
   const items = shape[kind]();
   if (kind === "solids") {
     const names = solidNames(shape);
@@ -78,7 +79,7 @@ const topologyCache = new WeakMap();
 function topology(shape) {
   if (topologyCache.has(shape)) return topologyCache.get(shape);
   const signature = JSON.stringify([
-    shape.solids().length,
+    shape.solids?.().length ?? 0,
     shape
       .faces()
       .map((f) => [
@@ -367,7 +368,7 @@ export function cylindricalHole(shape, face) {
     const owner = shape.parts.find(p => p.shape.faces().some(candidate => candidate.equals(face)));
     return owner ? cylindricalHole(owner.shape, face) : null;
   }
-  if (!(face instanceof cad.Face) || face.geomType !== "cylinder") return null;
+  if (!(shape instanceof cad.Part) || !(face instanceof cad.Face) || face.geomType !== "cylinder") return null;
   let entries = boreCache.get(shape);
   if (!entries) { entries = []; boreCache.set(shape, entries); }
   const cached = entries.find(entry => entry.face.equals(face));
