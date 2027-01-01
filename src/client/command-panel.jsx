@@ -1,4 +1,4 @@
-import { fields, title, Picker } from "./command-fields.jsx";
+import { fields, title, Picker, issueLabel } from "./command-fields.jsx";
 import { FeatureRepair } from "./feature-repair.jsx";
 import { accepts, commandContext, dependenciesOf, issuesFor, objectRef, selectionRef, supportsTopology } from "../shared/design.js";
 import { adjustmentFields } from "../shared/parameter-panel.js";
@@ -50,6 +50,7 @@ function ReferenceInput({ field, value, change, objects, features, picks, editin
   const items = geometryOptions(objects, features, field, tr);
   const values = value ? [value].flat() : [];
   const multi = type.endsWith("s");
+  const ordered = values.length > 1 && ["sections", "rails"].includes(field.key);
   const selected = picks.filter(pick => supportsTopology(objects.find(obj => obj.id === pick.object)) && accepts(field, pick.kind === "edges" ? "Edge" : "Face"));
   function append(refs) {
     const key = ref => JSON.stringify(ref?.index != null ? { ...ref, scope: undefined } : ref);
@@ -60,6 +61,11 @@ function ReferenceInput({ field, value, change, objects, features, picks, editin
   function setScope(i, scope) {
     const next = values.map((ref, index) => i === index ? { ...ref, scope } : ref);
     change(Array.isArray(value) ? next : next[0]);
+  }
+  function move(from, to) {
+    const next = [...values];
+    next.splice(to, 0, ...next.splice(from, 1));
+    change(next);
   }
   return <div className="mc-command-stack">
     {values.map((ref, i) => {
@@ -75,8 +81,14 @@ function ReferenceInput({ field, value, change, objects, features, picks, editin
       return <div className="mc-reference-input" key={i}>
         <Button type="button" variant="ghost" size="sm" aria-label={tr("移除", "Remove") + " · " + label}
           onClick={() => change(multi && values.length > 1 ? values.filter((_, index) => index !== i) : undefined)}>
-          <span>{label}</span> ×
+          <span>{ordered && (i + 1) + " · "}{label}</span> ×
         </Button>
+        {ordered && <div className="mc-reference-order">
+          <Button type="button" variant="ghost" size="sm" disabled={i === 0}
+            aria-label={tr("上移", "Move up") + " · " + label} onClick={() => move(i, i - 1)}>↑</Button>
+          <Button type="button" variant="ghost" size="sm" disabled={i === values.length - 1}
+            aria-label={tr("下移", "Move down") + " · " + label} onClick={() => move(i, i + 1)}>↓</Button>
+        </div>}
         {multi && indexed && <Picker value={ref.scope ?? "single"} onChange={scope => setScope(i, scope)}
           items={[{ id: "single", label: face ? tr("单个面", "Single face") : tr("单条边", "Single edge") },
             { id: "region", label: face ? tr("整个区域", "Entire region") : tr("全部同源边", "All related edges") }]} />}
@@ -94,6 +106,14 @@ function Field({ field, value, change, context }) {
   const { tr, parameters, files } = context;
   const { key, type } = field;
   const label = tr(fields[key], title(key));
+  if (key === "sharpCorners" || key === "smooth") {
+    const corners = key === "sharpCorners";
+    return <Picker label={label} value={value == null ? "auto" : String(value)}
+      items={[{ id: "auto", label: tr("自动", "Automatic") },
+        { id: "true", label: corners ? tr("尖角", "Sharp") : tr("三次", "Cubic") },
+        { id: "false", label: corners ? tr("圆角", "Round") : tr("二次", "Quadratic") }]}
+      onChange={id => change(id === "auto" ? undefined : id === "true")} />;
+  }
   if (type === "bool") return <Switch label={label} checked={!!value} onChange={change} />;
   if (geometry(type)) return <ReferenceInput {...context} field={field} value={value} change={change} />;
   const datums = context.objects.filter(obj => accepts(field, obj.type)).map(obj => ({ id: "@" + obj.ref, label: obj.name }));
@@ -591,13 +611,7 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
               spec.mode === "query" ? tr("查询", "Query") : tr("生成", "Generate")}</Button>
           </div>
           {plan.invalid && <div role="alert">{tr("参数格式错误", "Invalid input")} {plan.invalid}</div>}
-          {!!plan.issues?.length && <div role="alert">{plan.issues.map(issue => {
-            const key = tr(fields[issue.key], title(issue.key));
-            if (issue.reason === "required") return key + tr("必填", " required");
-            const range = [issue.min != null && "≥ " + issue.min, issue.exclusiveMin != null && "> " + issue.exclusiveMin,
-              issue.max != null && "≤ " + issue.max, issue.nonzero && "≠ 0"].filter(Boolean).join(", ");
-            return key + " " + (range || tr("无效", "invalid"));
-          }).join(" · ")}</div>}
+          {!!plan.issues?.length && <div role="alert">{plan.issues.map(issue => issueLabel(issue, tr)).join(" · ")}</div>}
           {editing && <DisclosureRow expandable expandOnRowClick title={tr("特征操作","Feature actions")} open={operationsOpen}
             onToggle={() => setOperationsOpen(!operationsOpen)}><div className="mc-command-actions">
             {spec.output !== "selection" && change("activate", tr("设为输出", "Set output"))}

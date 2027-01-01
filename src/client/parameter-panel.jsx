@@ -47,6 +47,7 @@ export function ParameterPanel({ project, canvas, commands, language, disabled, 
   const scope = selected?.value ?? (canvas?.focus && shared.length ? "shared" : scopes[0]?.value ?? "shared");
   const scoped = scope !== "shared";
   const fields = useMemo(() => scoped ? featureFields(trace, scope) : shared, [trace, scope, scoped, shared]);
+  const multiple = scoped && new Set(fields.map(f => f.partGroup)).size > 1;
   const [all, setAll] = useState(false);
   const [search, setSearch] = useState("");
   const [local, setLocal] = useState({});
@@ -214,7 +215,7 @@ export function ParameterPanel({ project, canvas, commands, language, disabled, 
   };
   return <section ref={panelElement} id="mc-parameter-panel" className={"mc-parameter-panel mc-panel" + (canvas ? " mc-canvas-panel" : "")} aria-label={t("parameterPanel")} aria-busy={applying}>
     <header className="mc-view-header">
-      <strong>{scoped ? fields[0].partGroup : related && !all ? canvas.selected.name : panel ? label(panel.title) : tr("调整尺寸","Adjust dimensions")}</strong><span className="mc-parameter-version" aria-live="polite">v{project.head}{autoPreview && (current ? ` · ${t("previewParameters")}` : previewing ? ` · ${t("previewingParameters")}` : "")}</span>
+      <strong>{multiple ? tr("特征尺寸", "Feature dimensions") : scoped ? fields[0]?.partGroup : related && !all ? canvas.selected.name : panel ? label(panel.title) : tr("调整尺寸","Adjust dimensions")}</strong><span className="mc-parameter-version" aria-live="polite">v{project.head}{autoPreview && (current ? ` · ${t("previewParameters")}` : previewing ? ` · ${t("previewingParameters")}` : "")}</span>
       <Button variant="ghost" size="sm" icon={<IconCloseOutlineRegular size={14} />} disabled={applying} aria-label={t("close")} onClick={onClose} />
     </header>
     {editable && scopes.length > 1 && <SegmentedControl label={tr("修改范围", "Scope")} value={scope}
@@ -258,7 +259,7 @@ export function ParameterPanel({ project, canvas, commands, language, disabled, 
           const { integer, min, max, ticks } = fieldRanges.get(field.id);
           const inputStep = field.step ?? (integer ? 1 : "any");
           return <React.Fragment key={field.id}>
-            {!scoped && group && <strong className="mc-parameter-group">{group}</strong>}
+            {(!scoped || multiple) && group && <strong className="mc-parameter-group">{group}</strong>}
             <div className="mc-parameter-row" data-changed={values[field.id] !== field.value || undefined}>
               <label htmlFor={field.type === "number" || field.type === "integer" ? id : undefined}>{title}</label>
               {field.type === "toggle" ? <Switch checked={draft[field.id]} onChange={value => change(field.id, value)} label={title} disabled={locked} />

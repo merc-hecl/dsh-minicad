@@ -17,6 +17,7 @@ Create geometry, edit features and export files directly in the workbench. Give 
 - **CAD commands** — Search and run part, sketch, curve, surface, sheet metal, deformation, selection, measurement, mold, picture and file commands covering the 213 examples in the [SMLibPy catalog](https://smlibpy.classcad.ch/).
 - **Constrained sketches** — Draw XY profiles and paths, bind dimensions to parameters and formulas, drag underconstrained points and inspect degrees of freedom, redundancies and conflicts.
 - **Holes and patterns** — Create through, blind, counterbored and countersunk holes. Trace a face or edge to its dimensions, edit one instance or a group, and restore inheritance.
+- **Solids and surfaces** — Shell, rib, thicken, sweep and loft. Pick a face or edge to edit wall thickness, bend radii, paths and section dimensions.
 - **Model through conversation** — Create and revise exact solids from natural language or reference drawings, including sheet metal bends and flat pattern checks, independent parts, and part or face colors.
 - **Collaborative edits** — Select a part, face or edge to request a change or edit the related dimensions directly. You and the agent share geometry references, parameters, formulas and design revisions.
 - **Multi-object design** — Organize solids, surfaces, curves, sketches and datums into components. The workbench and each agent session have separate active models, selections, visibility and edit contexts. Snap to geometry, move and rotate objects on the canvas.
@@ -148,6 +149,17 @@ Use `part.drill` for one hole and `part.drillGrid`, `part.drillPolar`, `part.dri
 Read `dimensions` from `cad_trace` or `workspace.trace(reference)`. Preview a `set_dimension` operation with `cad_execute` and `commit: false` or with `workspace.trial(operations)`, using the returned `id`, `field` and `instance`. Omit `instance` for a group or a single feature. Supply a number or `{parameter}` to override a dimension, or `null` to restore inheritance. Use the units of the returned field, distinguishing `diameter` from `radius`. Change shared inputs with `set_parameter`.
 
 Features keep original `inputs` alongside `overrides`. Pattern edits follow member IDs. Restore inheritance before removing a member with overrides. If a trace is ambiguous, select a face or edge with a unique source.
+
+## Edit walls, transitions and profiles
+
+Select a face or edge of the current output and open **Adjust dimensions**. Values are grouped by source feature. A sweep can expose separate bend and section radii. A thickened surface can expose both the thickness and the dimensions of its generating profile. Preview and apply the edits, then pick again to continue. Standalone sketches, paths and surfaces also support tracing.
+
+- **Shell** preserves the exterior by default. Enable **Outward** to grow the walls outside. Choose automatic, sharp or round corners. For **Shell with custom walls**, choose separate faces for openings and local wall thickness.
+- **Rib** extrudes an open path along a direction and adds material on both sides of the resulting surface. Enter the height and total thickness. The rib must join the target solid and add material.
+- **Sweep** accepts an up direction, twist angle and end scale. Scale changes linearly from 1 to the specified value. A closed path requires equal start and end scales. Translational sweep keeps the section orientation fixed.
+- **Loft** follows the section list. Use the arrows to reorder sections. A ruled loft connects sections with straight spans. For smooth transitions, set start and end tangents. A closed loft needs at least three sections.
+
+Agents and scripts can query `cad_command_schema` for `part.shell`, `part.shellWalls`, `part.rib`, `part.sweep`, `surface.sweptCurve`, `part.loft` and `surface.loftedCurves`. Use the feature `id` and `field` from `cad_trace` to distinguish dimensions with the same name. If a rebuild fails, call `cad_validate` with `diagnose: true`. Inspect the field and list position in `issue.input` or the relevant inputs in `issue.fields`, correct them and preview again.
 
 ## Reference faces and edges
 

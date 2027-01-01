@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { Button, Input } from "@deepseek-ai/dsh-client-ui-primitives";
-import { fields, title, Picker } from "./command-fields.jsx";
+import { fields, title, Picker, issueLabel } from "./command-fields.jsx";
 
 function choiceLabel(choice, tr) {
   const { kind, name, index, center, operations } = choice;
@@ -42,6 +42,9 @@ export function FeatureRepair({ issue, model, tr, locked, onPreview }) {
   }
   return <div className="mc-feature-repair">
     <strong>{[issue.name, name, issue.memberIndex != null && "#" + (issue.memberIndex + 1)].filter(Boolean).join(" · ")}</strong>
+    {!!issue.issues?.length && <small>{issue.issues.map(item => issueLabel(item, tr)).join(" · ")}</small>}
+    {!!issue.fields?.length && <small>{tr("待检查输入", "Inputs to check")} · {issue.fields.map(fieldName).join(", ")}</small>}
+    {!!issue.related?.length && <small>{tr("关联输入", "Related inputs")} · {issue.related.map(fieldName).join(", ")}</small>}
     {issue.topology && <small>{{
       split: tr("几何已分裂", "Geometry split"), merged: tr("几何已合并", "Geometry merged"),
       missing: tr("引用已消失", "Reference missing"), ambiguous: tr("多个匹配项", "Multiple matches"),
