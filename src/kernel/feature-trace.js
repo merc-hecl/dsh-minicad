@@ -1,4 +1,5 @@
 import * as cad from "@classcad/smlibwasm";
+import { externalSummary } from "./external.js";
 import { activeTopology, designObjects } from "../shared/design.js";
 import { localizedError } from "../shared/errors.js";
 import { bindReference, topologyItems } from "./inspection.js";
@@ -159,7 +160,8 @@ function originDetails(model, roles, instance, sketch) {
       dimensions.push(...traceDimensions(f, f, undefined, profile, model.values));
     const spec = lookup(f.command);
     const references = Object.fromEntries(["plane", "face", "axis", "origin", "normal", "direction", "xDir"].filter(k => args[k] != null).map(k => [k, args[k]]));
-    features.push({ id: f.id, name: f.name, command: f.command, label: spec.label, role, parameterIds: [...ids], references });
+    features.push({ id: f.id, name: f.name, command: f.command, label: spec.label, role, parameterIds: [...ids], references,
+      ...(f.external && { external: externalSummary(f) }) });
   }
   for (const id of parameterIds)
     for (const dep of parameters.get(id)?.dependencies ?? []) parameterIds.add(dep);

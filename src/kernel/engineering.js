@@ -5,6 +5,7 @@ import { activeTopology, designObjects, resolveObjects } from "../shared/design.
 import { assembly, patchProperties } from "./assembly.js";
 import { setSolidNames } from "./naming.js";
 import { isPattern } from "../shared/feature-dimensions.js";
+import { externalSummary } from "./external.js";
 
 export function outputIdentity(feature, features) {
   if (isPattern(feature.command)) return feature.outputs;
@@ -19,6 +20,7 @@ export function outputIdentity(feature, features) {
     return [item.object ?? feature.bindings[key]?.uid];
   }) : [];
   const keys = parts.map((type, index) => {
+    if (parts.length > 1 && feature.external?.bodies) return feature.external.bodies[index].key;
     if (sources.length === parts.length && sources[index]) return sources[index];
     return JSON.stringify([type, index]);
   });
@@ -66,6 +68,7 @@ export function designGraph(model, root, state) {
   for (const f of model.features) {
     const key = add("feature", f.id, f.uid, f.name, f.suppressed ? "suppressed" : f.deferred ? "deferred" : f.blockedBy?.length ? "blocked" : "active");
     Object.assign(nodes.at(-1), { command: f.command, fingerprint: f.fingerprint, blockedBy: f.blockedBy });
+    if (f.external) nodes.at(-1).external = externalSummary(f);
     if (f.component !== "root") link("component:" + f.component, key, "contains");
     for (const ref of f.dependencies?.features ?? []) {
       link("feature:" + ref, key, "input", f.dependencies.links?.filter(input => input.ref === ref));

@@ -1,4 +1,5 @@
 import { localizedError } from "../shared/errors.js";
+import { stepProvenance } from "./external.js";
 import { values } from "../shared/parameters.js";
 export { values };
 import { Assembly, assembly, partInfo, inspectFit } from "./assembly.js";
@@ -703,7 +704,7 @@ export function previewShape(shape, { interactive = false } = {}) {
     faceColors,
   };
 }
-export function exportGeometry(fullShape, format, part, excluded) {
+export function exportGeometry(fullShape, format, part, excluded, sources) {
   if (part && !(fullShape instanceof Assembly)) throw localizedError("请选择装配中的零件", "Select an assembly part");
   let shape = part ? fullShape.part(part).shape : fullShape;
   if (excluded.size) {
@@ -711,7 +712,7 @@ export function exportGeometry(fullShape, format, part, excluded) {
     if (!kept.length) throw localizedError("没有可导出的非参照件", "No non-reference parts to export");
     shape = kept.length === 1 ? kept[0].shape : assembly(kept);
   }
-  const output = encodeShape(shape, format);
+  const output = encodeShape(shape, format, sources);
   if (format === "stl") {
     const mesh = cad.fromFile(output.bytes, "output.stl");
     try {
@@ -723,17 +724,17 @@ export function exportGeometry(fullShape, format, part, excluded) {
 }
 
 export function exportShape(shape, format) {
-  return encodeShape(shape, format).bytes;
+  return encodeShape(shape, format, []).bytes;
 }
 
-function encodeShape(shape, format) {
+function encodeShape(shape, format, sources) {
   if (shape instanceof cad.Mesh) {
     if (format === "stl") return { bytes: saveShape(shape) };
     throw localizedError("网格请选择 STL 或项目 ZIP", "Choose STL or a project ZIP for a mesh");
   }
   if (!(shape instanceof Assembly || shape instanceof cad.Part)) {
     if (format === "smp") return { bytes: saveShape(shape) };
-    if (format === "step") return { bytes: Buffer.from(cad.toStep(shape)) };
+    if (format === "step") return { bytes: Buffer.from(stepProvenance(cad.toStep(shape), sources)) };
     if (format === "smb") return { bytes: Buffer.from(cad.toSmb(shape)) };
     return { bytes: Buffer.from(cad.toStl(shape)) };
   }
@@ -744,7 +745,7 @@ function encodeShape(shape, format) {
   });
   if (format === "smp") return { bytes: Buffer.from(cad.toSmp(solids, { ascii: false })) };
   if (format === "step") {
-    const text = cad.toStep(solids), back = cad.fromStep(text);
+    const text = stepProvenance(cad.toStep(solids), sources), back = cad.fromStep(text);
     const bodies = back instanceof cad.Part ? [back] : [...back];
     try {
       if (bodies.length !== solids.length || bodies.some((body, i) => !body.isValid() ||

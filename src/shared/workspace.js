@@ -58,6 +58,10 @@ export function createWorkspace(call, target) {
     undo: () => save("undo"),
     redo: () => save("redo"),
     restore: revision => save("restore", { revision }),
+    exportSource: async (featureId, format) => {
+      const { name, path, mediaType, report } = await request("export", { format, featureId, revision: expectedRevision });
+      return { name, path, mediaType, report };
+    },
     export: async (format, part, scope) => {
       const { name, path, mediaType, report } = await request("export", { format, part, scope, revision: expectedRevision });
       return { name, path, mediaType, report };

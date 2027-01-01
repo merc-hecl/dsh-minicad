@@ -80,6 +80,7 @@ export function reviewChanges(before, after, changes, adjustments) {
   return {
     baseRevision: before?.revision ?? 0, parameters, patterns: holePatterns(model),
     ...(topology.length && { topology }),
+    ...(changes?.external && { external: changes.external }),
     ...(adjustments?.length && { adjustments }),
       ...(changes?.blocked?.length && { blocked: changes.blocked }),
       ...(changes?.edits?.length && { edits: changes.edits }),

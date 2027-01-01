@@ -1,5 +1,21 @@
 export type Operation = { op: string; [field: string]: unknown };
 export type DimensionEdit = { op: "set_dimension"; id: string; field: string; instance?: string; value: number | { parameter: string } | null };
+export type ExternalEdit = { op: "update_external"; id: string } & (
+    { file: string; expectedSha256?: string } | { parameters: { name: string; expression: string }[]; writeBack?: boolean }
+);
+export type ExternalSource = { id: string; name: string; file: string; format: "step" | "sc"; sha256: string; stepSha256: string };
+export type ExternalFace = { index: number; item?: number; name?: string | null; member?: string };
+export type ExternalDatum = ExternalFace & { normal: number[] } & (
+    { kind: "plane"; offset: number } |
+    { kind: "hole"; origin: number[]; center: number[]; diameter: number; axialSpan: number }
+);
+export type ExternalReview = ExternalSource & {
+    previous?: ExternalSource; affected: string[]; writeBack: boolean; tolerance?: number;
+    changes?: { kind: "plane" | "hole"; status: "missing" | "added" | "moved" | "changed" | "ambiguous";
+        from?: ExternalDatum; to?: ExternalDatum; shift?: number; diameterDelta?: number; spanDelta?: number; axialShift?: number }[];
+    unresolved?: { before: ExternalFace[]; after: ExternalFace[] };
+    parameters?: {name: string; from?: string; to?: string}[];
+};
 export type InputRepair = { op: "repair"; id: string; field: string; path?: (string | number)[]; value: unknown };
 export type TopologyReference = {
     ref: string; kind: "faces" | "edges"; item?: number; object?: string; scope?: "single" | "region";
@@ -33,7 +49,7 @@ export type FeatureEdit = { id: string; name: string; field: string } & (
     { op: "repair"; path?: (string | number)[]; source?: string; kind?: string; index?: number; parameter?: string }
 );
 export type Diagnosis = { committed: false; modelFile: string; head: number } & (
-    { valid: false; issue: FeatureIssue } |
+    { valid: false; issue: FeatureIssue; external?: ExternalReview[] } |
     { valid: true; output: string; review: ChangeReview; featureChanges: { rebuiltFeatureIds: string[]; reusedFeatureIds: string[]; blocked: BlockedFeature[]; edits: FeatureEdit[]; topology: TopologyChange[] } }
 );
 export type DimensionTrace = {
@@ -44,7 +60,7 @@ export type DimensionTrace = {
 export type GeometryTrace = {
     regions?: { uid: string; featureId: string; name: string; path: string; ref: string; count: number; area?: number; length?: number }[];
     reference: string; status: "resolved" | "ambiguous" | "unresolved" | "untracked"; objectId?: string; partId?: string;
-    features: { id: string; name: string; label: { zh: string; en: string }; role: string; command: string; parameterIds: string[]; references: Record<string, unknown> }[];
+    features: { id: string; name: string; label: { zh: string; en: string }; role: string; command: string; external?: ExternalSource; parameterIds: string[]; references: Record<string, unknown> }[];
     parameterIds: string[]; independent: string[]; dimensions: DimensionTrace[];
     instance?: { featureId: string; index: number; count: number; key: string; uid: string; position: number[] };
     placement?: { origin: number[]; xDir: number[]; yDir: number[]; direction: number[] };
@@ -96,6 +112,7 @@ export type DesignObject = {
 };
 export type PartMetrics = { size: number[]; center: number[]; volume: number; faceCount: number };
 export type ChangeReview = {
+    external?: ExternalReview[];
     topology?: { uid: string; change: TopologyChange["change"]; featureId: string; name: string; path: string; kind: string; scope: string; from: number; to: number; area?: number; length?: number }[];
     edits?: FeatureEdit[];
     blocked?: BlockedFeature[];
@@ -155,9 +172,12 @@ export interface Workspace {
     undo(): Promise<Workspace>;
     redo(): Promise<Workspace>;
     restore(revision: number): Promise<Workspace>;
+    exportSource(featureId: string, format: "sc" | "step"): Promise<{
+        name: string; path: string; mediaType: string; report: { source: ExternalSource; sha256: string };
+    }>;
     export(format: "step" | "stl" | "smp" | "smb" | "zip" | "project", part?: string, scope?: "product" | "all"): Promise<{
         name: string; path: string; mediaType: string;
-        report?: { included: {id?: string; name: string}[]; excluded: {id?: string; name: string}[]; unit: "mm";
+        report?: { included: {id?: string; name: string}[]; excluded: {id?: string; name: string}[]; unit: "mm"; sources?: ExternalSource[];
             readback?: {size: number[]; volume: number | null; solids?: number; triangles?: number; closed?: boolean} };
     }>;
     compareRevision(targetRevision: number): Promise<Comparison>;

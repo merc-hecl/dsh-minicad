@@ -1,7 +1,7 @@
 import { directModel, directProperties, applyProperties, designGraph, lifecycle, outputIdentity, topologyChanges } from "./engineering.js";
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { extname, join } from "node:path";
+import { join } from "node:path";
 import * as cad from "@classcad/smlibwasm";
 import { validate } from "../shared/cad-schema.js";
 import { localizedError } from "../shared/errors.js";
@@ -18,6 +18,8 @@ import { readShape, saveShape, values } from "./model.js";
 import { assembly, patchProperties } from "./assembly.js";
 import { setSolidNames } from "./naming.js";
 import { fileBytes, inside } from "./files.js";
+import { externalBodies, externalOrigins, importAsset, stepProvenance } from "./external.js";
+import { affectedFeatures, externalReview } from "./external-review.js";
 
 const hash = value => createHash("sha256").update(value).digest("hex");
 
@@ -30,8 +32,8 @@ function updateDefinitions(previous, operations) {
   const parameters = new Map(previous?.parameters.map(item => [item.id, item.definition]));
   const metadata = new Map(previous?.parameters.map(({ id, uid, unit }) => [id, { uid, unit }]));
   const properties = { ...previous?.properties };
-  const features = previous?.features.map(({ id, name, command, inputs, bindings, suppressed, asset, uid, component, outputs, evolution, overrides, instances }) =>
-    ({ id, name, command, inputs, bindings: structuredClone(bindings), suppressed, asset, uid, component, outputs, evolution, overrides, instances })) ?? [];
+  const features = previous?.features.map(({ id, name, command, inputs, bindings, suppressed, asset, external, uid, component, outputs, evolution, overrides, instances }) =>
+    ({ id, name, command, inputs, bindings: structuredClone(bindings), suppressed, asset, external, uid, component, outputs, evolution, overrides, instances })) ?? [];
   const components = new Map(previous?.components.map(c => [c.id, c]));
   let active = previous?.active, rollback = previous?.rollback ?? null;
   for (const change of operations) {
@@ -70,6 +72,7 @@ function updateDefinitions(previous, operations) {
       continue;
     }
     if (!old && op !== "upsert") missing("feature", id);
+    if (op === "update_external") continue;
     if (op === "set_dimension") { setDimension(old, change); continue; }
     if (op === "rename") { old.name = change.name; continue; }
     if (op === "assign") { old.component = change.component; continue; }
@@ -97,6 +100,7 @@ function updateDefinitions(previous, operations) {
       outputs: same ? old.outputs : undefined, evolution: same ? old.evolution : undefined,
       overrides: same ? old.overrides : undefined, instances: same ? old.instances : undefined,
       bindings: same ? old.bindings : {}, asset: same && inputs.file === old.inputs.file ? old.asset : undefined,
+      external: same ? old.external : undefined,
     });
     if (!old && !before && rollback) rollback = id;
     if (!old && !before && !rollback && lookup(command).output !== "selection") active = id;
@@ -122,19 +126,6 @@ function featureError(error, feature, index) {
     "Feature failed " + description + ": " + (error.localized?.en ?? error.message)),
     { code: error.code ?? "FEATURE_FAILED", details: { ...error.details, featureId: feature.id },
       operationIndex: index, operation: feature.command });
-}
-
-function importAsset(feature, options) {
-  const { base, directory, materials, resourceRead } = options;
-  const name = feature.inputs.file;
-  if (typeof name !== "string" || ![".smp", ".smb", ".step", ".stp", ".usd", ".usda", ".dxf", ".stl"].includes(extname(name).toLowerCase())) invalid("file");
-  const data = feature.asset
-    ? readFileSync(inside(base.run ? join(base.folder, "..") : base.folder, feature.asset))
-    : readFileSync(inside(directory, name));
-  if (!feature.asset) resourceRead(name, data);
-  feature.asset = "features/assets/" + hash(data);
-  materials?.set(feature.asset, data);
-  return data;
 }
 
 function presentation(output, name, members) {
@@ -177,6 +168,12 @@ function evaluate(options) {
   }
   const results = new Map(), signatures = new Map(), rebuiltFeatureIds = [], reusedFeatureIds = [];
   const currentFeatures = new Map(model.features.map(item => [item.id, item]));
+  const externalEdits = new Map(), external = [];
+  for (const op of operations) {
+    if (op.op !== "update_external") continue;
+    if (!currentFeatures.has(op.id) || externalEdits.has(op.id)) invalid(op.id);
+    externalEdits.set(op.id, op);
+  }
   const history = historyInputs(model.features, requests);
   const original = model.baseRevision ? snapshot(model.baseRevision, model.baseModelFile) : null;
   const baseMembers = original?.state.parts?.map(p => ({ uid: "base:" + p.id }));
@@ -192,9 +189,14 @@ function evaluate(options) {
   const full = operations.some(change => change.op === "rebuild");
   for (const [index, feature] of model.features.entries()) {
     try {
-      const { id, command, inputs, bindings } = feature;
+      const { id, command, bindings } = feature;
       const spec = lookup(command);
       if (spec.mode !== "feature" && spec.output !== "selection") invalid(command);
+      const edit = externalEdits.get(id);
+      const readsFile = spec.fields.some(field => field.type === "file");
+      if (edit && (!readsFile || index > cursor || feature.suppressed)) invalid(id);
+      const file = readsFile ? importAsset(feature, options, edit) : null;
+      const { inputs } = feature;
       feature.dependencies = dependencies(spec, inputs, feature.overrides);
       const parents = feature.dependencies.features;
       for (const ref of parents) if (!signatures.has(ref)) missing("feature", ref);
@@ -207,7 +209,6 @@ function evaluate(options) {
       const resolved = values(effectiveInputs(feature), model.values);
       feature.blockedBy = parents.filter(ref => !objects.has(ref));
       signatures.set(id, null);
-      const file = spec.fields.some(field => field.type === "file") ? importAsset(feature, options) : null;
       feature.deferred = index > cursor;
       if (feature.deferred || feature.suppressed || feature.blockedBy.length) continue;
       const signature = () => hash(JSON.stringify([cad.version, command, resolved, bindings, feature.asset,
@@ -262,6 +263,10 @@ function evaluate(options) {
           checkpoint?.(presentation(value, feature.name), feature.name, command);
         }
       }
+      if (feature.external && !feature.external.bodies) {
+        feature.external = { ...feature.external, bodies: externalBodies(materialize(), feature.external.stepSha256) };
+        external.push(externalReview(previousFeature, feature, folder, materialize(), edit));
+      }
       feature.outputs = outputIdentity(feature, currentFeatures);
       feature.fingerprint = signature();
       signatures.set(id, feature.fingerprint);
@@ -273,6 +278,7 @@ function evaluate(options) {
         catch { continue; }
       }
       const graph = designGraph(model, "feature:" + feature.id);
+      if (external.length) failure.details.external = affectedFeatures(external, model.features);
       Object.assign(failure.details, { uid: feature.uid, upstream: graph.upstream, downstream: graph.downstream,
         parameters: Object.fromEntries((feature.dependencies?.parameters ?? []).map(id => [id, model.values[id]])) });
       if (feature.dependencies)
@@ -299,7 +305,8 @@ function evaluate(options) {
     const source = typeof value === "string" ? value : value?.ref;
     return { ...target, op: op.op, source, kind: value?.kind, index: value?.index ?? value?.item, parameter: value?.parameter };
   });
-  return { model, objects, featureChanges: { rebuiltFeatureIds, reusedFeatureIds, blocked, edits } };
+  return { model, objects, featureChanges: { rebuiltFeatureIds, reusedFeatureIds, blocked, edits,
+    ...(external.length && { external: affectedFeatures(external, model.features) }) } };
 }
 
 export function editDirectMetadata(state, shape, operations) {
@@ -364,11 +371,15 @@ export function queryObjects(requests, objects, model, output) {
     const result = executeCommand(spec, values(inputs, model.values), { objects, bindings: {} });
     if (spec.mode === "query") return { command, value: spec.output === "selection" ? selection(result) : result };
     const { directory, files, withData } = output;
-    const bytes = Buffer.from(spec.output === "png" ? result.data : result);
+    const sources = spec.output === "step" ? externalOrigins(model, obj => [inputs.bodies].flat().some(input =>
+      typeof input === "string" ? input === "@" + obj.ref : input.ref === obj.ref &&
+      (input.object == null || input.object === obj.id) && (input.item == null || input.item === obj.item))) : [];
+    const bytes = Buffer.from(spec.output === "png" ? result.data : sources.length ? stepProvenance(result, sources) : result);
     const name = command + "-" + randomUUID() + "." + spec.output;
     const file = "exports/" + name;
     const path = inside(directory, file);
     files.set(path, bytes);
-    return { command, name, file, path, bytes: bytes.length, ...(withData ? { data: bytes.toString("base64") } : {}) };
+    return { command, name, file, path, bytes: bytes.length, ...(sources.length && { sources }),
+      ...(withData ? { data: bytes.toString("base64") } : {}) };
   });
 }

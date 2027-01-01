@@ -3,6 +3,7 @@ import { values } from "../shared/parameters.js";
 import { drawingSchema } from "../shared/sketch.js";
 import { validate } from "../shared/cad-schema.js";
 import { archiveWorkspace, forkWorkspace } from "./workspaces.js";
+import { externalBytes, externalOrigins, externalSummary, stageWriteBack } from "./external.js";
 import { dimensionFields, requireDimensions } from "../shared/dimensions.js";
 import { designObjects, designContext, updateView, rebuiltView } from "../shared/design.js";
 import { changedMetrics, reviewChanges } from "./change-review.js";
@@ -522,6 +523,8 @@ export class Store {
     for (const [name, bytes] of materials) changes.set(inside(folder, name), bytes);
     changes.set(this.designFile(root), this.workspaceBytes(data));
     for (const [path, bytes] of extraFiles) changes.set(path, bytes);
+    if (processRunId && !source && state.featureModel?.features.some(f => f.external?.nativeAsset) && materials.has("operations.json"))
+      stageWriteBack(directory, changes, materials, inputs, state.featureModel);
     this.commit(changes);
     return revision;
   }
@@ -894,6 +897,8 @@ export class Store {
     const [directory, , task] = this.locate(key), journal = new ProcessJournal(directory, modelFile);
     for (const feature of state.featureModel?.features ?? []) {
       if (feature.asset) materials.set(feature.asset, fs.readFileSync(inside(saved.folder, feature.asset)));
+      if (feature.external?.nativeAsset)
+        materials.set(feature.external.nativeAsset, externalBytes(saved.folder, feature.external.sha256));
     }
     const run = journal.begin(modelFile, head, nextRevision(task.models[modelFile]), args.summary, geometryIds);
     this.onRun?.(run);
@@ -918,6 +923,19 @@ export class Store {
     const saved = this.snapshot(key, args.revision, args.modelFile);
     if (!saved) throw localizedError("请先完成建模", "Build a model first");
     const state = saved.state, [root, , task] = this.locate(key);
+    if (args.featureId !== undefined || args.format === "sc") {
+      const source = state.featureModel?.features.find(f => f.external && f.id === args.featureId);
+      if (!source || args.part || args.scope || !["sc", "step"].includes(args.format) ||
+          args.format === "sc" && source.external.format !== "sc")
+        throw localizedError("请选择对应的外部特征和文件格式", "Select a matching external feature and file format");
+      const hash = args.format === "sc" ? source.external.sha256 : source.external.stepSha256;
+      const bytes = externalBytes(saved.folder, hash);
+      const name = cleanName(task.title) + "-v" + state.revision + "-" + cleanName(source.id) + "-" + hash.slice(0, 12) + "." + args.format;
+      const path = inside(root, `exports/${portable(stem(state.modelFile))}/${name}`);
+      this.write(path, bytes);
+      return { name, path, report: { source: externalSummary(source), sha256: hash }, mediaType: "application/octet-stream",
+        data: bytes.toString("base64"), revision: state.revision, modelFile: state.modelFile };
+    }
     const parts = deliveryParts(state), member = args.part && state.parts?.find(p => p.id === args.part);
     if (args.part && !member) throw localizedError("零件不存在", "Unknown part", ": " + args.part);
     const manufacture = ["step", "stl"].includes(args.format);
@@ -935,10 +953,13 @@ export class Store {
       case "smb": {
         const api = await this.kernel();
         const excluded = manufacture && !args.part && args.scope !== "all" ? parts.filter(p => p.properties?.reference) : [];
-        const output = api.exportGeometry(await this.shape(saved), args.format, args.part, new Set(excluded.map(p => p.id)));
+        const included = member ? [member] : parts.filter(p => !excluded.includes(p));
+        const origins = externalOrigins(state.featureModel, o => o.ref === state.featureModel.output &&
+          (!o.partId || included.some(p => p.id === o.partId)));
+        const output = api.exportGeometry(await this.shape(saved), args.format, args.part, new Set(excluded.map(p => p.id)), origins);
         bytes = output.bytes;
         const summary = ({ id, name }) => ({ id, name });
-        report = { included: (member ? [member] : parts.filter(p => !excluded.includes(p))).map(summary),
+        report = { included: included.map(summary), ...(origins.length && { sources: origins }),
           excluded: (member ? parts.filter(p => p !== member) : excluded).map(summary), unit: "mm", readback: output.readback };
         break;
       }
@@ -1043,7 +1064,8 @@ export class Store {
       try { return { ...await this.dispatch(method, request), valid: true }; }
       catch (error) {
         if (!error.details?.issue) throw error;
-        return { valid: false, committed: false, head: args.expectedRevision, modelFile: args.modelFile, issue: error.details.issue };
+        return { valid: false, committed: false, head: args.expectedRevision, modelFile: args.modelFile, issue: error.details.issue,
+          ...(error.details.external && { external: error.details.external }) };
       }
     }
     if (metadataWrites.has(method) || (method === "workspace" && ["archive", "reopen"].includes(args.action)))

@@ -75,6 +75,7 @@ export function createWorker({
     "minicad",
   ),
   timeout = 120000,
+  solidcraftExecutable,
   spawnProcess = spawn,
   concurrency = 2,
 } = {}) {
@@ -139,7 +140,8 @@ export function createWorker({
           windowsHide: true,
           ...(directory ? { cwd: directory } : {}),
           stdio: ["pipe", "pipe", "pipe"],
-          env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+          env: { ...process.env, ELECTRON_RUN_AS_NODE: "1",
+            ...(solidcraftExecutable && { MINICAD_SOLIDCRAFT_CLI: solidcraftExecutable }) },
         },
       );
       if (!session) child.stdin.on("error", () => {});

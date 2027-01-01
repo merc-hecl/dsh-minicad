@@ -19,6 +19,7 @@ export const Config = z.object({
   concurrency: z.number().min(1).max(16).default(2),
   timeout: z.number().min(10000).max(600000).default(120000),
   freecadExecutable: z.string().default(""),
+  solidcraftExecutable: z.string().default(""),
   cadAssistantExecutable: z.string().default(""),
   rhinoExecutable: z.string().default(""),
   solidworksExecutable: z.string().default(""),

@@ -264,6 +264,7 @@ export function createCadTools(dispatch, projectForSession, ctx) {
   register("cad_redo", "Reapply the last undone revision.", schema(target), call("redo"));
   register(
     "cad_execute",
+    "Use files.stepImport or files.solidcraft for a versioned external feature. update_external reloads a file or edits .sc parameters from cad_document. Review external plane and hole changes in review.external. " +
     "Use {ref,kind:'faces',index,scope:'region'} to follow a whole area through splits, or omit scope for a single pick. Save a reusable select.region with body and faces. Use '@id' for all members and {kind:'region_area',featureId:'id'} for its area. " +
     "On a feature failure, details.issue.choices contains repair operations to append to the same edit for a new preview. " +
     "Use set_dimension with id, field and optional instance from cad_trace.dimensions. A number or {parameter} overrides that scope, null restores inheritance. " +
@@ -367,21 +368,24 @@ export function createCadTools(dispatch, projectForSession, ctx) {
   );
   register(
     "cad_import",
+    "For a refreshable STEP or native .sc source with downstream features, use cad_execute with files.stepImport or files.solidcraft. " +
     "Import an exact SMP, SMB or STEP file into a model snapshot. Existing geometry is replaced only in the explicitly targeted model. Does not require source. Names must be present before publishing; use cad_build for custom naming or assembly preparation.",
     schema({ ...target, ...buildOptions, file: string, metadataFile: string, summary }, ["modelFile", "expectedRevision", "file", "summary"]),
     call("import"),
   );
   register(
     "cad_export",
+    "With featureId, export the archived external feature in sc or step format before local features. Omit featureId for the finished design. " +
     "Export a saved revision. STEP and STL omit parts marked reference:true by default. Use scope:'all' to include them or part to export one member. Inspect report for the actual selection and readback. zip archives one revision. project packages all saved models, history, references and resources from the current head for reopening in another folder.",
     schema({
       modelFile,
+      featureId: string,
       part: string,
       scope: { type: "string", enum: ["product", "all"] },
       revision: savedRevision,
       format: {
         type: "string",
-        enum: ["step", "stl", "smp", "smb", "zip", "project"],
+        enum: ["step", "sc", "stl", "smp", "smb", "zip", "project"],
       },
     }, ["modelFile", "revision", "format"]),
     async (project, args, signal) => {
@@ -396,7 +400,8 @@ export function createCadTools(dispatch, projectForSession, ctx) {
         path,
         modelFile,
         report,
-        downloadUrl: `/api/minicad/download?${new URLSearchParams({ projectId: project.id, modelFile, revision, format: args.format, ...(args.part ? { part: args.part } : {}), ...(args.scope ? { scope: args.scope } : {}) })}`,
+        downloadUrl: `/api/minicad/download?${new URLSearchParams({ projectId: project.id, modelFile, revision, format: args.format,
+          ...(args.featureId ? { featureId: args.featureId } : {}), ...(args.part ? { part: args.part } : {}), ...(args.scope ? { scope: args.scope } : {}) })}`,
         note: "File saved. Report the returned filename and path as plain text or inline code, and use the native directory button at the top right of the workbench to find it. Include file or download links only when explicitly requested by the user.",
       };
     },

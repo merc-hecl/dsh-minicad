@@ -49,7 +49,7 @@ export function documentObjects(model, base, previous, results) {
           item instanceof c.Mesh ? { faces: 1, edges: 0 } : { faces: item.faces().length, edges: topologyItems(item, "edges").length };
       }
       objects.push({ id, source: feature.outputs[i].source, counts, ref: feature.id, component: feature.component, type, selection,
-        name: feature.name + (list ? " " + (i + 1) : ""), ...(list ? { item: i } : {}),
+        name: list && feature.external?.bodies?.[i].name || feature.name + (list ? " " + (i + 1) : ""), ...(list ? { item: i } : {}),
         visible: !selection && visible(feature.id, i) });
     }
   }

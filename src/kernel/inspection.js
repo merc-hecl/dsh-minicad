@@ -362,7 +362,7 @@ function naturalCenter(item) {
   throw localizedError("中心测量需使用圆边、球面、圆柱面或显式点", "center measurement requires a circle, sphere, cylinder or explicit point");
 }
 const boreCache = new WeakMap();
-function cylindricalHole(shape, face) {
+export function cylindricalHole(shape, face) {
   if (shape instanceof Assembly) {
     const owner = shape.parts.find(p => p.shape.faces().some(candidate => candidate.equals(face)));
     return owner ? cylindricalHole(owner.shape, face) : null;
