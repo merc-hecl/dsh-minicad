@@ -7,6 +7,14 @@ const byId = op => object({ op: { const: op }, id: text });
 const inputs = { type: "object", properties: {}, additionalProperties: true,
   description: "Command fields from cad_command_schema. A face or edge input accepts {ref,kind,index,scope} with a zero-based index and scope single (default) or region for all descendants. Use @id for a saved selection." };
 const call = { command: text, inputs };
+const coordinates = { type: "array", minItems: 3, maxItems: 3, items: { anyOf: [{ type: "number" }, object({ parameter: text })] } };
+export const assemblyMembers = { type: "array", minItems: 1, maxItems: 100,
+  items: object({
+    id: { ...text, description: "Stable slot ID unique within this assembly. Keep on move, reorder and replacement." },
+    ref: { ...text, description: "ID of an earlier Part feature or assembly.compose definition, without @." },
+    name: text, translation: { ...coordinates, description: "Parent-frame translation in mm after rotation." },
+    rotation: { ...coordinates, description: "Degrees about local origin, in X then Y then Z order." },
+  }, ["id", "ref"]) };
 export const isInspectionEdit = item => ["set_check", "remove_check", "feedback"].includes(item?.op);
 
 export const featureOperationsSchema = {
@@ -26,6 +34,11 @@ export const featureOperationsSchema = {
     object({ op: { const: "properties" }, object: { ...text, description: "Object ID from cad_document.objects, part:<id>, or graph key or UID of an object, feature, component or parameter." },
       properties: { ...properties, description: "Patch fields by key. Use null to remove an override. name, material and code are nonempty strings. On a part, reference:true keeps it available for fit checks but excludes it from default STEP/STL exports. Use basis on a parameter to record where a value came from." } }),
     object({ op: { const: "upsert" }, id: text, name: text, before: text, component: text, ...call }, ["op", "id", "name", "command", "inputs"]),
+    object({ op: { const: "replace_member" }, id: text, member: text,
+      ref: { ...text, description: "Replace this slot in every use of assembly id. Preserve its name and pose." } }),
+    object({ op: { const: "make_independent" }, id: text, member: text,
+      newId: { ...text, description: "New definition ID. Copies the part history and parameters. For a subassembly, copies its slots and keeps child definitions shared." },
+      code: text, name: text }, ["op", "id", "member", "newId", "code"]),
     object({ op: { const: "update_external" }, id: text,
       file: { ...text, description: "Reload a files.stepImport or files.solidcraft feature from this project file, including a new version at the same path." },
       expectedSha256: { ...text, description: "With file, require the exact source digest from review.external in a previous preview." },

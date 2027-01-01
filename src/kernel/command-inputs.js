@@ -113,6 +113,7 @@ function reference(value, context, path) {
 
 function resolve(value, field, context) {
   const { key: path, type } = field;
+  if (type === "members") return value;
   if (type === "drawing") {
     const solution = solveSketch(value, undefined);
     requireSolution(solution);
@@ -218,7 +219,7 @@ export function dependencies(spec, inputs, overrides) {
       scan(item, geometry && (array || key === "derivedFrom" || key === "newSince"), field, [...path, array ? Number(key) : key]);
   }
   for (const { key, type, contract } of spec.fields) {
-    if (type === "drawing") validate(inputs[key], contract.schema, key);
+    if (type === "drawing" || type === "members") validate(inputs[key], contract.schema, key);
     scan(inputs[key], type === "vector" || !Object.hasOwn(literals, type) && type !== "file" && type !== "drawing", key, []);
   }
   for (const { field, instance, value } of overrides ?? []) {

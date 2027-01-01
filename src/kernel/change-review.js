@@ -1,4 +1,5 @@
 import { designObjects } from "../shared/design.js";
+import { isDeepStrictEqual } from "node:util";
 import { dimensionNames } from "../shared/dimensions.js";
 import { dimensionSource, effectiveDimensions, effectiveInputs, isDrill, layouts } from "../shared/feature-dimensions.js";
 
@@ -57,6 +58,24 @@ function holePatterns(model) {
   return results;
 }
 
+function assemblyChanges(before, after) {
+  function slots(model) {
+    const definitions = new Map(model?.features.map(f => [f.id, f]));
+    return new Map(model?.assembly?.instances.map(item => [JSON.stringify(item.path), {
+      item, source: item.partId && definitions.get(item.ref).fingerprint,
+    }]));
+  }
+  const from = slots(before), to = slots(after);
+  const changes = [];
+  for (const key of new Set([...from.keys(), ...to.keys()])) {
+    const a = from.get(key), b = to.get(key);
+    if (isDeepStrictEqual(a, b)) continue;
+    const change = !a ? "added" : !b ? "removed" : a.item.ref !== b.item.ref ? "replaced" : "modified";
+    changes.push({ path: (b ?? a).item.path, change, from: a?.item.code, to: b?.item.code });
+  }
+  return { changes, bom: after.assembly.bom };
+}
+
 export function reviewChanges(before, after, changes, adjustments) {
   const model = after.featureModel;
   const owners = new Map(model?.features.map(f => [f.uid, f]));
@@ -79,6 +98,7 @@ export function reviewChanges(before, after, changes, adjustments) {
   }
   return {
     baseRevision: before?.revision ?? 0, parameters, patterns: holePatterns(model),
+    ...(model?.assembly && { assembly: assemblyChanges(before?.featureModel, model) }),
     ...(topology.length && { topology }),
     ...(changes?.external && { external: changes.external }),
     ...(adjustments?.length && { adjustments }),

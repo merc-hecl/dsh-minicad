@@ -163,6 +163,7 @@ export function createCadTools(dispatch, projectForSession, ctx) {
     call("query"),
   );
   register("cad_trace",
+    "For an assembly member, occurrence.path identifies the picked slot and occurrence.uses lists all paths using its definition. " +
     "regions lists related face or edge selections with featureId, input path, count, area or length. " +
     "Trace a version-scoped face or edge to source features, datums, sketch constraints, pattern members and driving dimensions. Includes open curves and surfaces, wall thickness, profiles, paths and loft sections. For resolved dimensions use cad_execute set_dimension with the returned id, field and optional instance. Values use the field's units (radius and diameter differ). group describes inherited values, parameter the original binding. Check status for ambiguous, unresolved or untracked geometry. Supports runId.",
     schema({ ...readTarget, reference: string }, ["modelFile", "expectedRevision", "reference"]), call("trace"));
@@ -228,6 +229,7 @@ export function createCadTools(dispatch, projectForSession, ctx) {
     schema({ ...target, drawing: drawingSchema, drag: dragSchema }, ["modelFile", "expectedRevision", "drawing"]), call("solve_sketch"));
   register(
     "cad_document",
+    "For assembly.compose, assembly contains definitions, nested instances with paths and part IDs, and a flattened bom of non-reference parts. " +
     "Read objects for direct and parametric models: stable id, name, partId, properties, source, featureIds and parameterIds. featureModel holds parameters and features with original inputs, overrides and bindings. Drill patterns list instances; part arrays list outputs. product summarizes non-reference parts. inspection includes saved checks, results and feedback. Specify a revision or candidate runId, otherwise reads the current model.",
     schema({ modelFile, revision: savedRevision, runId: string }, ["modelFile"]), call("document"),
   );
@@ -265,6 +267,7 @@ export function createCadTools(dispatch, projectForSession, ctx) {
   register("cad_redo", "Reapply the last undone revision.", schema(target), call("redo"));
   register(
     "cad_execute",
+    "Use assembly.compose with members [{id,ref,translation?,rotation?}] to place earlier parts or subassemblies. Repeated refs share a definition. replace_member changes one slot in every use of its parent. make_independent copies a definition for that slot. For a unique nested change, detach shared parents first. Use properties on feature:<ref> for code and material. " +
     "Use files.stepImport or files.solidcraft for a versioned external feature. update_external reloads a file or edits .sc parameters from cad_document. Review external plane and hole changes in review.external. " +
     "Use {ref,kind:'faces',index,scope:'region'} to follow a whole area through splits, or omit scope for a single pick. Save a reusable select.region with body and faces. Use '@id' for all members and {kind:'region_area',featureId:'id'} for its area. " +
     "On a feature failure, details.issue.choices contains repair operations to append to the same edit for a new preview. " +

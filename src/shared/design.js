@@ -44,20 +44,30 @@ export function resolveObjects(model) {
   for (const item of model.objects) {
     const source = resolved.get(item.source);
     const feature = features.get(item.ref);
+    const occurrence = feature?.command === "assembly.compose" && feature.outputs[item.item];
     const featureIds = new Set([item.ref, ...(source?.featureIds ?? [])]);
     const parameterIds = new Set(source?.parameterIds);
-    for (const id of featureIds) {
+    for (const id of occurrence ? [item.ref] : featureIds) {
       const inputs = features.get(id)?.dependencies;
       for (const ref of source ? [] : inputs?.features ?? []) featureIds.add(ref);
-      for (const key of inputs?.parameters ?? []) parameterIds.add(key);
+      if (occurrence) {
+        const index = feature.inputs.members.findIndex(m => m.id === occurrence.path[0]);
+        for (const link of inputs.links) if (link.parameter && link.path[0] === index) parameterIds.add(link.parameter);
+      } else for (const key of inputs?.parameters ?? []) parameterIds.add(key);
     }
     for (const id of parameterIds)
       for (const key of parameters.get(id)?.dependencies ?? []) parameterIds.add(key);
     const properties = { ...fields(components.get(item.component)?.uid), ...fields(feature?.uid ?? model.baseUid),
       ...source?.properties, ...(item.ref === "base" ? item.properties : {}), ...fields(item.id) };
-    const name = fields(item.id)?.name ?? source?.name ?? properties.name ?? item.name;
+    if (occurrence) {
+      properties.code = fields(item.id)?.code ?? source.properties.code ?? occurrence.definition;
+      if (!source.properties.material && !fields(item.id)?.material) delete properties.material;
+      if (fields(feature.uid)?.reference || source.properties.reference) properties.reference = true;
+    }
+    const name = fields(item.id)?.name ?? occurrence?.label ?? source?.name ?? properties.name ?? item.name;
     if (properties.name) properties.name = name;
     resolved.set(item.id, { ...item, name, properties, ...(source ? { sourceRef: source.ref } : {}), featureIds: [...featureIds], parameterIds: [...parameterIds],
+      ...(occurrence && { path: occurrence.path, definition: occurrence.definition }),
       ...(item.ref === model.output && item.item != null && item.type === "Part" ? { partId: item.partId ?? item.id } : {}) });
   }
   return [...resolved.values()];
@@ -153,6 +163,11 @@ export function commandContext(spec, context, features, editing) {
   let score = 0;
   for (const field of spec.fields) {
     const { type, key, required, multiple } = field;
+    if (type === "members") {
+      if (!features.some(f => allowed.has(f.id) && (f.output === "Part" || f.command === "assembly.compose" && f.output)))
+        missing.push(key);
+      continue;
+    }
     if (field.initial !== undefined) inputs[key] = field.initial;
     if (!geometry.has(type)) {
       if (active && accepts(field, active.type) && required) { inputs[key] = objectRef(active); score++; }
@@ -210,6 +225,8 @@ export function issuesFor(spec, inputs) {
         type === "vector" && ![2, 3].includes(value.length) || nonzero && value.every(n => n === 0)))
       issues.push({ key, reason: "range", type, minItems });
   }
+  if (spec.id === "assembly.compose" && Array.isArray(inputs.members) && !inputs.members.length)
+    issues.push({ key: "members", reason: "range", minItems: 1 });
   if (inputs.outerRadius <= inputs.innerRadius) issues.push({ key: "outerRadius", reason: "order" });
   if (spec.id === "sketch.roundedRectangle" && inputs.radius * 2 > Math.min(inputs.width, inputs.height))
     issues.push({ key: "radius", reason: "range", max: Math.min(inputs.width, inputs.height) / 2 });

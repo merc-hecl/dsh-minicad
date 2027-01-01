@@ -20,8 +20,14 @@ export function values(input, parameters = {}) {
   return input;
 }
 
+const expressionTokens = /(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|[\p{L}_][\p{L}\p{N}_]*|[^\s]/gu;
+
+export function renameParameters(expression, names) {
+  return expression.replace(expressionTokens, token => names.get(token) ?? token);
+}
+
 function evaluate(expression, resolve) {
-  const tokens = expression.match(/(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|[\p{L}_][\p{L}\p{N}_]*|[^\s]/gu);
+  const tokens = expression.match(expressionTokens);
   let index = 0;
   const invalid = () => {
     throw Object.assign(localizedError("参数表达式无效", "Invalid parameter expression", ": " + expression),

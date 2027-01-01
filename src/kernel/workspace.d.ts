@@ -1,4 +1,16 @@
 export type Operation = { op: string; [field: string]: unknown };
+export type AssemblyEdit = { op: "make_independent"; id: string; member: string; newId: string; name?: string; code: string } |
+    { op: "replace_member"; id: string; member: string; ref: string };
+export type AssemblyInstance = {
+    path: string[]; owner: string; member: string; ref: string; name: string; code: string; material?: string;
+    reference: boolean; partId?: string; placements: { translation: number[]; rotation: number[] }[];
+};
+export type BillItem = { id: string; code: string; name: string; material?: string; quantity: number };
+export type AssemblyStructure = {
+    root: string; instances: AssemblyInstance[]; bom: BillItem[];
+    definitions: (BillItem & { uid: string; kind: "assembly" | "part"; references: number;
+        external?: Pick<ExternalSource, "id" | "file" | "format" | "sha256">[] })[];
+};
 export type DimensionEdit = { op: "set_dimension"; id: string; field: string; instance?: string; value: number | { parameter: string } | null };
 export type ExternalEdit = { op: "update_external"; id: string } & (
     { file: string; expectedSha256?: string } | { parameters: { name: string; expression: string }[]; writeBack?: boolean }
@@ -60,6 +72,7 @@ export type DimensionTrace = {
     group?: { value: number; binding?: string; overridden: boolean; inherited: number; exceptions: number };
 };
 export type GeometryTrace = {
+    occurrence?: AssemblyInstance & { uses: string[][] };
     regions?: { uid: string; featureId: string; name: string; path: string; ref: string; count: number; area?: number; length?: number }[];
     reference: string; status: "resolved" | "ambiguous" | "unresolved" | "untracked"; objectId?: string; partId?: string;
     features: { id: string; name: string; label: { zh: string; en: string }; role: string; command: string; external?: ExternalSource; parameterIds: string[]; references: Record<string, unknown> }[];
@@ -108,12 +121,14 @@ export type Panel = { id: string; revision: number; fields: { key: string; value
 export type PanelResult = { modelFile: string; head: number; parameterPanel: Panel | null };
 export type Metrics = { sizeX: number; sizeY: number; sizeZ: number; volume: number | null; solidCount: number; faceCount: number; valid: boolean; closed?: boolean; area?: number; triangleCount?: number };
 export type DesignObject = {
+    definition?: string; path?: string[];
     id: string; name: string; partId?: string; ref: string; source?: string; sourceRef?: string; type: string;
     properties: { material?: string; code?: string; name?: string; reference?: boolean; [key: string]: unknown };
     featureIds: string[]; parameterIds: string[];
 };
 export type PartMetrics = { size: number[]; center: number[]; volume: number; faceCount: number };
 export type ChangeReview = {
+    assembly?: { bom: BillItem[]; changes: { path: string[]; change: "added" | "modified" | "removed" | "replaced"; from?: string; to?: string }[] };
     external?: ExternalReview[];
     topology?: { uid: string; change: TopologyChange["change"]; featureId: string; name: string; path: string; kind: string; scope: string; from: number; to: number; area?: number; length?: number }[];
     edits?: FeatureEdit[];
@@ -131,7 +146,7 @@ export interface Workspace {
     readonly revision: number;
     project(): Promise<{ id: string; modelFile: string; head: number; selectedModelFile: string; workspace: object | null; models: { modelFile: string; head: number; workspace: object | null }[]; revisions: object[]; parameterPanel: Panel | null; parameterPanelRecipes: string[]; design: { metrics: Metrics; review: ChangeReview; inspection?: Inspection; [field: string]: unknown } | null }>;
     open(modelFile: string): Promise<Workspace>;
-    document(runId?: string): Promise<{ objects: DesignObject[]; featureModel: object | null; revision: number; inspection?: Inspection; product?: ProductSummary }>;
+    document(runId?: string): Promise<{ objects: DesignObject[]; featureModel: object | null; revision: number; inspection?: Inspection; product?: ProductSummary; assembly?: AssemblyStructure }>;
     solveSketch(drawing: SketchDrawing, drag?: { point: string; x: number; y: number }): Promise<SketchSolution & { modelFile: string; revision: number }>;
     graph(root?: string, runId?: string): Promise<{ nodes: object[]; edges: object[]; upstream?: string[]; downstream?: string[]; dependentParts?: string[] }>;
     relationships(runId?: string): Promise<{ relationships: object[] }>;

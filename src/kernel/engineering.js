@@ -6,9 +6,15 @@ import { assembly, patchProperties } from "./assembly.js";
 import { setSolidNames } from "./naming.js";
 import { isPattern } from "../shared/feature-dimensions.js";
 import { externalSummary } from "./external.js";
+import { occurrences } from "./structure.js";
 
 export function outputIdentity(feature, features) {
   if (isPattern(feature.command)) return feature.outputs;
+  if (feature.command === "assembly.compose") {
+    const items = occurrences(feature, features);
+    const matched = matchMembers(feature.uid, feature.outputs, items.map(i => i.key), items.map(i => i.source));
+    return items.map((item, i) => ({ ...item, uid: matched[i].uid }));
+  }
   const inputs = feature.inputs;
   const parts = [feature.output].flat();
   const sources = feature.command === "part.compound" ? [inputs.bodies].flat().flatMap((item, index) => {
@@ -103,6 +109,7 @@ export function designGraph(model, root, state) {
     const key = add("part", part.id, "part:" + part.id, part.name);
     const output = objects.find(o => o.ref === model.output && (o.id === part.id || o.partId === part.id));
     Object.assign(nodes.at(-1), { objectId: output?.id, properties: output?.properties ?? part.properties,
+      ...(output?.path && { path: output.path, definition: output.definition }),
       featureIds: output?.featureIds, parameterIds: output?.parameterIds });
     if (output) link("object:" + output.id, key, "member");
   }

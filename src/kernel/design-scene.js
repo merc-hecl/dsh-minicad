@@ -29,10 +29,11 @@ export function documentObjects(model, base, previous, results) {
   for (const feature of model.features) {
     if (!feature.output || lookup(feature.command).output === "selection") continue;
     for (const field of lookup(feature.command).fields) {
-      if (field.multiple !== undefined || ["axis", "plane", "vector"].includes(field.type)) consume(feature.inputs[field.key]);
+      if (field.multiple !== undefined || ["axis", "plane", "vector", "members"].includes(field.type)) consume(feature.inputs[field.key]);
     }
   }
-  const visible = (ref, item) => ref === model.output || !consumed.has(ref) && !consumed.has(JSON.stringify([ref, item]));
+  const assembled = model.features.some(f => f.id === model.output && f.command === "assembly.compose");
+  const visible = (ref, item) => ref === model.output || !assembled && !consumed.has(ref) && !consumed.has(JSON.stringify([ref, item]));
   const objects = base ? designContext(base, null).objects.map(obj => ({ ...obj, visible: visible("base", obj.item) })) : [];
   for (const feature of model.features) {
     if (!feature.output) continue;

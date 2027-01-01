@@ -10,6 +10,7 @@ import { dimensionSource, effectiveDimensions, effectiveInputs, isDrill, isPatte
 import { traceDimensions } from "./feature-dimensions.js";
 import { traceSketch } from "./sketch-trace.js";
 import { copies, replayMatches, transformItem } from "./topology.js";
+import { unplace } from "./structure.js";
 
 const bools = new Set(["part.cut", "part.fuse", "part.intersect", "part.merge"]);
 const shellCommands = new Set(["part.shell", "part.shellWalls"]);
@@ -204,11 +205,20 @@ export function traceGeometry(options, shape, reference, scope, revision) {
     const body = member ? output[object.item] : output;
     const matches = replayMatches(topologyItems(shape, kind)[index], topologyItems(body, kind));
     if (matches.length !== 1) return { ...result, status: matches.length ? "ambiguous" : "unresolved" };
-    const features = featureModel.features.filter(f => object.featureIds.includes(f.id) && objects.has(f.id));
-    const item = matches[0];
+    const occurrence = featureModel.assembly?.instances.find(i => i.partId === member?.id && i.partId);
+    const features = featureModel.features.filter(f => object.featureIds.includes(f.id) && objects.has(f.id) && f.command !== "assembly.compose");
+    let item = matches[0];
+    if (occurrence) {
+      const uses = featureModel.assembly.instances.filter(i => i.ref === occurrence.ref);
+      result.occurrence = { ...occurrence, uses: uses.map(i => i.path) };
+      const original = unplace(item, occurrence.placements);
+      const source = replayMatches(original, topologyItems(objects.get(occurrence.ref), kind));
+      if (source.length !== 1) return { ...result, status: source.length ? "ambiguous" : "unresolved" };
+      item = source[0];
+    }
     let picked = new cad.ShapeList(item);
     if (item instanceof cad.Edge && item.geomType === "circle") {
-      const walls = body.faces().filter(f => ["cylinder", "cone"].includes(f.geomType) && f.edges().some(e => e.equals(item)));
+      const walls = (occurrence ? objects.get(occurrence.ref) : body).faces().filter(f => ["cylinder", "cone"].includes(f.geomType) && f.edges().some(e => e.equals(item)));
       if (walls.length === 1) picked = new cad.ShapeList(walls[0]);
     }
     const unwrapped = unwrapCopies(features, objects, picked);

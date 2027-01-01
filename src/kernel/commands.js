@@ -5,6 +5,8 @@ import { sketchContract } from "../shared/sketch.js";
 import { sketchProfile } from "./sketch-profile.js";
 import { drill, pattern } from "./patterns.js";
 import { loft, rib, shell, sweep } from "./forming.js";
+import { assemblyMembers } from "../shared/features.js";
+import { compose } from "./structure.js";
 import { isDrill, isPattern } from "../shared/feature-dimensions.js";
 
 function polyProfile(points, profile) {
@@ -33,6 +35,7 @@ function command(example, id, zh, en, output, parameters, run) {
     const [key, type = "number"] = spec.replace("?", "").split(":");
     const field = { key, type, required: !spec.endsWith("?") };
     if (type === "drawing") field.contract = sketchContract;
+    if (type === "members") field.contract = { schema: assemblyMembers };
     if (meshCommands.has(id) && ["body", "bodies"].includes(key)) field.acceptsMesh = true;
     if (type === "number" && !ratios.has(key)) field.unit = angles.has(key) ? "deg" : "mm";
     return { ...field, ...fieldRules(id, field) };
@@ -64,6 +67,8 @@ const loftInputs = "ruled:bool? smooth:bool? startTangent:vector? endTangent:vec
 const sweepInputs = "twist? translational:bool? up:vector? endScale?";
 const shellInputs = "outward:bool? sharpCorners:bool?";
 const descriptions = new Map([
+  ["assembly.compose", "Place Part features or earlier assemblies. Equal refs share a definition. Use properties on feature:<ref> to set code, material and reference. Use make_independent or replace_member to change one slot. Read cad_document.assembly for paths and quantities."],
+  ["assembly.part", "Define a component from one selected body, including an imported body or @base. Set the part number via properties.code on this feature."],
   ...["part.shell", "part.shellWalls"].map(id => [id,
     "Keep the exterior by default. Set outward to grow outside. Omit sharpCorners for automatic transitions, true for sharp, false for round."]),
   ...["part.loft", "surface.loftedCurves"].map(id => [id,
@@ -304,6 +309,8 @@ const registry = [
   command(null, "sketch.boundary", "外轮廓", "Outer wire", "wire", "face:face", ({ face }) => face.outerWire()),
   command(null, "part.item", "提取对象", "Extract item", "shape", "body:shape", ({ body }) => body),
   command(null, "part.compound", "多实体", "Multiple solids", "parts", "bodies:parts", ({ bodies }) => bodies),
+  command(null, "assembly.part", "零件定义", "Part definition", "part", "body:part", ({ body }) => body),
+  command(null, "assembly.compose", "装配", "Assembly", "parts", "members:members", compose),
   command(null, "files.smp", "SMP 导出", "SMP export", "smp", "bodies:shapes", ({ bodies }) => c.toSmp(bodies, {ascii:false})),
   command(null, "files.smpImport", "SMP 导入", "SMP import", "shape", "file:file", ({ file }) => c.fromSmp(file)),
 ];

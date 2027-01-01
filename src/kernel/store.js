@@ -1175,7 +1175,7 @@ export class Store {
         return { ...target, ...stateGraph(saved.state, args.root) };
       }
       return { ...target, unit: "mm", angleUnit: "deg", objects: designObjects(saved?.state), inspection: saved?.state.inspection,
-        product: saved && productSummary(saved.state),
+        product: saved && productSummary(saved.state), assembly: saved?.state.featureModel?.assembly,
         featureModel: saved?.state.featureModel ?? null };
     }
     if (method === "publish_panel") return this.publishPanel(key, { ...args, modelFile });

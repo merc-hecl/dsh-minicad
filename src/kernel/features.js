@@ -20,6 +20,8 @@ import { setSolidNames } from "./naming.js";
 import { fileBytes, inside } from "./files.js";
 import { externalBodies, externalOrigins, importAsset, stepProvenance } from "./external.js";
 import { affectedFeatures, externalReview } from "./external-review.js";
+import { assemblyStructure } from "./structure.js";
+import { editMember } from "./assembly-edit.js";
 
 const hash = value => createHash("sha256").update(value).digest("hex");
 
@@ -73,6 +75,10 @@ function updateDefinitions(previous, operations) {
     }
     if (!old && op !== "upsert") missing("feature", id);
     if (op === "update_external") continue;
+    if (op === "make_independent" || op === "replace_member") {
+      editMember({ features, parameters, metadata, properties }, old, change);
+      continue;
+    }
     if (op === "set_dimension") { setDimension(old, change); continue; }
     if (op === "rename") { old.name = change.name; continue; }
     if (op === "assign") { old.component = change.component; continue; }
@@ -208,6 +214,9 @@ function evaluate(options) {
       checkDimensions(feature, currentFeatures, overrides);
       const resolved = values(effectiveInputs(feature), model.values);
       feature.blockedBy = parents.filter(ref => !objects.has(ref));
+      if (command === "assembly.compose" && feature.blockedBy.length &&
+          operations.some(op => op.id === id && ["replace_member", "make_independent", "upsert"].includes(op.op)))
+        missing("feature", feature.blockedBy[0]);
       signatures.set(id, null);
       feature.deferred = index > cursor;
       if (feature.deferred || feature.suppressed || feature.blockedBy.length) continue;
@@ -293,6 +302,8 @@ function evaluate(options) {
   model.output = available.some(item => item.id === selected) ? selected : available.at(-1)?.id ?? (model.baseRevision ? "base" : undefined);
   model.objects = documentObjects(model, original?.state, previous, objects);
   model.objects = applyProperties(model, operations);
+  const structure = assemblyStructure(model);
+  if (structure) model.assembly = structure;
   const blocked = model.features.filter(f => !f.deferred && !f.suppressed && f.blockedBy.length)
     .map(f => ({ id: f.id, name: f.name, blockedBy: f.blockedBy }));
   const edits = operations.filter(op => op.op === "repair" || op.op === "set_dimension").map(op => {

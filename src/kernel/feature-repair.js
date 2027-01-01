@@ -40,6 +40,11 @@ function replace(feature, input, value) {
 function lostSource(model, feature, input, index, value) {
   const choices = [];
   const source = model.features.find(f => f.id === input.ref);
+  if (feature.command === "assembly.compose") {
+    return model.features.slice(0, index).filter(f => f.output === "Part" || f.command === "assembly.compose" && f.output)
+      .map(f => ({ kind: "source", name: f.name,
+        operations: [replace(feature, input, { ...value, ref: f.id })] }));
+  }
   if (source && source !== feature)
     choices.push({ kind: "move", name: source.name, operations: [{ op: "move", id: source.id, before: feature.id }] });
   const field = lookup(feature.command).fields.find(f => f.key === input.field);
