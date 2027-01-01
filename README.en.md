@@ -19,6 +19,7 @@ Create geometry, edit features and export files directly in the workbench. Give 
 - **Holes and patterns** — Create through, blind, counterbored and countersunk holes. Trace a face or edge to its dimensions, edit one instance or a group, and restore inheritance.
 - **Solids and surfaces** — Shell, rib, thicken, sweep and loft. Pick a face or edge to edit wall thickness, bend radii, paths and section dimensions.
 - **Assemblies and bills of materials** — Reuse parts and subassemblies, place instances, make independent edits, replace components and count parts by number.
+- **Mates and motion** — Constrain instances with faces or local frames, inspect remaining degrees of freedom and check clearance, contact and interference along revolute and slider travel.
 - **Model through conversation** — Create and revise exact solids from natural language or reference drawings, including sheet metal bends and flat pattern checks, independent parts, and part or face colors.
 - **Collaborative edits** — Select a part, face or edge to request a change or edit the related dimensions directly. You and the agent share geometry references, parameters, formulas and design revisions.
 - **Multi-object design** — Organize solids, surfaces, curves, sketches and datums into components. The workbench and each agent session have separate active models, selections, visibility and edit contexts. Snap to geometry, move and rotate objects on the canvas.
@@ -131,7 +132,7 @@ When checking drawing dimensions, specify the quantity you want, such as the Z e
 
 For an existing part, tell the agent what to change and what to preserve. For example, “Enlarge the two mounting holes to Ø6 and keep the hole spacing and plate thickness.” The agent can run a trial, inspect material changes and affected parts, and check all three dimensions. Scripts can inspect the trial with `workspace.compareTrial(runId)` or review revisions of the same model with `workspace.compareRevision(revision)`.
 
-Once an assembly is saved, ask the agent to define fixed or revolute joints. For example, ask it to join an upper arm to its base about the axis on the drawing and preview a 30° shoulder angle. Downstream parts move with the joint. Each saved revision holds the relationships with its geometry, and restoring a revision restores both. After a direct edit to connected geometry, the agent can inspect relationships that require review and rebind them.
+For saved direct models, use `cad_edit_relationships` to define fixed, revolute or slider joints. For example, ask the agent to join an upper arm to its base about the axis on the drawing and preview a 30° shoulder angle. Downstream parts move with the joint. Restoring a revision restores both relationships and geometry. After a direct edit to connected geometry, use `cad_relationships` to inspect and rebind affected relationships.
 
 Independent numeric parameters are adjustable directly. When an agent publishes a panel, a single control can drive multiple parameters. The slider range only affects dragging. You can enter values outside that range. Applying edits enforces command input rules and any checks specified by the panel. Other models can use published controls for dimensions, colors or joint angles.
 
@@ -184,6 +185,44 @@ Agents and scripts create assemblies with `assembly.compose`. The following oper
 ```
 
 Read `assembly.definitions`, `assembly.instances` and `assembly.bom` from `cad_document` or `workspace.document()`. Use `cad_trace` to inspect the picked `occurrence` and its other uses. Preview `{"op":"make_independent","id":"pair","member":"right","newId":"pin2","code":"P-02"}` to edit the right pin independently. Use `{"op":"replace_member","id":"pair","member":"right","ref":"pin"}` to restore the shared part. Check `review.assembly.changes` and `review.assembly.bom` before committing.
+
+## Check mates and motion
+
+In **Assembly and BOM → Mates and motion**, select the owning assembly and choose **New mate**. Fix a member to the assembly frame. Ctrl-select faces on two instances in order or enter local origins and directions. Preview and apply the mate. Expand a member in the tree to inspect its remaining translations and rotations relative to its parent. Directions are shown in world coordinates. An ungrounded instance with no parent retains six degrees of freedom.
+
+| Mate | Placement |
+|---|---|
+| Flush, offset | The normals oppose each other by default. Flush sets zero plane separation. Offset sets signed distance in mm along the base normal. |
+| Coaxial, align, angle | Make axes coincident, align directions or specify the angle between directions. Flip reverses the follower direction. |
+| Fixed | Maintain placement relative to the assembly frame or parent member. |
+| Revolute, slider | Rotate about or translate along the base axis from the initial placement. Optional limits use degrees or millimeters. |
+
+Combine geometric mates to one parent per child, or assign one fixed, revolute or slider joint. Arrange members as a tree. Preview identifies conflicts, cycles, exceeded limits and invalid datums. Pick replacement faces for lost references. Editing an assembly definition rebuilds every use.
+
+Select an existing revolute or slider joint, enter the start, end and interval count, then choose **Check travel**. MiniCAD checks each interval boundary once, including both endpoints. The result shows the sampled minimum distance, first interfering position and peak overlap volume. Drag the slider to inspect the critical pair and measurements at each sample, then click **Preview pose** to inspect it on the canvas. Increase the interval count or narrow the range to check for brief interference between samples. Checking keeps the saved revision intact.
+
+Use `cad_execute` or `workspace.edit()` to build two instances and check a sliding part passing through another part.
+
+```json
+[
+  {"op":"upsert","id":"piece","name":"Block","command":"part.box","inputs":{"length":8,"width":6,"height":4}},
+  {"op":"upsert","id":"stage","name":"Assembly","command":"assembly.compose","inputs":{"members":[
+    {"id":"stop","ref":"piece","translation":[12,0,0]},
+    {"id":"slide","ref":"piece"}
+  ],"mates":[
+    {"id":"anchor","kind":"fixed","child":"stop"},
+    {"id":"travel","kind":"slider","parent":"stop","child":"slide","base":{"origin":[0,0,0],"axis":[1,0,0]},"value":0,"limits":{"min":0,"max":24}}
+  ]}}
+]
+```
+
+Pass this range to `workspace.motion()` or add `modelFile` and `expectedRevision` for `cad_motion`. An optional `runId` selects a trial. Checks include all pairs with relative motion, including reference parts. Supply `pairs` with specific part IDs to narrow the scope.
+
+```json
+{"owner":"stage","mateId":"travel","from":0,"to":24,"intervals":6}
+```
+
+Contact occurs at 4 mm. The first interfering sample is at 8 mm. The overlap reaches 192 mm³ at 12 mm. Preview the first interfering pose with `{"op":"set_pose","id":"stage","mateId":"travel","value":8}`. Use `cad_fit` for static clearance and interference volume. Read `mates`, `mobility` and `dof` under `cad_document.assembly`. Use `set_mate` to define or rebind a mate and `remove_mate` to delete one. A face datum such as `{"face":0}` uses a zero-based face index local to the part. For a nested part, add its relative instance `path`. Mate values can bind to parameters.
 
 ## Reference faces and edges
 
@@ -264,7 +303,7 @@ Leave it empty for automatic detection. When using a Web configuration patch, pr
 - This update changes the feature format. Previous feature histories are not migrated. To reuse geometry, import SMP or STEP into a new design. Mesh outputs use `.mesh.stl`. Material comparisons require two solid revisions.
 - Do not let multiple DSH processes write to the same MiniCAD data directory.
 
-Assembly constraints and CAM are outside the current scope. Valid geometry and dimensional checks do not establish structural strength or manufacturability. Design code and workspace scripts run with your user permissions. Only run code from trusted sources. Each saved edit in a script commits separately. Later errors preserve earlier revisions.
+MiniCAD supports tree assemblies and sampled motion checks. Closed-loop mechanisms, structural strength analysis and CAM are outside the current scope. Design code and workspace scripts run with your user permissions. Only run code from trusted sources. Each saved edit in a script commits separately. Later errors preserve earlier revisions.
 
 If the entry is missing, check the plugin profile and enabled state, then restart. If the model is invisible, check graphics acceleration/WebGL and whether a model was successfully saved.
 

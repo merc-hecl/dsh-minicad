@@ -78,6 +78,7 @@ function ChangeReview({ review, validation, tr, language }) {
   }));
   return <div className="mc-review">
     <ExternalChanges sources={review.external} tr={tr} />
+    {review.assembly?.dof != null && <Row label={tr("剩余自由度", "Remaining DOF")} value={review.assembly.dof} />}
     {review.assembly?.changes.map(item => <Row key={JSON.stringify(item.path)} label={item.path.join(" / ")}
       value={item.change === "replaced" ? item.from + " → " + item.to :
         ({ added: tr("新增", "Added"), removed: tr("移除", "Removed"), modified: tr("修改", "Modified") })[item.change] +

@@ -42,6 +42,9 @@ export function FeatureRepair({ issue, model, tr, locked, onPreview }) {
   }
   return <div className="mc-feature-repair">
     <strong>{[issue.name, name, issue.memberIndex != null && "#" + (issue.memberIndex + 1)].filter(Boolean).join(" · ")}</strong>
+    {issue.mate && <small>{[issue.mate.mateIds?.join(", ") ?? issue.mate.mateId, issue.mate.member ?? issue.mate.child,
+      issue.mate.datum?.face != null && tr("面 ", "Face ") + (issue.mate.datum.face + 1),
+      issue.mate.limits && [issue.mate.limits.min, issue.mate.limits.max].join(" – ")].filter(Boolean).join(" · ")}</small>}
     {!!issue.issues?.length && <small>{issue.issues.map(item => issueLabel(item, tr)).join(" · ")}</small>}
     {!!issue.fields?.length && <small>{tr("待检查输入", "Inputs to check")} · {issue.fields.map(fieldName).join(", ")}</small>}
     {!!issue.related?.length && <small>{tr("关联输入", "Related inputs")} · {issue.related.map(fieldName).join(", ")}</small>}

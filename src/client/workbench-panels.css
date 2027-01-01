@@ -154,6 +154,9 @@ html[data-input-modality="keyboard"] :is(.mc-native-input, .mc-version-library, 
 .mc-assembly-slot { min-width: 0; overflow-wrap: anywhere; }
 .mc-assembly-action { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; align-items: center; }
 .mc-assembly-slot .mc-command-stack { margin-block: 6px; }
+.mc-command-panel .mc-motion-range, .mc-mate-datum { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.mc-command-panel .mc-motion-range { grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 0; border: 0; margin: 0; }
+.mc-command-panel :is(.mc-motion-range, .mc-mate-datum) .mc-command-field { grid-template-columns: minmax(0, 1fr); gap: 4px; }
 .mc-reference-order + button { grid-column: 1 / -1; }
 .mc-feature-repair { display: grid; gap: 6px; grid-template-columns: minmax(0, 1fr); max-height: 36vh; overflow: auto; padding: 8px 0; overflow-wrap: anywhere; }
 .mc-feature-repair small { color: var(--mc-muted); }

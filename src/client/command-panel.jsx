@@ -108,6 +108,7 @@ function Field({ field, value, change, context }) {
   const { key, type } = field;
   const label = tr(fields[key], title(key));
   if (type === "members") return <MemberFields members={value} features={context.features} change={change} tr={tr} />;
+  if (type === "mates") return <small>{value.map(m => m.id).join(" · ")}</small>;
   if (key === "sharpCorners" || key === "smooth") {
     const corners = key === "sharpCorners";
     return <Picker label={label} value={value == null ? "auto" : String(value)}
@@ -237,7 +238,7 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
     delivery: tr("导出与交接", "Export and handoff"),
     inspections: tr("工程检查与反馈", "Checks and feedback"),
   }[tab];
-  const picksGeometry = !!spec?.fields.some(field => geometry(field.type) || ["points", "vector"].includes(field.type));
+  const picksGeometry = tab === "assembly" && !spec || !!spec?.fields.some(field => geometry(field.type) || ["points", "vector"].includes(field.type));
   useEffect(() => {
     onPicking(picksGeometry);
     return () => onPicking(false);
@@ -591,7 +592,7 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
               modify(menu.patch(id));
             }} />
           </div>)}
-          {visibleFields.map(field => <div key={field.key} className="mc-command-field" data-invalid={plan.issues?.some(issue => issue.key === field.key) || undefined}
+          {visibleFields.filter(f => f.type !== "mates" || draft.mates?.length).map(field => <div key={field.key} className="mc-command-field" data-invalid={plan.issues?.some(issue => issue.key === field.key) || undefined}
             onFocus={() => { if (field.type === "number") setDimension(field.key); }}>
             <span>{tr(fields[field.key], title(field.key))}{field.unit === "mm" ? " (mm)" : field.unit === "deg" ? " (°)" : ""}{field.required ? " *" : ""}
               {editing?.overrides?.some(d => !d.instance && d.field === field.key) && tr(" · 原始值", " · Original")}
@@ -643,6 +644,7 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
           </>}
           {result && !result.data && <pre>{JSON.stringify(result.value, null, 2)}</pre>}
         </> : tab === "assembly" ? <AssemblyPanel key={project.head} model={model} view={view} update={update} tr={tr}
+          motion={range => request("motion", { ...target, ...range })}
           run={run} openFeature={openFeature} create={id => choose(commandById(id))} />
         : tab === "history" ? <>
           <div className="mc-command-actions">

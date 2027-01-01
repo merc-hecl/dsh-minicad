@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { Button, DisclosureRow, Input } from "@deepseek-ai/dsh-client-ui-primitives";
 import { Picker } from "./command-fields.jsx";
+import { Mates, Mobility } from "./mates.jsx";
 
 function definitions(features) {
   return features.filter(f => f.output === "Part" || f.command === "assembly.compose" && f.output)
@@ -108,7 +109,7 @@ function Slot({ instance, model, preview, tr, update, view, openFeature }) {
   </div>;
 }
 
-export function AssemblyPanel({ model, view, update, tr, run, openFeature, create }) {
+export function AssemblyPanel({ model, view, update, tr, run, openFeature, create, motion }) {
   const assembly = model?.assembly;
   const focus = view.focused ?? view.selection[0]?.object;
   const selected = assembly?.instances.find(i => i.partId && i.partId === focus);
@@ -126,6 +127,7 @@ export function AssemblyPanel({ model, view, update, tr, run, openFeature, creat
         onChange={id => preview([{ op: "activate", id }], tr("切换装配", "Show assembly"))} />}
     </div>
     {root && <>
+      <Mates model={model} view={view} preview={preview} motion={motion} tr={tr} />
       <Definition info={root} {...actions} />
       <strong>{tr("装配结构", "Assembly tree")}</strong>
       {assembly.instances.map(instance => {
@@ -135,6 +137,7 @@ export function AssemblyPanel({ model, view, update, tr, run, openFeature, creat
         return <div key={key} className="mc-assembly-slot" style={{ paddingInlineStart: Math.min(instance.path.length - 1, 5) * 12 }}>
           <DisclosureRow expandable expandOnRowClick title={title} open={open === key} onToggle={() => setOpen(open === key ? null : key)}>
             <small>{instance.path.join(" / ")}</small>
+            <Mobility item={assembly.mobility?.find(m => JSON.stringify(m.path) === key)} tr={tr} />
             <Definition info={info} {...actions} />
             <Slot instance={instance} view={view} update={update} {...actions} />
           </DisclosureRow>

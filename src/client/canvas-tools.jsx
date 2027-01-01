@@ -4,6 +4,7 @@ import { Button, Input, Tooltip, StateDot, IconCloseOutlineRegular,
   DisclosureRow, IconRefreshOutlineRegular } from "@deepseek-ai/dsh-client-ui-primitives";
 import { selectionParts } from "./canvas-model.js";
 import { ToolMenu } from "./tool-menu.jsx";
+import { mateLabel } from "./mates.jsx";
 const fmt = n => Number(n.toFixed(4));
 const vector = v => v.map(fmt).join(", ");
 
@@ -65,6 +66,7 @@ export function CanvasBar({ canvas: c, commands, reference, clear, exit }) {
       <ToolMenu label={tr("更多","More")} actions={[
         c.outputPicked && { id: "annotation", label: tr("添加标注","Annotate"), selected: c.panel === "annotation", disabled: !reference, run: () => toggle("annotation") },
         c.pair && { id: "fit", label: tr("装配检查","Fit check"), run: () => c.open("fit") },
+        c.pair && c.model.assembly && { id: "mates", label: tr("配合与运动","Mates and motion"), run: () => commands("assembly") },
         part && { id: "parent", label: tr("选中整个零件","Select whole part"), run: () => c.update({ focused: selected.id }) },
         { id: "properties", label: tr("对象属性","Object properties"), run: () => commands("properties") },
         { id: "isolate", label: view.isolate === selected.id ? tr("退出隔离","End isolation") : tr("隔离","Isolate"), disabled: c.locked, run: () => c.isolate(selected) },
@@ -80,6 +82,12 @@ export function CanvasBar({ canvas: c, commands, reference, clear, exit }) {
 function Fit({ canvas: c }) {
   const names = new Map(c.objects.map(o => [o.partId, o.name]));
   const { tr, fit } = c;
+  const assembly = c.model.assembly;
+  const path = id => assembly?.instances.find(i => i.partId === id)?.path;
+  function linked(m, from, to) {
+    const belongs = (id, slot) => slot && [...m.path, slot].every((s, i) => path(id)?.[i] === s);
+    return belongs(from, m.parent) && belongs(to, m.child) || belongs(to, m.parent) && belongs(from, m.child);
+  }
   if (!fit) return <StateDot state="ongoing" />;
   if (fit.error) return <div role="alert">{fit.error}</div>;
   return fit.items.map(item => <div className="mc-command-stack" key={JSON.stringify([item.from, item.to])}>
@@ -90,7 +98,11 @@ function Fit({ canvas: c }) {
     </div>
     {c.project.design.relationships?.filter(r => [item.from, item.to].every(id =>
       r.endpoints.some(e => e.entity.id === id))).map(r => <div className="mc-canvas-pair" key={r.id}>
-        <span>{r.name ?? r.id}</span><span>{r.kind}</span>
+        <span>{r.name ?? r.id}</span><span>{mateLabel(r.kind.slice("assembly.".length), tr)}</span>
+      </div>)}
+    {assembly?.mates?.filter(m => linked(m, item.from, item.to)).map(m =>
+      <div className="mc-canvas-pair" key={JSON.stringify([m.path, m.id])}>
+        <span>{m.id}</span><span>{mateLabel(m.kind, tr)}</span>
       </div>)}
   </div>);
 }
