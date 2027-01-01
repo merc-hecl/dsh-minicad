@@ -18,6 +18,7 @@ Create geometry, edit features and export files directly in the workbench. Give 
 - **Constrained sketches** — Draw XY profiles and paths, bind dimensions to parameters and formulas, drag underconstrained points and inspect degrees of freedom, redundancies and conflicts.
 - **Holes and patterns** — Create through, blind, counterbored and countersunk holes. Trace a face or edge to its dimensions, edit one instance or a group, and restore inheritance.
 - **Solids and surfaces** — Shell, rib, thicken, sweep and loft. Pick a face or edge to edit wall thickness, bend radii, paths and section dimensions.
+- **Assemblies and bills of materials** — Reuse parts and subassemblies, place instances, make independent edits, replace components and count parts by number.
 - **Model through conversation** — Create and revise exact solids from natural language or reference drawings, including sheet metal bends and flat pattern checks, independent parts, and part or face colors.
 - **Collaborative edits** — Select a part, face or edge to request a change or edit the related dimensions directly. You and the agent share geometry references, parameters, formulas and design revisions.
 - **Multi-object design** — Organize solids, surfaces, curves, sketches and datums into components. The workbench and each agent session have separate active models, selections, visibility and edit contexts. Snap to geometry, move and rotate objects on the canvas.
@@ -96,7 +97,7 @@ Workspaces in a design share conversations and message drafts. Geometry referenc
 
 In **More → Parameters and formulas**, select a parameter to see its value, command input limits and associated objects, or to edit its unit. Open **Derived parameters** to edit expressions. **Dependencies and trials** shows the impact of a parameter change. For an independent parameter on a solid, enter values separated by spaces or commas. **Evaluate batch** reports the volume for each value. Each case starts from the same revision and leaves history unchanged.
 
-The **Parts tree** groups output objects by component. Search by name, code or material. Choose **More → Object properties** next to a part to edit these fields or inspect related features and parameters. Choose **Restore visibility** to return to the default view. Both direct and parametric models store properties by object ID. Assembly members keep their properties when reordered.
+The **Parts tree** groups output objects by component. Search by name, code or material. Choose **More → Object properties** next to a part to rename it or inspect related features and parameters. Edit code and material here for individual objects, or in **Assembly and BOM** for shared definitions. Choose **Restore visibility** to return to the default view. Both direct and parametric models store properties by object ID. Assembly members keep their properties when reordered.
 
 The DSH sidebar lists MiniCAD designs and regular projects separately, even when they share a folder. Each keeps its own conversations. Right-click a design to rename it or remove it from the list.
 
@@ -160,6 +161,29 @@ Select a face or edge of the current output and open **Adjust dimensions**. Valu
 - **Loft** follows the section list. Use the arrows to reorder sections. A ruled loft connects sections with straight spans. For smooth transitions, set start and end tangents. A closed loft needs at least three sections.
 
 Agents and scripts can query `cad_command_schema` for `part.shell`, `part.shellWalls`, `part.rib`, `part.sweep`, `surface.sweptCurve`, `part.loft` and `surface.loftedCurves`. Use the feature `id` and `field` from `cad_trace` to distinguish dimensions with the same name. If a rebuild fails, call `cad_validate` with `diagnose: true`. Inspect the field and list position in `issue.input` or the relevant inputs in `issue.fields`, correct them and preview again.
+
+## Build and revise an assembly
+
+Open **Assembly and BOM** and choose **New assembly**. An existing single-part feature can serve as a definition. For a base model or a multi-body STEP file, first use **Define part** to extract a body. Use **Add instance** to place a definition or subassembly repeatedly. Each instance rotates about the origin in X, Y, Z order, then translates in the parent frame. Use degrees and millimeters.
+
+- **Edit a shared part**. Expand an instance to see its definition, part number, material and use count. Editing a definition rebuilds every instance that uses it. Pick a face or edge and open **Adjust dimensions** to see the use count. Preview lists the affected paths.
+- **Edit a single occurrence**. Enter a new part number, preview the independent copy and apply it. An independent part has its own feature history, parameters, expressions and external snapshots. An independent subassembly still shares its children. For a nested edit, make the repeated parent on the target branch independent first, then detach the child as needed.
+- **Replace a component**. Choose a replacement defined earlier than the parent assembly. Preview preserves the slot path and placement. The replacement has a new geometry identity. To refresh an external definition, open the import feature under **External source** and review the affected instances.
+- **Check quantities**. The part number defaults to the definition ID. Distinct definitions in the current assembly require distinct numbers. The bill of materials expands subassemblies and counts leaf parts. Reference parts remain visible in the tree and are excluded from the bill and default manufacturing exports. An assembly can contain up to 100 leaf parts.
+
+Agents and scripts create assemblies with `assembly.compose`. The following operations use an existing single-part feature named `pin`. Member IDs are unique within each parent. Use a plain definition ID for `ref`.
+
+```json
+[
+  {"op":"properties","object":"feature:pin","properties":{"code":"P-01"}},
+  {"op":"upsert","id":"pair","name":"Pin pair","command":"assembly.compose","inputs":{"members":[
+    {"id":"left","ref":"pin","translation":[-30,0,0]},
+    {"id":"right","ref":"pin","translation":[30,0,0]}
+  ]}}
+]
+```
+
+Read `assembly.definitions`, `assembly.instances` and `assembly.bom` from `cad_document` or `workspace.document()`. Use `cad_trace` to inspect the picked `occurrence` and its other uses. Preview `{"op":"make_independent","id":"pair","member":"right","newId":"pin2","code":"P-02"}` to edit the right pin independently. Use `{"op":"replace_member","id":"pair","member":"right","ref":"pin"}` to restore the shared part. Check `review.assembly.changes` and `review.assembly.bom` before committing.
 
 ## Reference faces and edges
 

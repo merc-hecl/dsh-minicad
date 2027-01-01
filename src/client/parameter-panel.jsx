@@ -218,6 +218,10 @@ export function ParameterPanel({ project, canvas, commands, language, disabled, 
       <strong>{multiple ? tr("特征尺寸", "Feature dimensions") : scoped ? fields[0]?.partGroup : related && !all ? canvas.selected.name : panel ? label(panel.title) : tr("调整尺寸","Adjust dimensions")}</strong><span className="mc-parameter-version" aria-live="polite">v{project.head}{autoPreview && (current ? ` · ${t("previewParameters")}` : previewing ? ` · ${t("previewingParameters")}` : "")}</span>
       <Button variant="ghost" size="sm" icon={<IconCloseOutlineRegular size={14} />} disabled={applying} aria-label={t("close")} onClick={onClose} />
     </header>
+    {editable && trace.occurrence && <div className="mc-canvas-pair">
+      <span>{trace.occurrence.code} · {tr("定义实例", "Definition instances")} × {trace.occurrence.uses.length}</span>
+      <Button variant="ghost" size="sm" disabled={dirty || locked} onClick={() => commands("assembly")}>{tr("装配结构", "Assembly tree")}</Button>
+    </div>}
     {editable && scopes.length > 1 && <SegmentedControl label={tr("修改范围", "Scope")} value={scope}
       options={scopes} disabled={locked || dirty} onChange={value => {
         setSelection({ reference: trace.reference, scope: value });

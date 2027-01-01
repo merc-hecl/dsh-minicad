@@ -16,7 +16,7 @@ export function defaultVisibility(view) {
 }
 
 export function sourceFeature(item, features) {
-  return features.get(item.sourceRef ?? item.ref);
+  return features.get(item.definition ?? item.sourceRef ?? item.ref);
 }
 
 export function canvasModel(project, language) {

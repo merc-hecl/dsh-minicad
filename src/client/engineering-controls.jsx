@@ -11,8 +11,10 @@ function Section({ title, children }) {
 export function ObjectMetadata({ model, object, run, tr, openFeature, locked, controls, adjustDimensions, openParameter, language }) {
   const fields = [
     ["name", tr("名称", "Name"), object.name],
-    ["code", tr("代号", "Code"), object.properties.code ?? ""],
-    ["material", tr("材料", "Material"), object.properties.material ?? ""],
+    ...(object.definition ? [] : [
+      ["code", tr("代号", "Code"), object.properties.code ?? ""],
+      ["material", tr("材料", "Material"), object.properties.material ?? ""],
+    ]),
   ];
   const [values, setValues] = useState(() => Object.fromEntries(fields.map(([key, , value]) => [key, value])));
   const [reference, setReference] = useState(!!object.properties.reference);
@@ -22,6 +24,7 @@ export function ObjectMetadata({ model, object, run, tr, openFeature, locked, co
   const features = model?.features.filter(f => object.featureIds.includes(f.id)) ?? [];
   const parameters = model?.parameters.filter(p => object.parameterIds.includes(p.id)) ?? [];
   return <div className="mc-command-stack">
+    {object.definition && <small>{[object.properties.code, object.properties.material, object.path.join(" / ")].filter(Boolean).join(" · ")}</small>}
     {fields.map(([key, label]) => <label className="mc-command-field" key={key}>
       <span>{label}</span>
       <Input aria-label={label} value={values[key]} onChange={e => setValues({ ...values, [key]: e.target.value })} />

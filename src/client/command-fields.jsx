@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { Button, Menu, IconChevronDownOutlineRegular } from "@deepseek-ai/dsh-client-ui-primitives";
 
 export const fields = {
+  members: "装配实例",
   diameter: "孔径", x: "X 偏移", y: "Y 偏移", boreDiameter: "沉孔直径", sinkDiameter: "锥口直径",
   normal: "法向", xDir: "X 方向", length: "长度", width: "宽度", height: "高度", radius: "半径", bottomRadius: "底面半径", topRadius: "顶面半径", majorRadius: "主半径", minorRadius: "截面半径", topLength: "顶面长度",
   angle: "角度", innerRadius: "内半径", outerRadius: "外半径", body: "对象", tool: "工具体", bodies: "对象组", profile: "轮廓", both: "双向", taper: "拔模角", axis: "轴", outline: "外轮廓",

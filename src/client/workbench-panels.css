@@ -151,6 +151,9 @@ html[data-input-modality="keyboard"] :is(.mc-native-input, .mc-version-library, 
 .mc-reference-input > button:first-child { min-width: 0; justify-content: flex-start; }
 .mc-reference-input > button:first-child span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .mc-reference-order { display: flex; }
+.mc-assembly-slot { min-width: 0; overflow-wrap: anywhere; }
+.mc-assembly-action { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; align-items: center; }
+.mc-assembly-slot .mc-command-stack { margin-block: 6px; }
 .mc-reference-order + button { grid-column: 1 / -1; }
 .mc-feature-repair { display: grid; gap: 6px; grid-template-columns: minmax(0, 1fr); max-height: 36vh; overflow: auto; padding: 8px 0; overflow-wrap: anywhere; }
 .mc-feature-repair small { color: var(--mc-muted); }

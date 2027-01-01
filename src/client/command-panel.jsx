@@ -14,10 +14,11 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Button, Input, Switch, Tooltip, DisclosureRow, IconCloseOutlineRegular, IconChevronLeftOutlineRegular } from "@deepseek-ai/dsh-client-ui-primitives";
 import { downloadBlob } from "./download.js";
 import { ExternalChanges, PreviewReview } from "./change-review.jsx";
+import { AssemblyPanel, MemberFields } from "./assembly.jsx";
 import { externalEdit, ExternalFields, sourceFiles } from "./external.jsx";
 
 const catalogs = new WeakMap();
-const groups = { datum: "基准", part: "零件", sketch: "草图", curve: "曲线", surface: "曲面", sheetmetal: "钣金", deform: "变形",
+const groups = { datum: "基准", part: "零件", assembly: "装配", sketch: "草图", curve: "曲线", surface: "曲面", sheetmetal: "钣金", deform: "变形",
   select: "选择", measure: "测量", mold: "模具", picture: "图像", files: "文件" };
 const scalar = text => text.startsWith("=") ? { parameter: text.slice(1) } : Number(text);
 const geometry = type => /^(part|shape|mesh|sketch|curve|edge|face|surface|wire)(es|s)?$/.test(type);
@@ -106,6 +107,7 @@ function Field({ field, value, change, context }) {
   const { tr, parameters, files } = context;
   const { key, type } = field;
   const label = tr(fields[key], title(key));
+  if (type === "members") return <MemberFields members={value} features={context.features} change={change} tr={tr} />;
   if (key === "sharpCorners" || key === "smooth") {
     const corners = key === "sharpCorners";
     return <Picker label={label} value={value == null ? "auto" : String(value)}
@@ -147,6 +149,16 @@ function Field({ field, value, change, context }) {
 
 function convert(field, value, editing) {
   if (value == null || value === "") return undefined;
+  if (field.type === "members") return value.map(({ id, ref, name, translation, rotation }) => {
+    const member = { id, ref };
+    if (name?.trim()) member.name = name.trim();
+    for (const [key, pose] of Object.entries({ translation, rotation })) {
+      if (!pose) continue;
+      member[key] = editing ? format(pose, 1) : parse(pose, 1);
+      if (!editing && member[key].length !== 3) throw Error(id + " · XYZ");
+    }
+    return member;
+  });
   if (field.type === "vector" && typeof value === "string" && value.startsWith("@")) return value;
   if (Object.hasOwn(depth, field.type)) return editing ? format(value, depth[field.type]) : parse(value, depth[field.type]);
   if (["axis", "plane"].includes(field.type) && typeof value === "object")
@@ -219,6 +231,7 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
   const pageTitle = {
     catalog: tr("CAD 命令", "CAD commands"),
     history: tr("建模历史", "Modeling history"),
+    assembly: tr("装配与明细表", "Assembly and BOM"),
     parameters: tr("参数与公式", "Parameters and formulas"),
     properties: tr("对象属性", "Object properties"),
     delivery: tr("导出与交接", "Export and handoff"),
@@ -629,7 +642,9 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
             <Button variant="outline" size="sm" onClick={() => download(result)}>{tr("下载", "Download")} · {result.bytes} B</Button>
           </>}
           {result && !result.data && <pre>{JSON.stringify(result.value, null, 2)}</pre>}
-        </> : tab === "history" ? <>
+        </> : tab === "assembly" ? <AssemblyPanel key={project.head} model={model} view={view} update={update} tr={tr}
+          run={run} openFeature={openFeature} create={id => choose(commandById(id))} />
+        : tab === "history" ? <>
           <div className="mc-command-actions">
             <Button variant="outline" size="sm" onClick={() => run({ operations: [{ op: "rebuild" }] }, tr("重建", "Rebuild"))}>{tr("重建", "Rebuild")}</Button>
             <Button variant="ghost" size="sm" aria-pressed={componentsOpen} onClick={() => setComponentsOpen(!componentsOpen)}>

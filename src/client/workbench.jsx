@@ -657,6 +657,7 @@ export function Workbench({
       disabled: !compareKey,
       run: () => openTask(() => { closeVersionLibrary(); setDiffWorkspace(diffOpen ? null : compareKey); }) },
     commandAction("history", tr("建模历史","Modeling history"), designBlocked || !design?.featureModel?.features.length),
+    commandAction("assembly", tr("装配与明细表","Assembly and BOM"), designBlocked || !design),
     commandAction("parameters", tr("参数与公式","Parameters and formulas"), designBlocked),
     commandAction("inspections", tr("工程检查与反馈","Checks and feedback"), designBlocked || !project.head),
     commandAction("delivery", tr("导出与交接","Export and handoff"), designBlocked || !project.head),
