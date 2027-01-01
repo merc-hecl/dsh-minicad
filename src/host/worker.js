@@ -39,6 +39,7 @@ const retryableReads = new Set([
   "check",
   "compare_geometry",
   "inspect_sheet_metal",
+  "motion",
 ]);
 const allocationFailure =
   /VirtualAlloc failed|low_level_alloc|out of memory|cannot allocate memory|could not allocate memory|not enough memory/i;

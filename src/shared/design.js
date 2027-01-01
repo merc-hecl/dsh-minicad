@@ -51,8 +51,21 @@ export function resolveObjects(model) {
       const inputs = features.get(id)?.dependencies;
       for (const ref of source ? [] : inputs?.features ?? []) featureIds.add(ref);
       if (occurrence) {
-        const index = feature.inputs.members.findIndex(m => m.id === occurrence.path[0]);
-        for (const link of inputs.links) if (link.parameter && link.path[0] === index) parameterIds.add(link.parameter);
+        const upstream = new Set([occurrence.path[0]]);
+        for (const slot of upstream) {
+          const parent = feature.kinematics?.poses.find(p => p.id === slot)?.parent;
+          if (parent) upstream.add(parent);
+        }
+        for (const link of inputs.links) {
+          const entry = feature.inputs[link.field][link.path[0]];
+          if (link.parameter && upstream.has(link.field === "mates" ? entry.child : entry.id)) parameterIds.add(link.parameter);
+        }
+        for (const mate of feature.inputs.mates ?? []) {
+          if (mate.base?.face == null || !upstream.has(mate.child)) continue;
+          const ref = feature.inputs.members.find(m => m.id === mate.parent).ref;
+          for (const out of features.get(ref).outputs)
+            for (const key of resolved.get(out.uid).parameterIds) parameterIds.add(key);
+        }
       } else for (const key of inputs?.parameters ?? []) parameterIds.add(key);
     }
     for (const id of parameterIds)

@@ -1,4 +1,4 @@
-import * as cad from "@classcad/smlibwasm";
+import { travel } from "./mates.js";
 import { Assembly, assembly } from "./assembly.js";
 import { compareGeometry } from "./model.js";
 import { solidNames, setSolidNames } from "./naming.js";
@@ -12,10 +12,12 @@ const jointError = (joint, code, zh, en, details) => Object.assign(localizedErro
   code, details: { relationshipId: joint.id, ...details },
 });
 
-function checkAngle(joint, angle) {
+const driver = joint => joint.kind === "assembly.slider" ? "distance" : "angle";
+
+function checkValue(joint, value) {
   const { limits } = joint.parameters;
-  if (limits && (angle < limits.min || angle > limits.max))
-    throw jointError(joint, "JOINT_LIMIT", "转角超出关节限位", "angle is outside the joint limits", { angle, limits });
+  if (limits && (value < limits.min || value > limits.max))
+    throw jointError(joint, "JOINT_LIMIT", "位置超出关节限位", "Position outside joint limits", { [driver(joint)]: value, limits });
 }
 
 function define(shape, joint) {
@@ -24,10 +26,10 @@ function define(shape, joint) {
   if (missing.length) throw jointError(joint, "RELATIONSHIP_ENDPOINT_MISSING",
     "找不到关节连接的装配零件", "assembly member for this joint was not found", { partIds: missing });
   if (joint.kind === "assembly.fixed") return joint;
-  const { angle, axis, limits } = joint.parameters;
+  const { axis, limits } = joint.parameters;
   if (limits && limits.min > limits.max)
-    throw jointError(joint, "JOINT_LIMITS_INVALID", "关节限位下限不能大于上限", "joint minimum angle exceeds its maximum", { limits });
-  checkAngle(joint, angle);
+    throw jointError(joint, "JOINT_LIMITS_INVALID", "关节限位下限不能大于上限", "Joint minimum exceeds maximum", { limits });
+  checkValue(joint, joint.parameters[driver(joint)]);
   return { ...joint, parameters: { ...joint.parameters, axis: direction(axis) } };
 }
 
@@ -51,11 +53,8 @@ function validateGraph(joints) {
   }
 }
 
-function update(shape, joint, joints, { angle }) {
-  checkAngle(joint, angle);
-  const delta = angle - joint.parameters.angle;
-  if (delta === 0) return { shape, relationships: joints };
-
+export function directMotion(joint, joints) {
+  if (joint.issue) throw jointError(joint, "RELATIONSHIP_REBIND_REQUIRED", "请先复核关节", "Rebind joint first", { issue: joint.issue });
   const moved = new Set([partId(joint, "child")]);
   const children = Map.groupBy(joints, item => partId(item, "parent"));
   for (const part of moved) {
@@ -65,15 +64,27 @@ function update(shape, joint, joints, { angle }) {
       moved.add(partId(childJoint, "child"));
     }
   }
-  const location = cad.Location.about(new cad.Axis(joint.parameters.origin, joint.parameters.axis), delta);
+  const { origin, axis, limits } = joint.parameters;
+  return { id: joint.id, kind: joint.kind.slice("assembly.".length), base: { origin, axis },
+    value: joint.parameters[driver(joint)], limits, moved };
+}
+
+function update(shape, joint, joints, values) {
+  const field = driver(joint);
+  const value = values[field];
+  checkValue(joint, value);
+  const delta = value - joint.parameters[field];
+  if (delta === 0) return { shape, relationships: joints };
+  const { moved, kind, base } = directMotion(joint, joints);
+  const location = travel(kind, base, delta);
   const posed = assembly(shape.parts.map(part => moved.has(part.id)
     ? { ...part, shape: setSolidNames(part.shape.moved(location), solidNames(part.shape)) } : part));
   return {
     shape: posed,
     relationships: joints.map(item => {
-      if (item.id === joint.id) return { ...item, parameters: { ...item.parameters, angle } };
-      if (item.kind !== "assembly.revolute" || !moved.has(partId(item, "parent"))) return item;
-      return { ...item, parameters: { ...item.parameters, origin: vector(location.mul(item.parameters.origin)),
+      if (item.id === joint.id) return { ...item, parameters: { ...item.parameters, [field]: value } };
+      if (item.kind === "assembly.fixed" || !moved.has(partId(item, "parent"))) return item;
+      return { ...item, parameters: { ...item.parameters, ...(item.parameters.origin && { origin: vector(location.mul(item.parameters.origin)) }),
         axis: vector(location.rotateVector(item.parameters.axis)) } };
     }),
   };
@@ -105,6 +116,6 @@ function reconcile(before, after, joints) {
 }
 
 export const assemblyJoints = {
-  kinds: ["assembly.fixed", "assembly.revolute"],
+  kinds: ["assembly.fixed", "assembly.revolute", "assembly.slider"],
   define, validateGraph, update, reconcile,
 };

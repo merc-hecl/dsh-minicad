@@ -8,6 +8,22 @@ const inputs = { type: "object", properties: {}, additionalProperties: true,
   description: "Command fields from cad_command_schema. A face or edge input accepts {ref,kind,index,scope} with a zero-based index and scope single (default) or region for all descendants. Use @id for a saved selection." };
 const call = { command: text, inputs };
 const coordinates = { type: "array", minItems: 3, maxItems: 3, items: { anyOf: [{ type: "number" }, object({ parameter: text })] } };
+const datum = { anyOf: [
+  object({ origin: coordinates, axis: coordinates }),
+  object({ face: { type: "integer", minimum: 0 }, path: { type: "array", items: text, minItems: 1 } }, ["face"]),
+], description: "Local origin and direction, or a zero-based planar/cylindrical face index on the source part. For a subassembly include path to the leaf." };
+const mateEnds = { id: text, parent: text, child: text };
+const target = coordinates.items;
+const mate = { anyOf: [
+  object({ ...mateEnds, kind: { const: "fixed" } }, ["id", "kind", "child"]),
+  object({ ...mateEnds, kind: { type: "string", enum: ["flush", "align", "coaxial"] }, base: datum, follower: datum, flip: { type: "boolean" } },
+    ["id", "kind", "parent", "child", "base", "follower"]),
+  object({ ...mateEnds, kind: { type: "string", enum: ["offset", "angle"] }, base: datum, follower: datum, value: target, flip: { type: "boolean" } },
+    ["id", "kind", "parent", "child", "base", "follower", "value"]),
+  object({ ...mateEnds, kind: { type: "string", enum: ["revolute", "slider"] }, base: datum, value: target,
+    limits: object({ min: target, max: target }) }, ["id", "kind", "parent", "child", "base", "value"]),
+], description: "Use slot IDs for parent and child. Omit parent on fixed to ground. base is local to parent, follower to child. Flush/offset oppose normals, align/coaxial match them. flip reverses the follower. Angle and revolute use degrees. Offset along base normal and slider use mm. Joint value is relative to the unsolved placement." };
+export const assemblyMates = { type: "array", maxItems: 300, items: mate };
 export const assemblyMembers = { type: "array", minItems: 1, maxItems: 100,
   items: object({
     id: { ...text, description: "Stable slot ID unique within this assembly. Keep on move, reorder and replacement." },
@@ -34,6 +50,9 @@ export const featureOperationsSchema = {
     object({ op: { const: "properties" }, object: { ...text, description: "Object ID from cad_document.objects, part:<id>, or graph key or UID of an object, feature, component or parameter." },
       properties: { ...properties, description: "Patch fields by key. Use null to remove an override. name, material and code are nonempty strings. On a part, reference:true keeps it available for fit checks but excludes it from default STEP/STL exports. Use basis on a parameter to record where a value came from." } }),
     object({ op: { const: "upsert" }, id: text, name: text, before: text, component: text, ...call }, ["op", "id", "name", "command", "inputs"]),
+    object({ op: { const: "set_mate" }, id: text, mate }),
+    object({ op: { const: "remove_mate" }, id: text, mateId: text }),
+    object({ op: { const: "set_pose" }, id: text, mateId: text, value: target }),
     object({ op: { const: "replace_member" }, id: text, member: text,
       ref: { ...text, description: "Replace this slot in every use of assembly id. Preserve its name and pose." } }),
     object({ op: { const: "make_independent" }, id: text, member: text,

@@ -210,7 +210,9 @@ export function traceGeometry(options, shape, reference, scope, revision) {
     let item = matches[0];
     if (occurrence) {
       const uses = featureModel.assembly.instances.filter(i => i.ref === occurrence.ref);
-      result.occurrence = { ...occurrence, uses: uses.map(i => i.path) };
+      const path = occurrence.path;
+      const mobility = featureModel.assembly.mobility.filter(m => m.path.every((id, i) => id === path[i]));
+      result.occurrence = { ...occurrence, uses: uses.map(i => i.path), mobility };
       const original = unplace(item, occurrence.placements);
       const source = replayMatches(original, topologyItems(objects.get(occurrence.ref), kind));
       if (source.length !== 1) return { ...result, status: source.length ? "ambiguous" : "unresolved" };

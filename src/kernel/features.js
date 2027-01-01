@@ -22,6 +22,7 @@ import { externalBodies, externalOrigins, importAsset, stepProvenance } from "./
 import { affectedFeatures, externalReview } from "./external-review.js";
 import { assemblyStructure } from "./structure.js";
 import { editMember } from "./assembly-edit.js";
+import { editMate } from "./mates.js";
 
 const hash = value => createHash("sha256").update(value).digest("hex");
 
@@ -75,6 +76,7 @@ function updateDefinitions(previous, operations) {
     }
     if (!old && op !== "upsert") missing("feature", id);
     if (op === "update_external") continue;
+    if (["set_mate", "remove_mate", "set_pose"].includes(op)) { editMate(old, change); continue; }
     if (op === "make_independent" || op === "replace_member") {
       editMember({ features, parameters, metadata, properties }, old, change);
       continue;
@@ -144,7 +146,7 @@ function presentation(output, name, members) {
 }
 
 function needsHistory(input) {
-  return input && typeof input === "object" && (input.derivedFrom || input.newSince ||
+  return input && typeof input === "object" && (input.derivedFrom || input.newSince || Number.isInteger(input.face) ||
     input.ref && (input.scope || input.index !== undefined || input.pick !== undefined) || Object.values(input).some(needsHistory));
 }
 
@@ -230,6 +232,7 @@ function evaluate(options) {
       const tracked = feature.dependencies.links.some(link => link.ref &&
         link.path.reduce((v, key) => v[key], inputs[link.field])?.kind);
       const replay = full || history.has(id) && parents.length > 0 || needsHistory(inputs) ||
+        command === "assembly.compose" && !previousFeature?.kinematics ||
         changed && (isDrill(command) || tracked || spec.output === "selection");
       const folder = base?.run ? join(base.folder, "..") : base?.folder;
       const shared = !replay && !history.has(id) && !feature.evolution?.length && options.cache?.get(key);
@@ -262,6 +265,7 @@ function evaluate(options) {
       }
       if (shared || cached || unchanged && previousFeature.output !== "Part") {
         if (unchanged && previousFeature.solution) feature.solution = previousFeature.solution;
+        if (unchanged && previousFeature.kinematics) feature.kinematics = previousFeature.kinematics;
         reusedFeatureIds.push(id);
         feature.output = previousFeature?.fingerprint === key ? previousFeature.output : "Part";
         if (cached) materials?.set(cache, cached);

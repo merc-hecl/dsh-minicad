@@ -26,6 +26,36 @@ export const relationshipOperationsSchema = {
 };
 
 const jointRoles = { parent: "part", child: "part" };
+export const motionFields = {
+  owner: { ...text, description: "Assembly definition ID. Defaults to the root assembly. Omit for direct-model joints." },
+  mateId: { ...text, description: "ID of a revolute or slider mate or a direct model relationship." },
+  from: scalar, to: scalar,
+  intervals: { type: "integer", minimum: 1, maximum: 360, description: "Number of equal intervals, including both endpoints in the check." },
+  pairs: { type: "array", minItems: 1, maxItems: 100, items: object({ from: text, to: text }) },
+  tolerance: { type: "number", minimum: 0 },
+};
+export const motionRequired = ["mateId", "from", "to", "intervals"];
+
+export function assemblyMobility(state) {
+  const assembly = state?.featureModel?.assembly;
+  if (assembly?.mobility) return { mobility: assembly.mobility, dof: assembly.dof };
+  if (!state?.parts?.length) return {};
+  const axes = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+  const endpoint = (r, role) => r.endpoints.find(e => e.role === role).entity.id;
+  const incoming = new Map(state.relationships?.filter(r => !r.issue).map(r => [endpoint(r, "child"), r]));
+  const mobility = state.parts.map(({ id, center }) => {
+    const joint = incoming.get(id);
+    if (!joint) return { path: [id], translations: axes, rotations: axes, pivot: center, dof: 6 };
+    const { axis, limits, origin } = joint.parameters;
+    const free = !limits || limits.min !== limits.max;
+    const translations = free && joint.kind === "assembly.slider" ? [axis] : [];
+    const rotations = free && joint.kind === "assembly.revolute" ? [axis] : [];
+    return { path: [id], parent: [endpoint(joint, "parent")], translations, rotations,
+      ...(origin && { pivot: origin }), dof: translations.length + rotations.length };
+  });
+  return { mobility, dof: mobility.reduce((sum, m) => sum + m.dof, 0) };
+}
+
 export const relationshipKinds = {
   "assembly.fixed": {
     description: "Bind two existing assembly members in their current relative placement. The child follows the parent when a joint upstream moves.",
@@ -38,5 +68,11 @@ export const relationshipKinds = {
     parameters: object({ origin: vector, axis: vector, angle: scalar,
       limits: object({ min: scalar, max: scalar }) }, ["origin", "axis", "angle"]),
     values: object({ angle: scalar }),
+  },
+  "assembly.slider": {
+    description: "Bind a child at the current distance in mm. Updates translate the child chain along a unit direction attached to the parent.",
+    endpointKinds: jointRoles,
+    parameters: object({ axis: vector, distance: scalar, limits: object({ min: scalar, max: scalar }) }, ["axis", "distance"]),
+    values: object({ distance: scalar }),
   },
 };

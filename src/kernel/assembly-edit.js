@@ -108,6 +108,16 @@ function independent(state, parent, source, change) {
     return copy;
   });
   features.splice(features.indexOf(parent), 0, ...copies);
+  const paths = new Set();
+  for (const mate of parent.inputs.mates ?? []) {
+    if (mate.parent === change.member) paths.add(JSON.stringify(["mate", mate.id, "base"]));
+    if (mate.child === change.member) paths.add(JSON.stringify(["mate", mate.id, "follower"]));
+  }
+  for (const [key, binding] of Object.entries(parent.bindings)) {
+    if (!paths.has(JSON.parse(key)[0])) continue;
+    delete parent.bindings[key];
+    Object.assign(parent.bindings, remapBindings({ [key]: binding }, ids, uids));
+  }
 }
 
 export function editMember(state, parent, change) {

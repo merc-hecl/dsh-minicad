@@ -17,7 +17,7 @@ import {
 import { apiTopics } from "../kernel/api.js";
 import { jsonValue } from "../kernel/files.js";
 import { parameterPanelSchema } from "../shared/parameter-panel.js";
-import { relationshipKinds, relationshipOperationsSchema } from "../shared/relationships.js";
+import { motionFields, motionRequired, relationshipKinds, relationshipOperationsSchema } from "../shared/relationships.js";
 import { batchSchema, featureOperationsSchema, readFeatureOperations, repairsSchema, requestsSchema } from "../shared/features.js";
 import { modelingPrompt } from "./prompts.js";
 import { drawingSchema, dragSchema, sketchContract } from "../shared/sketch.js";
@@ -197,13 +197,13 @@ export function createCadTools(dispatch, projectForSession, ctx) {
   );
   register(
     "cad_relationships",
-    "Read the model's typed relationships and available kind contracts. Omit revision and runId for the saved head. Use revision for history or runId for a pending candidate. An issue identifies a relationship requiring rebind. For assembly joints use the part IDs returned by cad_query with kind:parts.",
+    "Read direct-model relationships and kind contracts. Assembly mobility lists remaining translations and rotations, in world axes, relative to each parent. Unattached members have six degrees of freedom. Read cad_document.assembly.mates for assembly.compose definitions. Use revision for history or runId for a pending candidate. An issue identifies a relationship requiring rebind. For direct joints use part IDs from cad_query with kind:parts.",
     schema({ modelFile, revision: savedRevision, runId: string }, ["modelFile"]),
     async (...args) => ({ ...await readRelationships(...args), kinds: relationshipKinds }),
   );
   register(
     "cad_edit_relationships",
-    "Evaluate ordered relationship operations on a saved model. Use cad_relationships to see kind contracts. define binds or replaces a relationship at the current pose; update sets its adjustable values; remove detaches it. Operations can move attached geometry through their kind handler. Fixed and revolute assembly joints use parent and child endpoints with entity:{kind:'part',id}. Use commit:false to inspect a candidate; then publish with cad_commit. A direct geometry edit of an endpoint can require rebind; inspect the affected parts and define the repaired relationship with the same ID.",
+    "For direct models use cad_relationships for fixed, revolute and slider contracts. For assembly.compose use cad_execute set_mate, set_pose or remove_mate. define binds or replaces a relationship at the current pose; update sets its absolute value; remove detaches it. Use parent and child endpoints with entity:{kind:'part',id}. Use commit:false to inspect a candidate; then publish with cad_commit. A direct geometry edit of an endpoint can require rebind; inspect the affected parts and define the repaired relationship with the same ID.",
     schema({ ...target, ...buildOptions, operations: relationshipOperationsSchema, summary }, ["modelFile", "expectedRevision", "operations", "summary"]),
     call("edit_relationships"),
   );
@@ -229,7 +229,7 @@ export function createCadTools(dispatch, projectForSession, ctx) {
     schema({ ...target, drawing: drawingSchema, drag: dragSchema }, ["modelFile", "expectedRevision", "drawing"]), call("solve_sketch"));
   register(
     "cad_document",
-    "For assembly.compose, assembly contains definitions, nested instances with paths and part IDs, and a flattened bom of non-reference parts. " +
+    "For assembly.compose, assembly contains definitions, nested instances with paths and part IDs, a flattened bom of non-reference parts, resolved mates and mobility per slot relative to its parent with free directions in world coordinates. " +
     "Read objects for direct and parametric models: stable id, name, partId, properties, source, featureIds and parameterIds. featureModel holds parameters and features with original inputs, overrides and bindings. Drill patterns list instances; part arrays list outputs. product summarizes non-reference parts. inspection includes saved checks, results and feedback. Specify a revision or candidate runId, otherwise reads the current model.",
     schema({ modelFile, revision: savedRevision, runId: string }, ["modelFile"]), call("document"),
   );
@@ -409,6 +409,11 @@ export function createCadTools(dispatch, projectForSession, ctx) {
         note: "File saved. Report the returned filename and path as plain text or inline code, and use the native directory button at the top right of the workbench to find it. Include file or download links only when explicitly requested by the user.",
       };
     },
+  );
+  register(
+    "cad_motion",
+    "Sample a revolute or slider joint at intervals+1 absolute positions (deg or mm). Read-only on a saved revision or candidate runId. For assembly.compose, owner is the definition and all its uses move. By default check all pairs with relative motion including reference parts. Reports sampled minimum, first interfering sample, worst sample per pair and critical pair per sample. Decrease step size to check narrower events.",
+    schema({ ...readTarget, ...motionFields }, ["modelFile", "expectedRevision", ...motionRequired]), call("motion"),
   );
   register(
     "cad_fit",

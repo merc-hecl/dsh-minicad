@@ -1,5 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import { values } from "../shared/parameters.js";
+import { assemblyMobility } from "../shared/relationships.js";
 import { drawingSchema } from "../shared/sketch.js";
 import { validate } from "../shared/cad-schema.js";
 import { archiveWorkspace, forkWorkspace } from "./workspaces.js";
@@ -1168,7 +1169,7 @@ export class Store {
       const saved = candidate ?? this.snapshot(key, args.revision, modelFile);
       const target = { modelFile, revision: candidate?.run.candidateRevision ?? saved?.state.revision ?? 0,
         ...(candidate ? { runId: candidate.run.id, baseRevision: candidate.run.baseRevision, committed: false } : {}) };
-      if (method === "relationships") return { ...target, relationships: saved?.state.relationships ?? [] };
+      if (method === "relationships") return { ...target, relationships: saved?.state.relationships ?? [], ...assemblyMobility(saved?.state) };
       if (method === "graph") {
         const { stateGraph } = await import("./engineering.js");
         if (!saved) throw localizedError("版本不存在", "Version not found");
@@ -1339,7 +1340,7 @@ export class Store {
     }
     if (method === "set_geometry_id_format")
       return this.setGeometryIdFormat(key, modelFile, row.head, args);
-    if (["query", "measure", "check", "geometry_annotation", "trace", "inspect_sheet_metal", "fit"].includes(method)) {
+    if (["query", "measure", "check", "geometry_annotation", "trace", "inspect_sheet_metal", "fit", "motion"].includes(method)) {
       this.expect(row.head, args);
       const candidate = args.runId ? new ProcessJournal(directory, modelFile).candidateSnapshot(args.runId) : null;
       if (candidate) this.expect(candidate.run.baseRevision, args);
@@ -1370,6 +1371,12 @@ export class Store {
       if (method === "fit") {
         try { return { ...result, items: api.inspectFit(shape, args.pairs, args.tolerance) }; }
         finally { shape.dispose(); }
+      }
+      if (method === "motion") {
+        try {
+          const { inspectMotion } = await import("./motion.js");
+          return { ...result, ...inspectMotion(shape, saved.state, args) };
+        } finally { shape.dispose(); }
       }
       if (method === "inspect_sheet_metal") {
         try { return { ...result, ...api.inspectSheetMetal(shape, args) }; }

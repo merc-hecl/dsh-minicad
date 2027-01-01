@@ -73,7 +73,8 @@ function assemblyChanges(before, after) {
     const change = !a ? "added" : !b ? "removed" : a.item.ref !== b.item.ref ? "replaced" : "modified";
     changes.push({ path: (b ?? a).item.path, change, from: a?.item.code, to: b?.item.code });
   }
-  return { changes, bom: after.assembly.bom };
+  const { bom, dof, mates, mobility } = after.assembly;
+  return { changes, bom, dof, mates, mobility };
 }
 
 export function reviewChanges(before, after, changes, adjustments) {

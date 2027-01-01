@@ -37,6 +37,7 @@ export function createWorkspace(call, target) {
     geometry: (kind, selector, runId) => request("query", { kind, selector, runId }),
     trace: (reference, runId) => request("trace", { reference, runId }),
     fit: (pairs, tolerance, runId) => request("fit", { pairs, tolerance, runId }),
+    motion: (range, runId) => request("motion", { ...range, runId }),
     measure: (measurements, runId) => request("measure", { measurements, runId }),
     check: (checks, runId) => request("check", { checks, runId }),
     evaluate: (cases, options) => request("evaluate", { ...options, cases }),

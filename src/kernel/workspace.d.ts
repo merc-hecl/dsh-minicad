@@ -1,6 +1,23 @@
 export type Operation = { op: string; [field: string]: unknown };
 export type AssemblyEdit = { op: "make_independent"; id: string; member: string; newId: string; name?: string; code: string } |
-    { op: "replace_member"; id: string; member: string; ref: string };
+    { op: "replace_member"; id: string; member: string; ref: string } |
+    { op: "set_mate"; id: string; mate: AssemblyMate } | { op: "remove_mate"; id: string; mateId: string } |
+    { op: "set_pose"; id: string; mateId: string; value: MateValue };
+type MateValue = number | { parameter: string };
+type MateDatum = { face: number; path?: string[] } | { origin: MateValue[]; axis: MateValue[] };
+export type AssemblyMate = { id: string; child: string } & (
+    { kind: "fixed"; parent?: string } |
+    { kind: "flush" | "align" | "coaxial"; parent: string; base: MateDatum; follower: MateDatum; flip?: boolean } |
+    { kind: "offset" | "angle"; parent: string; base: MateDatum; follower: MateDatum; flip?: boolean; value: MateValue } |
+    { kind: "revolute" | "slider"; parent: string; base: MateDatum; value: MateValue; limits?: { min: MateValue; max: MateValue } }
+);
+export type MotionRange = { owner?: string; mateId: string; from: number; to: number; intervals: number;
+    pairs?: { from: string; to: string }[]; tolerance?: number };
+export type MotionSample = { value: number; from: string; to: string; distance: number; interferenceVolume: number;
+    relation: "contact" | "separated" | "interference" };
+export type MotionResult = Omit<MotionRange, "pairs"> & { revision: number; modelFile: string; runId?: string; sampled: true;
+    kind: "slider" | "revolute"; unit: "mm" | "deg"; distanceUnit: "mm"; volumeUnit: "mm3"; moved: string[];
+    conflict: boolean; firstConflict?: MotionSample; minimum: MotionSample; pairs: MotionSample[]; samples: MotionSample[] };
 export type AssemblyInstance = {
     path: string[]; owner: string; member: string; ref: string; name: string; code: string; material?: string;
     reference: boolean; partId?: string; placements: { translation: number[]; rotation: number[] }[];
@@ -8,6 +25,8 @@ export type AssemblyInstance = {
 export type BillItem = { id: string; code: string; name: string; material?: string; quantity: number };
 export type AssemblyStructure = {
     root: string; instances: AssemblyInstance[]; bom: BillItem[];
+    dof: number; mobility: { path: string[]; parent?: string[]; dof: number; translations: number[][]; rotations: number[][]; pivot?: number[] }[];
+    mates: (AssemblyMate & { owner: string; path: string[] })[];
     definitions: (BillItem & { uid: string; kind: "assembly" | "part"; references: number;
         external?: Pick<ExternalSource, "id" | "file" | "format" | "sha256">[] })[];
 };
@@ -72,7 +91,7 @@ export type DimensionTrace = {
     group?: { value: number; binding?: string; overridden: boolean; inherited: number; exceptions: number };
 };
 export type GeometryTrace = {
-    occurrence?: AssemblyInstance & { uses: string[][] };
+    occurrence?: AssemblyInstance & { uses: string[][]; mobility: AssemblyStructure["mobility"] };
     regions?: { uid: string; featureId: string; name: string; path: string; ref: string; count: number; area?: number; length?: number }[];
     reference: string; status: "resolved" | "ambiguous" | "unresolved" | "untracked"; objectId?: string; partId?: string;
     features: { id: string; name: string; label: { zh: string; en: string }; role: string; command: string; external?: ExternalSource; parameterIds: string[]; references: Record<string, unknown> }[];
@@ -128,7 +147,8 @@ export type DesignObject = {
 };
 export type PartMetrics = { size: number[]; center: number[]; volume: number; faceCount: number };
 export type ChangeReview = {
-    assembly?: { bom: BillItem[]; changes: { path: string[]; change: "added" | "modified" | "removed" | "replaced"; from?: string; to?: string }[] };
+    assembly?: Pick<AssemblyStructure, "bom" | "dof" | "mobility" | "mates"> & {
+        changes: { path: string[]; change: "added" | "modified" | "removed" | "replaced"; from?: string; to?: string }[] };
     external?: ExternalReview[];
     topology?: { uid: string; change: TopologyChange["change"]; featureId: string; name: string; path: string; kind: string; scope: string; from: number; to: number; area?: number; length?: number }[];
     edits?: FeatureEdit[];
@@ -149,7 +169,7 @@ export interface Workspace {
     document(runId?: string): Promise<{ objects: DesignObject[]; featureModel: object | null; revision: number; inspection?: Inspection; product?: ProductSummary; assembly?: AssemblyStructure }>;
     solveSketch(drawing: SketchDrawing, drag?: { point: string; x: number; y: number }): Promise<SketchSolution & { modelFile: string; revision: number }>;
     graph(root?: string, runId?: string): Promise<{ nodes: object[]; edges: object[]; upstream?: string[]; downstream?: string[]; dependentParts?: string[] }>;
-    relationships(runId?: string): Promise<{ relationships: object[] }>;
+    relationships(runId?: string): Promise<{ relationships: object[]; dof?: number; mobility?: AssemblyStructure["mobility"] }>;
     featureOperations(op?: string): { operations: string[] } | { op: string; schema: object };
     editOperations(op?: string, group?: string): object;
     measurementTypes(kind?: string): object;
@@ -167,6 +187,7 @@ export interface Workspace {
     geometry(kind: string, selector?: object, runId?: string): Promise<{ items: object[] }>;
     trace(reference: string, runId?: string): Promise<GeometryTrace>;
     fit(pairs: { from: string; to: string }[], tolerance?: number, runId?: string): Promise<{ items: object[] }>;
+    motion(range: MotionRange, runId?: string): Promise<MotionResult>;
     query(requests: Request[], runId?: string): Promise<{ results: object[] }>;
     measure(measurements: Measurement[], runId?: string): Promise<{ items: object[] }>;
     check(checks: Check[], runId?: string): Promise<{ passed: boolean; results: object[] }>;

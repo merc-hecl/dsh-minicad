@@ -80,13 +80,16 @@ export function inspectFit(assembly, pairs, tolerance = 0.001) {
   return pairs.map(({ from, to }) => {
     if (from === to) throw localizedError("请选择两个不同零件", "choose two different parts");
     const a = assembly.part(from).shape, b = assembly.part(to).shape;
-    const overlap = a.intersect(b);
-    try {
-      const volume = overlap.solids().length ? overlap.volume : 0;
-      const distance = volume > 0 ? 0 : a.distanceTo(b);
-      return { from, to, interferenceVolume: volume, distance,
-        relation: volume > Math.max(1e-9, tolerance ** 3) ? "interference" : distance <= tolerance ? "contact" : "separated",
-        tolerance, distanceUnit: "mm", volumeUnit: "mm3" };
-    } finally { overlap.dispose(); }
+    return { from, to, ...measurePair(a, b, tolerance), tolerance, distanceUnit: "mm", volumeUnit: "mm3" };
   });
+}
+
+export function measurePair(a, b, tolerance) {
+  const overlap = a.intersect(b);
+  try {
+    const volume = overlap.solids().length ? overlap.volume : 0;
+    const distance = volume > 0 ? 0 : a.distanceTo(b);
+    return { interferenceVolume: volume, distance,
+      relation: volume > Math.max(1e-9, tolerance ** 3) ? "interference" : distance <= tolerance ? "contact" : "separated" };
+  } finally { overlap.dispose(); }
 }

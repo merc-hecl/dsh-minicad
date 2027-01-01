@@ -198,6 +198,12 @@ export function featureIssue(error, model, previous, index, objects, graph, oper
   const changed = new Set(operations.filter(op => op.id).map(op =>
     (["set_parameter", "remove_parameter"].includes(op.op) ? "parameter:" : "feature:") + op.id));
   const causes = graph.upstream.filter(key => changed.has(key));
+  if (details.field === "mates") {
+    const { mateId, mateIds, child, role, member, datum, reason, value, limits } = details;
+    return { code, message: error.localized, featureId: feature.id, name: feature.name, command: feature.command,
+      index, input: { field: "mates", path: [] }, mate: { mateId, mateIds, child, role, member, datum, reason, value, limits },
+      choices: [], affected, dimensions: [], causes };
+  }
   const choices = repairs(error, model, previous, feature, index, input, objects);
   const source = choices.length || input?.ref && !fields.length ? null : dimensionSource(feature, new Map(model.features.map(f => [f.id, f])));
   const memberId = details.instance ?? details.memberUid;

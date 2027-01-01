@@ -1,6 +1,6 @@
 import * as cad from "@classcad/smlibwasm";
 import { localizedError } from "../shared/errors.js";
-import { values } from "../shared/parameters.js";
+import { solveAssembly, transformDatum } from "./mates.js";
 
 const axes = [cad.Axis.X, cad.Axis.Y, cad.Axis.Z];
 
@@ -21,8 +21,10 @@ export function unplace(item, placements) {
   return item;
 }
 
-export function compose({ members }, { objects }) {
+export function compose({ members, mates = [] }, context) {
+  const { objects } = context;
   const ids = new Set(), parts = [];
+  const shapes = [];
   for (const [index, member] of members.entries()) {
     const invalid = (zh, en) => {
       throw Object.assign(localizedError(zh, en, ": " + member.id), { code: "INVALID_ASSEMBLY_MEMBER",
@@ -36,10 +38,12 @@ export function compose({ members }, { objects }) {
     if (!source || !(shape instanceof cad.Part) && source.command !== "assembly.compose")
       invalid("请选择单个零件或子装配", "Select one part or a subassembly");
     for (const part of [shape].flat()) {
-      if (parts.length >= 100) invalid("装配展开后超过 100 件", "Assembly exceeds 100 parts after expansion");
-      parts.push(place(part, member));
+      if (shapes.length >= 100) invalid("装配展开后超过 100 件", "Assembly exceeds 100 parts after expansion");
+      shapes.push({ part, index });
     }
   }
+  const poses = solveAssembly(members, mates, context);
+  for (const { part, index } of shapes) parts.push(place(part, poses[index]));
   return parts;
 }
 
@@ -73,9 +77,9 @@ export function assemblyStructure(model) {
   const root = features.get(model.output);
   if (root?.command !== "assembly.compose") return;
   const objects = new Map(model.objects.map(o => [o.id, o]));
-  const definitions = new Map(), codes = new Map(), instances = [];
+  const definitions = new Map(), codes = new Map(), instances = [], mates = [], mobility = [];
   const members = new Map(root.outputs.map(item => [JSON.stringify(item.path), objects.get(item.uid)]));
-  function visit(feature, path, placements, parent, slot, inherited) {
+  function visit(feature, path, placements, parent, slot, inherited, world) {
     const info = definitions.get(feature.id) ?? definitionInfo(feature, model, objects, features);
     const prior = codes.get(info.code);
     if (prior && prior !== feature.id)
@@ -92,13 +96,24 @@ export function assemblyStructure(model) {
     if (slot) instances.push({ path, owner: parent, member: slot.id, ref: feature.id, name: leaf?.name ?? slot.name ?? info.name,
       code: info.code, ...(info.material && { material: info.material }), reference, placements, ...(leaf && { partId: leaf.partId }) });
     if (info.kind === "part") return;
-    for (const member of values(feature.inputs.members, model.values)) {
-      const pose = { translation: member.translation ?? [0, 0, 0], rotation: member.rotation ?? [0, 0, 0] };
-      visit(features.get(member.ref), [...path, member.id], [...placements, pose], feature.id, member, reference);
+    for (const mate of feature.kinematics.mates) {
+      mates.push({ ...mate, owner: feature.id, path,
+        ...(mate.base && { base: transformDatum(world, mate.base) }),
+        ...(mate.follower && { follower: transformDatum(world, mate.follower) }) });
+    }
+    for (const [i, member] of feature.inputs.members.entries()) {
+      const { translation, rotation, translations, rotations, pivot, parent, dof } = feature.kinematics.poses[i];
+      const axes = list => list.map(axis => [...world.rotateVector(axis)]);
+      const branch = [...path, member.id];
+      mobility.push({ path: branch, ...(parent && { parent: [...path, parent] }), dof,
+        translations: axes(translations), rotations: axes(rotations), ...(pivot && { pivot: [...world.mul(pivot)] }) });
+      visit(features.get(member.ref), branch, [...placements, { translation, rotation }], feature.id, member, reference,
+        world.mul(new cad.Location(translation, rotation)));
     }
   }
-  visit(root, [], [], null, null, false);
+  visit(root, [], [], null, null, false, new cad.Location());
   const list = [...definitions.values()];
-  return { root: root.id, definitions: list, instances, bom: list.filter(d => d.kind === "part" && d.quantity > 0)
+  return { root: root.id, definitions: list, instances, mates, mobility, dof: mobility.reduce((sum, m) => sum + m.dof, 0),
+    bom: list.filter(d => d.kind === "part" && d.quantity > 0)
     .map(({ id, code, name, material, quantity }) => ({ id, code, name, material, quantity })) };
 }
