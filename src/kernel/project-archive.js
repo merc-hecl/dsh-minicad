@@ -3,6 +3,7 @@ import { join, relative, sep } from "node:path";
 import { randomUUID } from "node:crypto";
 import { geometryFile, inside, jsonBytes, readModelState } from "./files.js";
 import { ProcessJournal } from "./process.js";
+import { recordFiles } from "./handoff.js";
 import { localizedError } from "../shared/errors.js";
 
 const portable = path => path.split(sep).join("/");
@@ -24,6 +25,9 @@ export function projectArchive(root, task, modelFile) {
   }
   for (const [modelName, model] of Object.entries(project.models)) {
     delete model.views;
+    for (const kind of ["reports", "handoffs"]) {
+      for (const record of model[kind] ?? []) Object.assign(files, recordFiles(root, kind, record));
+    }
     const journal = new ProcessJournal(root, modelName);
     const runs = journal.runs();
     for (const entry of model.revisions) {

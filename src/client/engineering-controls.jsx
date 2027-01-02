@@ -54,6 +54,8 @@ export function ParameterTools({ parameter, basis, target, request, run, tr, lan
   const [unit, setUnit] = useState(parameter.unit ?? "");
   const [source, setSource] = useState(basis);
   const [samples, setSamples] = useState("");
+  const [report, setReport] = useState("");
+  const [saved, setSaved] = useState(null);
   const [items, setItems] = useState([]);
   const [impact, setImpact] = useState([]);
   const [error, setError] = useState("");
@@ -68,8 +70,11 @@ export function ParameterTools({ parameter, basis, target, request, run, tr, lan
         setImpact(graph.nodes.filter(node => graph.downstream.includes(node.key) && node.kind !== "object" &&
           (node.kind !== "part" || graph.dependentParts.includes(node.id))));
       } else {
-        const result = await request(method, { ...target, cases: numbers.map(value => ({ id: String(value), parameters: { [id]: value } })) });
+        setSaved(null);
+        const result = await request(method, { ...target, ...(report.trim() && { report: report.trim() }),
+          cases: numbers.map(value => ({ id: String(value), parameters: { [id]: value } })) });
         setItems(result.items);
+        setSaved(result.report);
       }
     } catch (failure) { setError(failure.localized?.[language] ?? failure.message); }
     finally { setBusy(false); }
@@ -92,12 +97,20 @@ export function ParameterTools({ parameter, basis, target, request, run, tr, lan
       <Button size="sm" variant="ghost" disabled={busy} onClick={() => read("graph")}>{tr("依赖项", "Dependencies")}</Button>
       {impact.map(item => <span key={item.key}>{item.name}</span>)}
       {Number.isFinite(definition) && <>
-        <Input placeholder={tr("参数值序列", "Parameter values")} value={samples} onChange={e => { setSamples(e.target.value); setItems([]); }} />
+        <Input placeholder={tr("参数值序列", "Parameter values")} value={samples} disabled={busy}
+          onChange={e => { setSamples(e.target.value); setItems([]); setSaved(null); }} />
+        <Input placeholder={tr("报告名称（可选）", "Report name (optional)")} value={report} disabled={busy}
+          onChange={e => { setReport(e.target.value); setSaved(null); }} />
         <Button size="sm" variant="outline" disabled={busy || !samples.trim() || !numbers.every(Number.isFinite)}
-          onClick={() => read("evaluate")}>{tr("批量试算", "Evaluate batch")}</Button>
-        {items.map(item => <span key={item.index}>{item.id} · {item.error
-          ? item.error.message?.[language] ?? item.error.code
-          : Number(item.metrics.volume.toFixed(4)) + " mm³"}</span>)}
+          onClick={() => read("evaluate")}>{report.trim() ? tr("试算并保存报告", "Evaluate and save") : tr("批量试算", "Evaluate batch")}</Button>
+        {saved && <span role="status">{tr("已保存", "Saved")} · {saved.name} · v{saved.revision}</span>}
+        {items.map(item => <div key={item.index} className="mc-canvas-pair"><span>{item.id}</span>
+          <span>{item.error ? item.error.message?.[language] ?? item.error.code : <>
+            {Number.isFinite(item.metrics.volume) && Number(item.metrics.volume.toFixed(4)) + " mm³ "}
+            {item.inspection?.items.filter(i => i.status !== "passed").map(i => i.id).join(", ")}
+            {{ passed: tr("通过", "Passed"), review: tr("待复核", "Review"), failed: tr("未通过", "Failed"),
+              errors: tr("计算失败", "Error") }[item.status]}
+          </>}</span></div>)}
       </>}
       {error && <div role="alert">{error}</div>}
     </Section>

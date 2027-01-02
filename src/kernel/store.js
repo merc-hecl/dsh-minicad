@@ -36,6 +36,7 @@ import {
 import { encodePreview, decodePreview, previewInfo, PREVIEW_VERSION } from "../shared/preview.js";
 import { ProcessJournal } from "./process.js";
 import { projectArchive } from "./project-archive.js";
+import { handoff } from "./handoff.js";
 import { deliveryParts, productSummary } from "../shared/delivery.js";
 import { isInspectionEdit, repairsSchema } from "../shared/features.js";
 import { inspectDesign } from "./inspection-plan.js";
@@ -377,6 +378,8 @@ export class Store {
       state.geometryScope = createHash("sha256").update(`${key}\0${task.modelFile}`).digest("hex").slice(0, 24);
     }
     const model = task.models[task.modelFile];
+    result.reports = model?.reports ?? [];
+    result.handoffs = model?.handoffs ?? [];
     if (state && !state.review) {
       const parent = state.parent;
       state.review = reviewChanges(parent ? this.snapshot(key, parent, task.modelFile)?.state : null, state);
@@ -1107,6 +1110,7 @@ export class Store {
       return project;
     }
     const { key, task, directory, modelFile, row } = this.target(method, args);
+    if (method === "handoff") return handoff(this, key, { ...args, modelFile });
     if (method === "solve_sketch") {
       this.expect(row.head, args);
       const { solveSketch } = await import("./sketch-solver.js");
@@ -1125,7 +1129,7 @@ export class Store {
       const { evaluateBatch, runProgram } = await import("./experiments.js");
       if (method === "program") return runProgram(this, key, { ...args, modelFile });
       const base = this.snapshot(key, args.expectedRevision, modelFile);
-      return evaluateBatch({ ...this.featureContext(key, modelFile, base), directory }, args);
+      return evaluateBatch({ ...this.featureContext(key, modelFile, base), directory }, { ...args, modelFile }, this, key);
     }
     if (method === "process_location") return { directory, modelFile };
     if (["process_state", "process_history", "checkpoint_file"].includes(method)) {

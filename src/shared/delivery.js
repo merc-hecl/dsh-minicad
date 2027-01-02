@@ -1,4 +1,12 @@
 import { designObjects } from "./design.js";
+import { object, text } from "./cad-schema.js";
+
+const ids = { type: "array", minItems: 1, items: text };
+export const handoffSchema = object({
+  action: { type: "string", enum: ["review", "issue"] },
+  scope: { type: "string", enum: ["product", "all"] },
+  checks: ids, reports: ids, approval: text,
+}, ["action"]);
 
 export function deliveryParts(state) {
   if (!state) return [];

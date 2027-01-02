@@ -1,4 +1,5 @@
-import { checksSchema, measurementsSchema, object, text } from "./cad-schema.js";
+import { checksSchema, measurementsSchema, object, text, reference } from "./cad-schema.js";
+import { motionFields } from "./relationships.js";
 import { localizedError } from "./errors.js";
 
 const properties = { type: "object", additionalProperties: true };
@@ -105,6 +106,10 @@ export const requestsSchema = { type: "array", minItems: 1, items: object(call) 
 export const batchSchema = object({
   cases: { type: "array", minItems: 1, items: object({ id: text, parameters: properties, operations: featureOperationsSchema }, []) },
   requests: requestsSchema, checks: checksSchema, measurements: measurementsSchema,
+  report: text, pairs: motionFields.pairs, tolerance: motionFields.tolerance,
+  queries: { type: "array", minItems: 1, items: object({
+    kind: { enum: ["faces", "edges", "solids", "holes", "vertices"] }, selector: reference,
+  }, ["kind"]) },
 }, ["cases"]);
 export const featurePanelSchema = {
   type: "array", minItems: 1, items: object(setParameter(object({ parameter: text }))),

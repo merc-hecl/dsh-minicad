@@ -18,6 +18,7 @@ import { apiTopics } from "../kernel/api.js";
 import { jsonValue } from "../kernel/files.js";
 import { parameterPanelSchema } from "../shared/parameter-panel.js";
 import { motionFields, motionRequired, relationshipKinds, relationshipOperationsSchema } from "../shared/relationships.js";
+import { handoffSchema } from "../shared/delivery.js";
 import { batchSchema, featureOperationsSchema, readFeatureOperations, repairsSchema, requestsSchema } from "../shared/features.js";
 import { modelingPrompt } from "./prompts.js";
 import { drawingSchema, dragSchema, sketchContract } from "../shared/sketch.js";
@@ -243,7 +244,7 @@ export function createCadTools(dispatch, projectForSession, ctx) {
     schema({ ...target, action: { type: "string", enum: ["fork", "archive", "reopen"] }, revision: savedRevision, runId: string, name: string, summary },
       ["modelFile", "expectedRevision", "action"]), call("workspace"));
   register("cad_evaluate",
-    "Read-only batch of experiments on solids, surfaces, profiles or curves based on the same revision. Each case supplies parameters (id to number) and/or operations. Optional shared command queries, measurements and checks. Returns per-case metrics, requested results, rebuild impact and errors.",
+    "Rebuild independent cases on one revision without changing the model. Supply parameters and/or operations per case and optional requests, queries, measurements, checks or fit pairs. Only a named report saves JSON and CSV results into the project. Inspect status, saved checks and errors by row.",
     schema({ ...target, ...batchSchema.properties }, ["modelFile", "expectedRevision", "cases"]), call("evaluate"));
   register("cad_program",
     "Run trusted JavaScript in the modeling worker with the same local privileges as cad_build. Supply an async function body without imports or exports. The provided workspace supports model queries, edits, saved panels and branches. Use parameters for input. Each saved edit returns a new workspace handle. Return JSON. cad_api topic workspace lists signatures.",
@@ -382,6 +383,11 @@ export function createCadTools(dispatch, projectForSession, ctx) {
     "Import an exact SMP, SMB or STEP file into a model snapshot. Existing geometry is replaced only in the explicitly targeted model. Does not require source. Names must be present before publishing; use cad_build for custom naming or assembly preparation.",
     schema({ ...target, ...buildOptions, file: string, metadataFile: string, summary }, ["modelFile", "expectedRevision", "file", "summary"]),
     call("import"),
+  );
+  register(
+    "cad_handoff",
+    "Review a saved revision for delivery or issue it with an explicit approval note. checks defaults to all saved IDs. reports lists required report IDs from cad_read_project, including earlier boundary studies. Read issues before issuing. Issue stores the manifest and verified STEP in the project ZIP.",
+    schema({ ...target, ...handoffSchema.properties }, ["modelFile", "expectedRevision", "action"]), call("handoff"),
   );
   register(
     "cad_export",

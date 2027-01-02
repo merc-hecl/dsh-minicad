@@ -42,6 +42,7 @@ export function createWorkspace(call, target) {
     check: (checks, runId) => request("check", { checks, runId }),
     inspect: (runId, pairs, tolerance) => request("inspect", { runId, pairs, tolerance }),
     evaluate: (cases, options) => request("evaluate", { ...options, cases }),
+    handoff: options => request("handoff", options),
     fork: options => save("workspace", { ...options, action: "fork" }),
     build: (source, summary, options) => save("build", { ...build(source, options), summary }),
     importModel: (file, summary, metadataFile, checks) => save("import", { file, summary, metadataFile, checks }),

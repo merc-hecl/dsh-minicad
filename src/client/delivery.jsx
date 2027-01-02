@@ -1,8 +1,60 @@
-import React, { useState } from "react";
-import { Button } from "@deepseek-ai/dsh-client-ui-primitives";
+import React, { useEffect, useState } from "react";
+import { Button, Input, Switch } from "@deepseek-ai/dsh-client-ui-primitives";
 import { deliveryParts } from "../shared/delivery.js";
 
 const number = n => Number(n.toFixed(4));
+
+function Handoff({ project, scope, request, tr, language }) {
+  const { id: projectId, modelFile, head: expectedRevision } = project;
+  const [reports, setReports] = useState(project.reports ?? []);
+  const [history, setHistory] = useState(project.handoffs ?? []);
+  const [selected, setSelected] = useState([]);
+  const [approval, setApproval] = useState("");
+  const [review, setReview] = useState(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let active = true;
+    request("get", { projectId, modelFile }).then(p => {
+      if (active) { setReports(p.reports); setHistory(p.handoffs); }
+    }).catch(e => { if (active) setError(e.localized?.[language] ?? e.message); });
+    return () => { active = false; };
+  }, [projectId, modelFile, expectedRevision, request, language]);
+  async function submit(action) {
+    setBusy(true);
+    setError("");
+    try {
+      const result = await request("handoff", { projectId, modelFile, expectedRevision, scope, action,
+        ...(selected.length && { reports: selected }), ...(action === "issue" && { approval }) });
+      setReview(result);
+      if (result.record) { setApproval(""); setHistory(items => [...items, result.record]); }
+    } catch (e) { setReview(null); setError(e.localized?.[language] ?? e.message); }
+    finally { setBusy(false); }
+  }
+  const issues = {
+    CHECK: tr("检查未通过", "Check not passed"), REPORT_MISSING: tr("报告缺失", "Missing report"),
+    REPORT_CHANGED: tr("报告已更改", "Report changed"), WORKING_FILES_CHANGED: tr("工作文件已更改", "Files changed"),
+    EMPTY_SELECTION: tr("无导出零件", "No parts selected"), APPROVAL_REQUIRED: tr("缺少批准记录", "Approval required"),
+  };
+  return <>
+    <strong>{tr("工程交接", "Handoff")}</strong>
+    {reports.map(r => <Switch key={r.id} label={r.name + " · v" + r.revision + " · " + r.summary.total + tr(" 项", " cases")}
+      disabled={busy} checked={selected.includes(r.id)} onChange={checked => {
+        setSelected(checked ? [...selected, r.id] : selected.filter(i => i !== r.id));
+        setReview(null);
+      }} />)}
+    <Button size="sm" variant="outline" disabled={busy} onClick={() => submit("review")}>
+      {tr("复核交接要求和 STEP", "Review requirements and STEP")}</Button>
+    {review?.issues.map((item, i) => <span key={i}>{issues[item.code] ?? item.code} {item.id}</span>)}
+    {review?.ready && !review.record && <>
+      <span>{tr("检查", "Checks")} · {review.criteria.length}　STEP · {review.readback.solids} {tr("实体", "solids")}</span>
+      <Input placeholder={tr("批准记录", "Approval note")} value={approval} onChange={e => setApproval(e.target.value)} />
+      <Button size="sm" disabled={busy || !approval.trim()} onClick={() => submit("issue")}>{tr("确认交接", "Issue handoff")}</Button>
+    </>}
+    {history.slice().reverse().map(item => <span key={item.id}>v{item.revision} · {item.approval} · STEP × {item.readback.solids}</span>)}
+    {error && <span role="alert">{error}</span>}
+  </>;
+}
 
 export function Delivery({ project, request, download, Picker, language, tr }) {
   const { design, id: projectId, modelFile, head: revision } = project;
@@ -59,6 +111,8 @@ export function Delivery({ project, request, download, Picker, language, tr }) {
           </Button>)}
       </div>
     </div>)}
+    {!member && design.geometryType !== "mesh" &&
+      <Handoff key={scope} {...{ project, scope, request, tr, language }} />}
     <strong>{tr("工程归档", "Archives")}</strong>
     <div className="mc-command-actions">
       {action("zip", tr("当前版本 ZIP", "Revision ZIP"))}

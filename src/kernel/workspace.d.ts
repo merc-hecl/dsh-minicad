@@ -134,6 +134,9 @@ export type Comparison = {
     inspections: { base?: Inspection; target?: Inspection };
     [detail: string]: unknown;
 };
+export type ProjectRecord = { id: string; modelFile: string; revision: number; createdAt: string; files: { path: string; sha256: string }[] };
+export type BatchReport = ProjectRecord & { name: string; summary: Record<string, number> };
+export type Handoff = ProjectRecord & { approval: string; scope: "product" | "all"; reports: BatchReport[]; readback: object };
 export type Case = { id?: string; parameters?: Record<string, number>; operations?: Operation[] };
 export type PanelValues = Record<string, string | number | boolean>;
 export type PanelDefinition = { title: { zh: string; en: string }; fields: object[]; checks?: Check[]; [recipe: string]: unknown };
@@ -165,7 +168,7 @@ export type BuildOptions = { parameters?: Record<string, unknown>; inputs?: stri
 export interface Workspace {
     readonly modelFile: string;
     readonly revision: number;
-    project(): Promise<{ id: string; modelFile: string; head: number; selectedModelFile: string; workspace: object | null; models: { modelFile: string; head: number; workspace: object | null }[]; revisions: object[]; parameterPanel: Panel | null; parameterPanelRecipes: string[]; design: { metrics: Metrics; review: ChangeReview; inspection?: Inspection; [field: string]: unknown } | null }>;
+    project(): Promise<{ reports: BatchReport[]; handoffs: Handoff[]; id: string; modelFile: string; head: number; selectedModelFile: string; workspace: object | null; models: { modelFile: string; head: number; workspace: object | null }[]; revisions: object[]; parameterPanel: Panel | null; parameterPanelRecipes: string[]; design: { metrics: Metrics; review: ChangeReview; inspection?: Inspection; [field: string]: unknown } | null }>;
     open(modelFile: string): Promise<Workspace>;
     document(runId?: string): Promise<{ objects: DesignObject[]; featureModel: object | null; revision: number; inspection?: Inspection; product?: ProductSummary; assembly?: AssemblyStructure }>;
     solveSketch(drawing: SketchDrawing, drag?: { point: string; x: number; y: number }): Promise<SketchSolution & { modelFile: string; revision: number }>;
@@ -193,7 +196,8 @@ export interface Workspace {
     query(requests: Request[], runId?: string): Promise<{ results: object[] }>;
     measure(measurements: Measurement[], runId?: string): Promise<{ items: object[] }>;
     check(checks: Check[], runId?: string): Promise<{ passed: boolean; results: object[] }>;
-    evaluate(cases: Case[], options?: { requests?: Request[]; measurements?: Measurement[]; checks?: Check[] }): Promise<{ items: object[] }>;
+    evaluate(cases: Case[], options?: { requests?: Request[]; measurements?: Measurement[]; checks?: Check[]; queries?: { kind: string; selector?: string | object }[]; pairs?: { from: string; to: string }[]; tolerance?: number; report?: string }): Promise<{ items: object[]; summary: Record<string, number>; report?: BatchReport }>;
+    handoff(options: { action: "review" | "issue"; approval?: string; scope?: "product" | "all"; checks?: string[]; reports?: string[] }): Promise<{ ready: boolean; issues: { code: string; id?: string; status?: string }[]; inspection?: Inspection; readback?: object; record?: Handoff }>;
     fork(options?: { name?: string; revision?: number; runId?: string }): Promise<Workspace>;
     build(source: string, summary: string, options?: BuildOptions): Promise<Workspace>;
     importModel(file: string, summary: string, metadataFile?: string, checks?: Check[]): Promise<Workspace>;
