@@ -289,6 +289,12 @@ export function createCadTools(dispatch, projectForSession, ctx) {
     call("measure"),
   );
   register(
+    "cad_inspect",
+    "Recompute saved engineering checks on the exact model or candidate runId without saving. Use cad_execute set_check with an ID, basis and measurement to store requirements. Read inspection.summary and inspect check:<id> with cad_graph. Optional pairs report separate contact, clearance and overlap results.",
+    schema({ ...readTarget, pairs: motionFields.pairs, tolerance: motionFields.tolerance }, ["modelFile", "expectedRevision"]),
+    call("inspect"),
+  );
+  register(
     "cad_check",
     "Check measurements against targets and tolerances or bounds. Uses the same measurement kinds as cad_measure. Use cad_measurement_types to look up required fields and selector examples.",
     schema({ ...readTarget, checks: checksSchema }, ["modelFile", "expectedRevision", "checks"]),

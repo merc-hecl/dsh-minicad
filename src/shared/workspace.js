@@ -40,6 +40,7 @@ export function createWorkspace(call, target) {
     motion: (range, runId) => request("motion", { ...range, runId }),
     measure: (measurements, runId) => request("measure", { measurements, runId }),
     check: (checks, runId) => request("check", { checks, runId }),
+    inspect: (runId, pairs, tolerance) => request("inspect", { runId, pairs, tolerance }),
     evaluate: (cases, options) => request("evaluate", { ...options, cases }),
     fork: options => save("workspace", { ...options, action: "fork" }),
     build: (source, summary, options) => save("build", { ...build(source, options), summary }),

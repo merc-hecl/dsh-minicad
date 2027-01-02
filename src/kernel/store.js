@@ -1340,7 +1340,7 @@ export class Store {
     }
     if (method === "set_geometry_id_format")
       return this.setGeometryIdFormat(key, modelFile, row.head, args);
-    if (["query", "measure", "check", "geometry_annotation", "trace", "inspect_sheet_metal", "fit", "motion"].includes(method)) {
+    if (["query", "measure", "check", "inspect", "geometry_annotation", "trace", "inspect_sheet_metal", "fit", "motion"].includes(method)) {
       this.expect(row.head, args);
       const candidate = args.runId ? new ProcessJournal(directory, modelFile).candidateSnapshot(args.runId) : null;
       if (candidate) this.expect(candidate.run.baseRevision, args);
@@ -1361,6 +1361,12 @@ export class Store {
         scope = api.modelScope(key, candidate ? `${modelFile}@${args.runId}` : modelFile);
       const revision = candidate ? candidate.run.candidateRevision : row.head;
       const result = { modelFile, revision, ...(candidate ? { runId: args.runId, committed: false } : {}) };
+      if (method === "inspect") {
+        try {
+          const inspection = inspectDesign(api, shape, saved.state, [], saved.state.featureModel, scope, revision);
+          return { ...result, inspection: inspection ?? null, ...(args.pairs && { fit: api.inspectFit(shape, args.pairs, args.tolerance) }) };
+        } finally { shape.dispose(); }
+      }
       if (method === "trace") {
         const { traceGeometry } = await import("./feature-trace.js");
         try {

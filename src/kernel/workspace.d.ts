@@ -121,9 +121,10 @@ export type SketchSolution = { dof: number; conflicts: string[]; redundant: stri
 );
 export type Check = { name?: string; basis?: string; measurement: Measurement; expected?: CheckValue; tolerance?: CheckValue; min?: CheckValue; max?: CheckValue };
 export type Inspection = {
-    items: ({ id: string; check: Check; topology?: string; count?: number } & (
-        | { status: "passed" | "failed"; value: number; unit: string; min: number | null; max: number | null }
-        | { status: "unresolved"; error: { zh: string; en: string } }
+    summary: { total: number; passed: number; failed: string[]; unresolved: string[]; errors: string[]; accepted: boolean };
+    items: ({ id: string; check: Check; topology?: string; count?: number; parts?: { id: string; name?: string; code?: string; path?: string[]; parameterIds?: string[] }[] } & (
+        | { status: "passed" | "failed"; value: number; unit: string; min: number | null; max: number | null; deviation: number; relation?: string }
+        | { status: "unresolved" | "error"; code: string; error: { zh: string; en: string } }
     ))[];
     feedback: { modelFile: string; revision: number; text: string }[];
 };
@@ -187,6 +188,7 @@ export interface Workspace {
     geometry(kind: string, selector?: object, runId?: string): Promise<{ items: object[] }>;
     trace(reference: string, runId?: string): Promise<GeometryTrace>;
     fit(pairs: { from: string; to: string }[], tolerance?: number, runId?: string): Promise<{ items: object[] }>;
+    inspect(runId?: string, pairs?: { from: string; to: string }[], tolerance?: number): Promise<{ revision: number; inspection: Inspection | null; fit?: object[] }>;
     motion(range: MotionRange, runId?: string): Promise<MotionResult>;
     query(requests: Request[], runId?: string): Promise<{ results: object[] }>;
     measure(measurements: Measurement[], runId?: string): Promise<{ items: object[] }>;

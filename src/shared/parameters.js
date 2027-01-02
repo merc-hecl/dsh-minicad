@@ -10,7 +10,7 @@ export function values(input, parameters = {}) {
       typeof input.parameter === "string"
     ) {
       if (!Object.hasOwn(parameters, input.parameter))
-        throw localizedError("参数不存在", "missing parameter", `: ${input.parameter}`);
+        throw Object.assign(localizedError("参数不存在", "missing parameter", `: ${input.parameter}`), { code: "PARAMETER_MISSING" });
       return parameters[input.parameter];
     }
     return Object.fromEntries(

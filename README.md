@@ -258,10 +258,12 @@ Agent 可通过 `cad_command_schema` 查询 `sketch.constrained` 和 `curve.cons
 ## 工程检查与交接
 
 1. 在「对象属性」中将安装环境或障碍物标为「参照件」。参照件保留在装配中，可以参与间隙和干涉检查。在「更多 → 参数与公式」选中参数，在「尺寸依据」中记录量具读数、图纸编号或设计选择。
-2. 在「更多 → 工程检查与反馈」设置整体或单件的外形尺寸、体积上下限，或选择两个零件检查最小间隙和干涉体积。预览和保存会重新测量。超限版本仍可保存，测量目标失效时显示「待复核」。面板和写入命令明确指定的强制检查仍会阻止超限提交。实测反馈关联到记录时的模型和版本。
+2. 在「更多 → 工程检查与反馈」输入检查编号、名称和依据，设置外形尺寸、体积、实体数量或孔段数的上下限，也可选择两个零件检查间隙和干涉体积。上下限相同表示精确相等。预览和保存时自动测量。点击「待处理」查看超限偏差、失效引用和计算错误，点击「重新测量」复核当前版本。超限版本仍可保存，面板和写入命令明确指定的强制检查仍会阻止超限提交。
 3. 在「更多 → 导出与交接」核对当前模型的制造件和体积。STEP 和 STL 默认排除参照件，也可选择全部零件或指定单件。导出后核对回读尺寸、实体数或网格闭合状态。「当前版本 ZIP」保存单个版本。「完整工程 ZIP」保留所有模型的已保存版本、工作空间、参考文件和资源。将完整工程解压到新目录，保留隐藏目录，在设计库中打开该目录即可继续编辑。未保存的改动、临时试算和 DSH 会话留在原环境。
 
-Agent 通过 `cad_execute` 的 `set_check` 和 `remove_check` 维护检查项，用 `feedback` 记录实测结果。`cad_context` 返回当前版本的操作者、改动和已撤销版本，`cad_document` 返回 `inspection` 和 `product`。`cad_export` 可指定 `scope: "all"` 包含参照件，或用 `format: "project"` 打包工程。脚本可调用 `workspace.export("project")` 打包。
+Agent 通过 `cad_execute` 的 `set_check` 和 `remove_check` 维护检查项，用 `feedback` 记录反馈。例如 `{"op":"set_check","id":"H","check":{"basis":"图纸 01","measurement":{"kind":"size","axis":"z"},"max":35}}` 限定总高为 35 mm 以内。`cad_document` 返回该版本保存的 `inspection` 和 `product`。`cad_inspect` 或 `workspace.inspect()` 可从几何重新测量，传入 `runId` 可复核试算。读取 `inspection.summary` 查找超限、待复核或计算失败的编号，再用 `cad_graph` 查询 `check:H` 的上游对象。偏差为实测值减去超出的边界值。
+
+`cad_export` 可指定 `scope: "all"` 包含参照件，或用 `format: "project"` 打包工程。脚本可调用 `workspace.export("project")` 打包。
 
 ## 导入和更新外部零件
 

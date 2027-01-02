@@ -656,7 +656,7 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
             commandName={id => commandById(id) ? label(commandById(id)) : id} update={update} run={run} tr={tr} locked={locked} /> :
             <Timeline model={model} selected={selectedStep} setSelected={setSelectedStep} openFeature={openFeature} run={run} locked={locked} tr={tr} />}
         </> : tab === "inspections" ? <Inspections key={project.modelFile + ":" + project.head} project={project} tr={tr}
-          run={run} Picker={Picker} language={language} />
+          run={run} Picker={Picker} language={language} request={request} />
         : tab === "delivery" ? <Delivery key={project.modelFile + ":" + project.head} project={project} tr={tr}
           request={request} download={download} Picker={Picker} language={language} />
         : tab === "properties" ? <>

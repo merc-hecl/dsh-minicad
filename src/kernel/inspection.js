@@ -584,9 +584,8 @@ export function measureShape(shape, requests, scope, revision, featureModel) {
       case "interference_volume": {
         const [fit] = inspectFit(shape, [request]);
         const gap = request.kind === "clearance";
-        value = gap ? fit.distance : fit.interferenceVolume;
-        unit = gap ? "mm" : "mm3";
-        break;
+        return { kind: request.kind, value: gap ? fit.distance : fit.interferenceVolume, unit: gap ? "mm" : "mm3",
+          relation: fit.relation };
       }
       case "volume":
         value = solid(shape, request.target, scope, revision).volume;
