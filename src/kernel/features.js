@@ -5,7 +5,7 @@ import { join } from "node:path";
 import * as cad from "@classcad/smlibwasm";
 import { validate } from "../shared/cad-schema.js";
 import { localizedError } from "../shared/errors.js";
-import { featureOperationsSchema, isInspectionEdit, requestsSchema } from "../shared/features.js";
+import { featureOperationsSchema, isMetadataEdit, requestsSchema } from "../shared/features.js";
 import { dependencies, executeCommand, invalid } from "./command-inputs.js";
 import { designContext, rebuiltView } from "../shared/design.js";
 import { datumShape, documentObjects, scenePreview } from "./design-scene.js";
@@ -53,7 +53,7 @@ function updateDefinitions(previous, operations) {
       if (!parameters.delete(id)) missing("parameter", id);
       continue;
     }
-    if (op === "rebuild" || op === "properties" || isInspectionEdit(change)) continue;
+    if (op === "rebuild" || op === "properties" || isMetadataEdit(change)) continue;
     if (op === "component") {
       if (id === "root") invalid(id);
       components.set(id, { id, uid: components.get(id)?.uid ?? randomUUID(), name: change.name });
@@ -150,8 +150,9 @@ function needsHistory(input) {
     input.ref && (input.scope || input.index !== undefined || input.pick !== undefined) || Object.values(input).some(needsHistory));
 }
 
-function historyInputs(features, requests) {
+function historyInputs(features, requests, drawingOutput) {
   const required = new Set();
+  if (drawingOutput) required.add(drawingOutput);
   for (const item of [...features, ...requests]) {
     if (lookup(item.command).output !== "selection" && !needsHistory(item.inputs)) continue;
     for (const ref of dependencies(lookup(item.command), item.inputs).features) required.add(ref);
@@ -182,7 +183,8 @@ function evaluate(options) {
     if (!currentFeatures.has(op.id) || externalEdits.has(op.id)) invalid(op.id);
     externalEdits.set(op.id, op);
   }
-  const history = historyInputs(model.features, requests);
+  const drawing = base?.state.drawings?.length || operations.some(o => o.op === "set_drawing");
+  const history = historyInputs(model.features, requests, drawing && (model.rollback ?? model.active ?? model.features.at(-1)?.id));
   const original = model.baseRevision ? snapshot(model.baseRevision, model.baseModelFile) : null;
   const baseMembers = original?.state.parts?.map(p => ({ uid: "base:" + p.id }));
   const objects = { feature: id => currentFeatures.get(id), members: id => id === "base" ? baseMembers : currentFeatures.get(id)?.outputs,

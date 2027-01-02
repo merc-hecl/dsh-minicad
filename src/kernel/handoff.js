@@ -8,13 +8,17 @@ import { externalOrigins } from "./external.js";
 import { inspectDesign } from "./inspection-plan.js";
 
 const digest = bytes => createHash("sha256").update(bytes).digest("hex");
-const names = { reports: ["batch.json", "results.csv"], handoffs: ["manifest.json", "model.step"] };
+function names(kind, record) {
+  if (kind === "reports") return ["batch.json", "results.csv"];
+  return ["manifest.json", "model.step", ...(record.drawings ?? []).map((_, i) => "sheet-" + (i + 1) + ".svg")];
+}
 const recordPath = (kind, id, name) => "records/" + kind + "/" + id + "/" + name;
 
 export function recordFiles(root, kind, record) {
   const files = {};
-  if (/^[0-9a-f-]{36}$/.test(record.id) && record.files?.length === names[kind].length) {
-    for (const name of names[kind]) {
+  const required = names(kind, record);
+  if (/^[0-9a-f-]{36}$/.test(record.id) && record.files?.length === required.length) {
+    for (const name of required) {
       const path = recordPath(kind, record.id, name);
       const entry = record.files.find(file => file.path === path);
       const file = inside(root, path);
@@ -24,7 +28,7 @@ export function recordFiles(root, kind, record) {
       files[path] = bytes;
     }
   }
-  if (Object.keys(files).length !== names[kind].length)
+  if (Object.keys(files).length !== required.length)
     throw localizedError("工程记录缺失或已更改", "Project record missing or changed", ": " + record.id);
   return files;
 }
@@ -34,13 +38,14 @@ function saveRecord(store, key, kind, args, metadata, outputs) {
   return store.exclusive(() => {
     const [root, data, task] = store.locate(key);
     const model = task.models[modelFile];
+    if (!model?.head) throw localizedError("请先完成建模", "Build a model first");
     store.expect(model.head, args);
     if (store.project(key, modelFile).workingTreeChanged)
       throw localizedError("工作文件已更改", "Working files have changed");
     for (const report of metadata.reports ?? []) recordFiles(root, "reports", report);
     const record = { id: randomUUID(), modelFile, revision, createdAt: new Date().toISOString(), ...metadata };
     const changes = new Map();
-    record.files = names[kind].map(name => {
+    record.files = names(kind, record).map(name => {
       const bytes = outputs[name], path = recordPath(kind, record.id, name);
       changes.set(inside(root, path), bytes);
       return { path, sha256: digest(bytes) };
@@ -135,7 +140,22 @@ export async function handoff(store, key, args) {
         reports.push(report);
       } catch { issues.push({ code: "REPORT_CHANGED", id }); }
     }
-    const result = { modelFile, revision, scope, included, excluded, criteria, inspection, reports, issues };
+    const drawings = [], sheets = {};
+    for (const id of new Set(args.drawings)) {
+      const sheet = state.drawings?.find(item => item.id === id);
+      if (!sheet?.ready) {
+        issues.push({ code: sheet ? "DRAWING_REVIEW" : "DRAWING_MISSING", id });
+        continue;
+      }
+      if (sheet.part && !included.some(part => part.id === sheet.part)) {
+        issues.push({ code: "DRAWING_EXCLUDED", id });
+        continue;
+      }
+      const name = "sheet-" + (drawings.length + 1) + ".svg";
+      sheets[name] = api.renderDrawing(shape, state, id, args.language);
+      drawings.push({ id, title: sheet.title, part: sheet.part, name, sha256: digest(sheets[name]) });
+    }
+    const result = { modelFile, revision, scope, included, excluded, criteria, inspection, reports, drawings, issues };
     if (action === "issue" && !approval?.trim()) issues.push({ code: "APPROVAL_REQUIRED" });
     if (issues.length) return { ...result, ready: false };
     const sources = externalOrigins(state.featureModel, o => o.ref === state.featureModel.output &&
@@ -146,8 +166,8 @@ export async function handoff(store, key, args) {
     if (action === "review") return review;
     const decision = { approval: approval.trim(), actor: args.fromWorkbench ? "user" : args.contextId ?? "script" };
     const manifest = { ...review, ...decision, parameters: state.featureModel?.values, summary: state.summary };
-    const record = saveRecord(store, key, "handoffs", args, { ...decision, reports, scope, readback }, {
-      "manifest.json": jsonBytes(manifest), "model.step": bytes,
+    const record = saveRecord(store, key, "handoffs", args, { ...decision, reports, drawings, scope, readback }, {
+      "manifest.json": jsonBytes(manifest), "model.step": bytes, ...sheets,
     });
     return { ...review, record };
   } finally { shape.dispose(); }

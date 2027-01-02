@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Button, Input, Switch } from "@deepseek-ai/dsh-client-ui-primitives";
 import { deliveryParts } from "../shared/delivery.js";
+import { HoleDrawings } from "./hole-drawings.jsx";
 
 const number = n => Number(n.toFixed(4));
 
@@ -9,6 +10,7 @@ function Handoff({ project, scope, request, tr, language }) {
   const [reports, setReports] = useState(project.reports ?? []);
   const [history, setHistory] = useState(project.handoffs ?? []);
   const [selected, setSelected] = useState([]);
+  const [sheets, setSheets] = useState([]);
   const [approval, setApproval] = useState("");
   const [review, setReview] = useState(null);
   const [error, setError] = useState("");
@@ -25,6 +27,7 @@ function Handoff({ project, scope, request, tr, language }) {
     setError("");
     try {
       const result = await request("handoff", { projectId, modelFile, expectedRevision, scope, action,
+        ...(sheets.length && { drawings: sheets, language }),
         ...(selected.length && { reports: selected }), ...(action === "issue" && { approval }) });
       setReview(result);
       if (result.record) { setApproval(""); setHistory(items => [...items, result.record]); }
@@ -35,9 +38,16 @@ function Handoff({ project, scope, request, tr, language }) {
     CHECK: tr("检查未通过", "Check not passed"), REPORT_MISSING: tr("报告缺失", "Missing report"),
     REPORT_CHANGED: tr("报告已更改", "Report changed"), WORKING_FILES_CHANGED: tr("工作文件已更改", "Files changed"),
     EMPTY_SELECTION: tr("无导出零件", "No parts selected"), APPROVAL_REQUIRED: tr("缺少批准记录", "Approval required"),
+    DRAWING_MISSING: tr("缺少图纸", "Missing drawing"), DRAWING_REVIEW: tr("图纸待复核", "Drawing needs review"),
+    DRAWING_EXCLUDED: tr("零件未导出", "Part excluded"),
   };
   return <>
     <strong>{tr("工程交接", "Handoff")}</strong>
+    {project.design.drawings?.map(d => <Switch key={d.id} label={d.title + " · SVG"} disabled={busy}
+      checked={sheets.includes(d.id)} onChange={checked => {
+        setSheets(checked ? [...sheets, d.id] : sheets.filter(id => id !== d.id));
+        setReview(null);
+      }} />)}
     {reports.map(r => <Switch key={r.id} label={r.name + " · v" + r.revision + " · " + r.summary.total + tr(" 项", " cases")}
       disabled={busy} checked={selected.includes(r.id)} onChange={checked => {
         setSelected(checked ? [...selected, r.id] : selected.filter(i => i !== r.id));
@@ -56,7 +66,7 @@ function Handoff({ project, scope, request, tr, language }) {
   </>;
 }
 
-export function Delivery({ project, request, download, Picker, language, tr }) {
+export function Delivery({ project, request, download, Picker, language, tr, run, locked }) {
   const { design, id: projectId, modelFile, head: revision } = project;
   const parts = deliveryParts(design);
   const sources = design.featureModel?.features.filter(f => f.external) ?? [];
@@ -111,7 +121,9 @@ export function Delivery({ project, request, download, Picker, language, tr }) {
           </Button>)}
       </div>
     </div>)}
-    {!member && design.geometryType !== "mesh" &&
+    {(design.metrics.solidCount > 0 || design.drawings?.length > 0) && <HoleDrawings
+      {...{ project, request, download, Picker, language, tr, run, locked }} />}
+    {!member && design.metrics.solidCount > 0 && design.geometryType !== "mesh" &&
       <Handoff key={scope} {...{ project, scope, request, tr, language }} />}
     <strong>{tr("工程归档", "Archives")}</strong>
     <div className="mc-command-actions">

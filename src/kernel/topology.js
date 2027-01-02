@@ -88,7 +88,7 @@ function descendantsOrSelf(items, sources) {
   return matches.length ? matches : items.intersection(sources);
 }
 
-function sources(objects, ref, object, body, item, kind) {
+export function sources(objects, ref, object, body, item, kind) {
   const roots = new Map();
   const visited = new Set();
   function visit(ref, object, body, item, transforms) {

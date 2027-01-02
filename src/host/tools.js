@@ -386,22 +386,25 @@ export function createCadTools(dispatch, projectForSession, ctx) {
   );
   register(
     "cad_handoff",
-    "Review a saved revision for delivery or issue it with an explicit approval note. checks defaults to all saved IDs. reports lists required report IDs from cad_read_project, including earlier boundary studies. Read issues before issuing. Issue stores the manifest and verified STEP in the project ZIP.",
+    "Review a saved revision for delivery or issue it with an explicit approval note. checks defaults to all saved IDs. reports lists required report IDs from cad_read_project, including earlier boundary studies. drawings lists required sheet IDs. Read issues before issuing. Issue stores the manifest, selected SVGs and verified STEP in the project ZIP.",
     schema({ ...target, ...handoffSchema.properties }, ["modelFile", "expectedRevision", "action"]), call("handoff"),
   );
   register(
     "cad_export",
+    "Use svg with drawingId from cad_document.drawings for one associated hole sheet. Create or refresh with cad_execute {op:'set_drawing',id,title,part} (part required for an assembly). Inspect missing, unresolved and unsupported before delivery. " +
     "With featureId, export the archived external feature in sc or step format before local features. Omit featureId for the finished design. " +
     "Export a saved revision. STEP and STL omit parts marked reference:true by default. Use scope:'all' to include them or part to export one member. Inspect report for the actual selection and readback. zip archives one revision. project packages all saved models, history, references and resources from the current head for reopening in another folder.",
     schema({
       modelFile,
       featureId: string,
+      drawingId: string,
+      language: { type: "string", enum: ["zh", "en"] },
       part: string,
       scope: { type: "string", enum: ["product", "all"] },
       revision: savedRevision,
       format: {
         type: "string",
-        enum: ["step", "sc", "stl", "smp", "smb", "zip", "project"],
+        enum: ["step", "sc", "stl", "smp", "smb", "zip", "project", "svg"],
       },
     }, ["modelFile", "revision", "format"]),
     async (project, args, signal) => {

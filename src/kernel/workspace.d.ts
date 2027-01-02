@@ -135,8 +135,24 @@ export type Comparison = {
     [detail: string]: unknown;
 };
 export type ProjectRecord = { id: string; modelFile: string; revision: number; createdAt: string; files: { path: string; sha256: string }[] };
-export type BatchReport = ProjectRecord & { name: string; summary: Record<string, number> };
-export type Handoff = ProjectRecord & { approval: string; scope: "product" | "all"; reports: BatchReport[]; readback: object };
+export type BatchStatus = "passed" | "failed" | "errors" | "review" | "unchecked";
+export type BatchSummary = Record<BatchStatus | "total", number>;
+export type BatchReport = ProjectRecord & { name: string; summary: BatchSummary };
+export type PairResult = Omit<MotionSample, "value"> & { tolerance: number; distanceUnit: "mm"; volumeUnit: "mm3" };
+export type BatchItem = Pick<Case, "id" | "parameters"> & { index: number; status: BatchStatus; metrics?: Metrics;
+    values?: Record<string, number>; parts?: { id: string; name: string; center: number[]; size: number[]; volume: number }[];
+    queries?: object[][]; fit?: PairResult[]; results?: { command: string; value: unknown }[]; measurements?: object[];
+    inspection?: Inspection; drawings?: HoleSheet[]; validation?: { passed: boolean; results: object[] };
+    featureChanges?: object; error?: { code: string; message: string | { zh: string; en: string }; details?: object } };
+export type BoreRow = { face: number; center: number[]; x: number; y: number; diameter: number; depth: number; through: boolean; source?: { refs: string[]; key: string; driven: boolean } };
+export type HoleSheet = { id: string; title: string; part?: string; origin: number[]; size: number[]; ready: boolean; error?: string;
+    rows: (BoreRow & { number: number })[]; missing: BoreRow[]; unresolved: (BoreRow & { number: number })[]; unsupported: BoreRow[]; overflow: number };
+export type StepReadback = { size: number[]; solids: number; volume: number };
+export type Handoff = ProjectRecord & { approval: string; actor: string; scope: "product" | "all"; reports: BatchReport[];
+    drawings: { id: string; title: string; part?: string; name: string; sha256: string }[]; readback: StepReadback };
+export type HandoffReview = Pick<Handoff, "modelFile" | "revision" | "reports" | "drawings" | "scope"> & {
+    ready: boolean; included: object[]; excluded: object[]; criteria: string[]; issues: { code: string; id?: string; status?: string }[];
+    inspection?: Inspection; readback?: StepReadback; sha256?: string; record?: Handoff };
 export type Case = { id?: string; parameters?: Record<string, number>; operations?: Operation[] };
 export type PanelValues = Record<string, string | number | boolean>;
 export type PanelDefinition = { title: { zh: string; en: string }; fields: object[]; checks?: Check[]; [recipe: string]: unknown };
@@ -163,14 +179,14 @@ export type ChangeReview = {
     parts: { id: string; name: string; change: "added" | "modified" | "removed"; before: PartMetrics | null; after: PartMetrics | null }[];
     patterns: { featureId: string; name: string; diameter: number; otherDiameter?: number; pitch: number; clearance: number }[];
 };
-export type Trial = { modelFile: string; head: number; runId: string; committed: false; metrics: Metrics; review: ChangeReview; inspection?: Inspection; validation: { passed: boolean | null; results: object[] } };
+export type Trial = { modelFile: string; head: number; runId: string; committed: false; metrics: Metrics; review: ChangeReview; inspection?: Inspection; drawings?: HoleSheet[]; validation: { passed: boolean | null; results: object[] } };
 export type BuildOptions = { parameters?: Record<string, unknown>; inputs?: string[]; part?: string; checks?: Check[] };
 export interface Workspace {
     readonly modelFile: string;
     readonly revision: number;
-    project(): Promise<{ reports: BatchReport[]; handoffs: Handoff[]; id: string; modelFile: string; head: number; selectedModelFile: string; workspace: object | null; models: { modelFile: string; head: number; workspace: object | null }[]; revisions: object[]; parameterPanel: Panel | null; parameterPanelRecipes: string[]; design: { metrics: Metrics; review: ChangeReview; inspection?: Inspection; [field: string]: unknown } | null }>;
+    project(): Promise<{ reports: BatchReport[]; handoffs: Handoff[]; id: string; modelFile: string; head: number; selectedModelFile: string; workspace: object | null; models: { modelFile: string; head: number; workspace: object | null }[]; revisions: object[]; parameterPanel: Panel | null; parameterPanelRecipes: string[]; design: { metrics: Metrics; review: ChangeReview; inspection?: Inspection; drawings?: HoleSheet[]; [field: string]: unknown } | null }>;
     open(modelFile: string): Promise<Workspace>;
-    document(runId?: string): Promise<{ objects: DesignObject[]; featureModel: object | null; revision: number; inspection?: Inspection; product?: ProductSummary; assembly?: AssemblyStructure }>;
+    document(runId?: string): Promise<{ objects: DesignObject[]; featureModel: object | null; revision: number; inspection?: Inspection; drawings?: HoleSheet[]; product?: ProductSummary; assembly?: AssemblyStructure }>;
     solveSketch(drawing: SketchDrawing, drag?: { point: string; x: number; y: number }): Promise<SketchSolution & { modelFile: string; revision: number }>;
     graph(root?: string, runId?: string): Promise<{ nodes: object[]; edges: object[]; upstream?: string[]; downstream?: string[]; dependentParts?: string[] }>;
     relationships(runId?: string): Promise<{ relationships: object[]; dof?: number; mobility?: AssemblyStructure["mobility"] }>;
@@ -179,7 +195,7 @@ export interface Workspace {
     measurementTypes(kind?: string): object;
     commands(filter?: { command?: string; group?: string; search?: string }): Promise<object[]>;
     context(featureId?: string, command?: string): Promise<{
-        head: number; modelFile: string; inspection?: Inspection; undoneRevisions: number[];
+        head: number; modelFile: string; inspection?: Inspection; drawings?: HoleSheet[]; undoneRevisions: number[];
         committed?: { revision: number; parent: number | null; actor: string | null; summary: string; changes?: ChangeReview };
         [field: string]: unknown;
     }>;
@@ -191,13 +207,17 @@ export interface Workspace {
     geometry(kind: string, selector?: object, runId?: string): Promise<{ items: object[] }>;
     trace(reference: string, runId?: string): Promise<GeometryTrace>;
     fit(pairs: { from: string; to: string }[], tolerance?: number, runId?: string): Promise<{ items: object[] }>;
-    inspect(runId?: string, pairs?: { from: string; to: string }[], tolerance?: number): Promise<{ revision: number; inspection: Inspection | null; fit?: object[] }>;
+    inspect(runId?: string, pairs?: { from: string; to: string }[], tolerance?: number): Promise<{ revision: number; inspection: Inspection | null; fit?: PairResult[] }>;
     motion(range: MotionRange, runId?: string): Promise<MotionResult>;
     query(requests: Request[], runId?: string): Promise<{ results: object[] }>;
     measure(measurements: Measurement[], runId?: string): Promise<{ items: object[] }>;
     check(checks: Check[], runId?: string): Promise<{ passed: boolean; results: object[] }>;
-    evaluate(cases: Case[], options?: { requests?: Request[]; measurements?: Measurement[]; checks?: Check[]; queries?: { kind: string; selector?: string | object }[]; pairs?: { from: string; to: string }[]; tolerance?: number; report?: string }): Promise<{ items: object[]; summary: Record<string, number>; report?: BatchReport }>;
-    handoff(options: { action: "review" | "issue"; approval?: string; scope?: "product" | "all"; checks?: string[]; reports?: string[] }): Promise<{ ready: boolean; issues: { code: string; id?: string; status?: string }[]; inspection?: Inspection; readback?: object; record?: Handoff }>;
+    evaluate(cases: Case[], options?: { requests?: Request[]; measurements?: Measurement[]; checks?: Check[];
+        queries?: { kind: "faces" | "edges" | "solids" | "holes" | "vertices"; selector?: string | object }[];
+        pairs?: { from: string; to: string }[]; tolerance?: number; report?: string
+    }): Promise<{ modelFile: string; revision: number; items: BatchItem[]; summary: BatchSummary; report?: BatchReport }>;
+    handoff(options: { action: "review" | "issue"; approval?: string; scope?: "product" | "all"; checks?: string[];
+        reports?: string[]; drawings?: string[]; language?: "zh" | "en" }): Promise<HandoffReview>;
     fork(options?: { name?: string; revision?: number; runId?: string }): Promise<Workspace>;
     build(source: string, summary: string, options?: BuildOptions): Promise<Workspace>;
     importModel(file: string, summary: string, metadataFile?: string, checks?: Check[]): Promise<Workspace>;
@@ -216,6 +236,7 @@ export interface Workspace {
     undo(): Promise<Workspace>;
     redo(): Promise<Workspace>;
     restore(revision: number): Promise<Workspace>;
+    exportDrawing(drawingId: string, language?: "zh" | "en"): Promise<{ name: string; path: string; mediaType: string; report: HoleSheet }>;
     exportSource(featureId: string, format: "sc" | "step"): Promise<{
         name: string; path: string; mediaType: string; report: { source: ExternalSource; sha256: string };
     }>;

@@ -11,6 +11,7 @@ import { Assembly } from "./assembly.js";
 import { jsonValue } from "./files.js";
 import { inspectDesign } from "./inspection-plan.js";
 import { saveBatch } from "./handoff.js";
+import { updateDrawings } from "./drawing.js";
 
 export function evaluateBatch(context, args, store, key) {
   const { modelFile, expectedRevision, cases, requests, checks, measurements } = args;
@@ -32,6 +33,7 @@ export function evaluateBatch(context, args, store, key) {
           queries: args.queries?.map(q => queryShape(shape, expectedRevision, q.kind, q.selector, scope)),
           fit: args.pairs && inspectFit(shape, args.pairs, args.tolerance),
           inspection: inspectDesign({ checkShape, values }, shape, context.base?.state, edits, featureModel, scope, expectedRevision),
+          drawings: updateDrawings(shape, context.base?.state, edits, featureModel, objects),
           results: requests && queryObjects(requests, objects, featureModel),
           measurements: measurements && measureShape(shape, values(measurements, featureModel.values), scope, expectedRevision, featureModel),
           validation: checks && checkShape(shape, values(checks, featureModel.values), scope, expectedRevision, featureModel) };

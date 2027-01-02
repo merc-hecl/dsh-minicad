@@ -29,7 +29,8 @@ Create geometry, edit features and export files directly in the workbench. Give 
 - **Inspect and measure** — Solid, wireframe and transparent display, part visibility, sections and exploded views. Measure faces, edges and distances, reference selected geometry in requests, and check part clearance or interference.
 - **Review revisions and processes** — Branch, switch and restore revisions in the version tree. Review modeling steps and geometry differences.
 - **Manage designs and conversations** — Share a design across conversations and read their history; save an independent copy or generate model variants.
-- **Track engineering checks** — Remeasure dimensions, clearance and interference across revisions. Record dimension sources and fit observations.
+- **Track engineering checks** — Remeasure dimensions, clearance and interference across revisions. Identify failed requirements and save parameter studies.
+- **Create associative drawings** — Generate one hole sheet per drawing, update positions and diameters, and locate missing annotations or lost references.
 - **Deliver models** — Separate production and reference parts, read STEP and STL files back, and package editable projects. MiniCAD also supports SMP, SMB, USD, DXF, BREP, GLB, OBJ, SVG and external CAD applications.
 
 | Parameter controls | Geometry measurements |
@@ -268,6 +269,14 @@ Use `cad_command_schema` to inspect the `drawing` input for `sketch.constrained`
 Agents can send `set_check`, `remove_check` and `feedback` through `cad_execute`. For example, `{"op":"set_check","id":"H","check":{"basis":"Drawing 01","measurement":{"kind":"size","axis":"z"},"max":35}}` sets a 35 mm maximum height. Read the saved `inspection` and `product` with `cad_document`. Remeasure the geometry with `cad_inspect` or `workspace.inspect()`. Supply `runId` for a trial. Read `inspection.summary` to find failed checks, unresolved references and calculation errors. Query `check:H` with `cad_graph` to trace its inputs. Deviation is the measured value minus the violated limit.
 
 Pass `scope: "all"` to `cad_export` to include reference parts, or `format: "project"` to package the design. Scripts can package a project with `workspace.export("project")`.
+
+## Create an associated hole sheet
+
+1. Open **More → Export and handoff → New hole sheet**. For assemblies, choose a part. Enter the drawing ID and an optional title, then click **Create hole sheet**. The drawing is saved with the revision. Choose **View** to preview it and **SVG** to download it.
+2. The A3 landscape sheet shows the top view. X and Y are measured from the lower left corner of the part's XY bounding box. The table lists diameter and either through status or cylindrical wall depth in millimeters. It displays up to 24 closed cylindrical walls parallel to Z. Off-axis bores and overflow require review.
+3. Reopen the sheet after changing a diameter or a driving position. Question marks indicate new holes. The panel lists their coordinates and diameters and keeps the numbers of lost references. After review, choose **Update annotations** to label current holes and drop unresolved entries. Select the sheet under **Handoff** to include the reviewed SVG in the project ZIP.
+
+Agents can use `cad_execute` with `{"op":"set_drawing","id":"D1","title":"Hole sheet"}`. Include a `part` ID for assemblies. Reuse the ID to update annotations or call `remove_drawing` to delete the sheet. Inspect `rows`, `missing`, `unresolved` and `unsupported` in `cad_document.drawings` and query dependencies from `drawing:D1` with `cad_graph`. For `cad_export`, specify a saved revision, `format: "svg"` and `drawingId: "D1"`. Scripts use `workspace.exportDrawing("D1", "en")`. Pass `drawings: ["D1"]` at handoff.
 
 ## Import and update external parts
 

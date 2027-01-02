@@ -2,6 +2,7 @@ import { localizedError } from "../shared/errors.js";
 import { stepProvenance } from "./external.js";
 import { values } from "../shared/parameters.js";
 export { values };
+export { updateDrawings, renderDrawing } from "./drawing.js";
 import { Assembly, assembly, partInfo, inspectFit } from "./assembly.js";
 export { inspectFit, partInfo };
 import * as cad from "@classcad/smlibwasm";

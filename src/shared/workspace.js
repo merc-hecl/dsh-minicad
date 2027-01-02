@@ -65,6 +65,10 @@ export function createWorkspace(call, target) {
       const { name, path, mediaType, report } = await request("export", { format, featureId, revision: expectedRevision });
       return { name, path, mediaType, report };
     },
+    exportDrawing: async (drawingId, language) => {
+      const { name, path, mediaType, report } = await request("export", { format: "svg", drawingId, language, revision: expectedRevision });
+      return { name, path, mediaType, report };
+    },
     export: async (format, part, scope) => {
       const { name, path, mediaType, report } = await request("export", { format, part, scope, revision: expectedRevision });
       return { name, path, mediaType, report };

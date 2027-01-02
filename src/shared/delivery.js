@@ -5,7 +5,8 @@ const ids = { type: "array", minItems: 1, items: text };
 export const handoffSchema = object({
   action: { type: "string", enum: ["review", "issue"] },
   scope: { type: "string", enum: ["product", "all"] },
-  checks: ids, reports: ids, approval: text,
+  checks: ids, reports: ids, drawings: ids, approval: text,
+  language: { type: "string", enum: ["zh", "en"] },
 }, ["action"]);
 
 export function deliveryParts(state) {

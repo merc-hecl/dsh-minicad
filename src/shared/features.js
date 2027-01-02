@@ -32,7 +32,7 @@ export const assemblyMembers = { type: "array", minItems: 1, maxItems: 100,
     name: text, translation: { ...coordinates, description: "Parent-frame translation in mm after rotation." },
     rotation: { ...coordinates, description: "Degrees about local origin, in X then Y then Z order." },
   }, ["id", "ref"]) };
-export const isInspectionEdit = item => ["set_check", "remove_check", "feedback"].includes(item?.op);
+export const isMetadataEdit = item => ["set_check", "remove_check", "feedback", "set_drawing", "remove_drawing"].includes(item?.op);
 
 export const featureOperationsSchema = {
   type: "array", minItems: 1,
@@ -47,6 +47,8 @@ export const featureOperationsSchema = {
     byId("remove_parameter"),
     object({ op: { const: "set_check" }, id: text, check: checksSchema.items }),
     byId("remove_check"),
+    object({ op: { const: "set_drawing" }, id: text, title: text, part: text }, ["op", "id"]),
+    byId("remove_drawing"),
     object({ op: { const: "feedback" }, text }),
     object({ op: { const: "properties" }, object: { ...text, description: "Object ID from cad_document.objects, part:<id>, or graph key or UID of an object, feature, component or parameter." },
       properties: { ...properties, description: "Patch fields by key. Use null to remove an override. name, material and code are nonempty strings. On a part, reference:true keeps it available for fit checks but excludes it from default STEP/STL exports. Use basis on a parameter to record where a value came from." } }),
@@ -108,7 +110,7 @@ export const batchSchema = object({
   requests: requestsSchema, checks: checksSchema, measurements: measurementsSchema,
   report: text, pairs: motionFields.pairs, tolerance: motionFields.tolerance,
   queries: { type: "array", minItems: 1, items: object({
-    kind: { enum: ["faces", "edges", "solids", "holes", "vertices"] }, selector: reference,
+    kind: { type: "string", enum: ["faces", "edges", "solids", "holes", "vertices"] }, selector: reference,
   }, ["kind"]) },
 }, ["cases"]);
 export const featurePanelSchema = {

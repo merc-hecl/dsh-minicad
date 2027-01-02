@@ -128,6 +128,14 @@ export function designGraph(model, root, state) {
       if (ref) link("feature:" + ref, key, "measures");
     }
   }
+  for (const sheet of state?.drawings ?? []) {
+    const key = add("drawing", sheet.id, "drawing:" + sheet.id, sheet.title, sheet.ready ? "ready" : "review");
+    Object.assign(nodes.at(-1), { missing: sheet.missing.length, unresolved: sheet.unresolved.length });
+    if (sheet.part && state.parts?.some(p => p.id === sheet.part)) link("part:" + sheet.part, key, "projects");
+    else if (!sheet.part && model.output) link("feature:" + model.output, key, "projects");
+    const refs = new Set([...sheet.rows, ...sheet.missing].flatMap(row => row.source?.refs ?? []));
+    for (const ref of refs) if (model.features.some(f => f.id === ref)) link("feature:" + ref, key, "annotates");
+  }
   if (!root) return { nodes, edges };
   const focus = nodes.find(node => node.key === root || node.uid === root)?.key;
   if (!focus) throw Object.assign(localizedError("工程对象不存在", "Engineering object not found", ": " + root),

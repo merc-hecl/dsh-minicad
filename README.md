@@ -29,7 +29,8 @@
 - **查看与核验** — 实体、线框、透明显示，零件显隐、剖切和爆炸视图；测量面、边和目标间距离，将选中几何引用给 agent，检查零件间隙与干涉。
 - **版本与过程** — 在树状版本库中分支、切换和恢复，回看制作过程与几何差异。
 - **设计与会话** — 多个会话共享一个设计，查看会话记录；另存为独立副本，或生成多个模型规格。
-- **工程检查** — 随版本复测尺寸、间隙和干涉，记录尺寸依据和试装反馈。
+- **工程检查** — 随版本复测尺寸、间隙和干涉，定位未通过的要求，保存参数试算报告。
+- **关联制图** — 为零件生成单页孔位图，随版本更新定位尺寸和孔径，复核漏标和失效引用。
 - **模型交付** — 区分制造件与参照件，回读 STEP 和 STL，打包可继续编辑的工程。支持 SMP、SMB、USD、DXF、BREP、GLB、OBJ、SVG 和外部 CAD 软件。
 
 | 参数调整 | 几何测量 |
@@ -268,6 +269,14 @@ Agent 可通过 `cad_command_schema` 查询 `sketch.constrained` 和 `curve.cons
 Agent 通过 `cad_execute` 的 `set_check` 和 `remove_check` 维护检查项，用 `feedback` 记录反馈。例如 `{"op":"set_check","id":"H","check":{"basis":"图纸 01","measurement":{"kind":"size","axis":"z"},"max":35}}` 限定总高为 35 mm 以内。`cad_document` 返回该版本保存的 `inspection` 和 `product`。`cad_inspect` 或 `workspace.inspect()` 可从几何重新测量，传入 `runId` 可复核试算。读取 `inspection.summary` 查找超限、待复核或计算失败的编号，再用 `cad_graph` 查询 `check:H` 的上游对象。偏差为实测值减去超出的边界值。
 
 `cad_export` 可指定 `scope: "all"` 包含参照件，或用 `format: "project"` 打包工程。脚本可调用 `workspace.export("project")` 打包。
+
+## 生成关联孔位图
+
+1. 进入「更多 → 导出与交接 → 新建孔位图」，在装配中指定一个零件。输入图号和可选的图名，点击「生成孔位图」。图纸随模型版本保存。点击「查看」预览，点击「SVG」下载。
+2. 图纸采用 A3 横向俯视图。孔位表以零件在 XY 平面投影的包围框左下角为原点，列出 X、Y、直径和通孔状态或圆柱孔壁深度，单位为毫米。每页最多显示 24 行，标注轴线平行于 Z 轴且孔壁闭合的圆柱面。非轴向孔和超出表格的行数列入待复核项。
+3. 修改孔径或驱动孔位的尺寸后，重新查看图纸。新孔以问号标出，面板列出漏标坐标和直径。原引用失效时保留原编号供复核。确认后点击「按当前孔位重标」补齐当前孔并移除失效标注。需要随工程交接时，在「工程交接」勾选图纸，复核通过后完整工程 ZIP 会附带对应版本的 SVG。
+
+Agent 通过 `cad_execute` 发送 `{"op":"set_drawing","id":"D1","title":"孔位图"}`，装配需另传零件 ID `part`。重复同一图号可按当前几何重标，`remove_drawing` 可移除图纸。通过 `cad_document.drawings` 读取 `rows`、`missing`、`unresolved` 和 `unsupported`，通过 `cad_graph` 的 `drawing:D1` 查询依赖。使用 `cad_export` 指定保存版本、`format: "svg"` 和 `drawingId: "D1"`。脚本使用 `workspace.exportDrawing("D1", "zh")`，交接时传入 `drawings: ["D1"]`。
 
 ## 导入和更新外部零件
 

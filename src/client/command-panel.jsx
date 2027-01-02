@@ -658,7 +658,7 @@ export function CommandPanel({ tab, setTab, project, language, request, disabled
         </> : tab === "inspections" ? <Inspections key={project.modelFile + ":" + project.head} project={project} tr={tr}
           run={run} Picker={Picker} language={language} request={request} />
         : tab === "delivery" ? <Delivery key={project.modelFile + ":" + project.head} project={project} tr={tr}
-          request={request} download={download} Picker={Picker} language={language} />
+          request={request} run={run} locked={locked} download={download} Picker={Picker} language={language} />
         : tab === "properties" ? <>
             {activeObject && <ObjectMetadata key={project.head + ":" + activeObject.id} model={model} object={activeObject}
               run={run} tr={tr} openFeature={openFeature} locked={locked} language={language}
